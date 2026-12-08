@@ -163,6 +163,7 @@ import {
 } from './standard-actions.js';
 import {
   type RiderRoll,
+  collectFlatRiderRolls,
   rollRiderDamage,
   foldNegativeRiders,
   foldPositiveRidersForHalving,
@@ -1998,8 +1999,8 @@ async function runGenericUseAction(
     const criticalCast = spellAttack?.critical ?? smiteCritical;
     if (expr && landedOrHalved && !savedOut && !carved) {
       const { rolled: rolledDamage, total: rolledTotal } = await damageForCast(expr, criticalCast);
-      // What the caster's own features add is rolled before the damage lands, so a negative flat rider
-      // can come off the part it rides on instead of being applied as a damage part of its own.
+      // Negative flat riders fold before base damage; positive riders wait until the target survives,
+      // unless a save-for-half or Evasion needs the combined damage roll first.
       // Riders read the target as it stood before this damage, exactly as they do on an attack.
       const riders =
         spell && sheet
@@ -2008,10 +2009,7 @@ async function runGenericUseAction(
             )
           : [];
       for (const rider of riders) if (rider.once_per_cast) spentOnce.add(rider.feature);
-      const riderRolls =
-        riders.length > 0
-          ? await rollRiderDamage(db, encounter, actor, target, riders, criticalCast, 'use_action')
-          : new Map<HitRider, RiderRoll>();
+      let riderRolls = collectFlatRiderRolls(riders);
       const parts = [{ type: damageType, amount: rolledTotal }];
       const foldedRiders = foldNegativeRiders(db, encounter, actor, target, parts, riderRolls);
       log.push(...foldedRiders.log);
@@ -2029,6 +2027,10 @@ async function runGenericUseAction(
           : evasion
             ? 'Evasion halved it'
             : `${mitigation?.feature ?? 'the save'} halved it`;
+      if ((halved || evasion) && riders.length > 0) {
+        const remainingForHalve = riders.filter((rider) => !foldedRiders.folded.has(rider));
+        riderRolls = await rollRiderDamage(db, encounter, actor, target, remainingForHalve, criticalCast, 'use_action', riderRolls);
+      }
       const foldedPositive =
         halved || evasion
           ? foldPositiveRidersForHalving(db, encounter, actor, target, parts, riderRolls, damageType, reduced, takesNothing)
@@ -2082,11 +2084,15 @@ async function runGenericUseAction(
       // save between them, against the damage they add up to.
       let instanceDamage = damage.applied;
       if (sheet && ridersToApply.length > 0) {
+        const targetAfter = getCombatant(db, encounter.id, target.id);
+        if (!(halved || evasion) && targetAfter.alive) {
+          riderRolls = await rollRiderDamage(db, encounter, actor, targetAfter, ridersToApply, criticalCast, 'use_action', riderRolls);
+        }
         const resolved = await applyHitRiders(
           db,
           encounter,
           actor,
-          getCombatant(db, encounter.id, target.id),
+          targetAfter,
           sheet,
           ridersToApply,
           riderRolls,

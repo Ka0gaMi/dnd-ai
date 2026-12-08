@@ -109,6 +109,17 @@ function flatRider(rider: HitRider): number | null {
   return value < 0 ? value : null;
 }
 
+/** Flat negative damage riders need no dice card: extract them ahead of base damage so they fold first. */
+export function collectFlatRiderRolls(riders: HitRider[]): Map<HitRider, RiderRoll> {
+  const rolled = new Map<HitRider, RiderRoll>();
+  for (const rider of riders) {
+    if (rider.kind !== 'damage') continue;
+    const flat = flatRider(rider);
+    if (flat !== null) rolled.set(rider, { total: flat, expr: rider.dice, output: rider.dice });
+  }
+  return rolled;
+}
+
 /**
  * Every damage rider rolled ahead of the blow, keyed by the rider it belongs to. When the player rolls
  * their own damage each rider's dice go on their own card exactly as spell damage does, and a card left
@@ -122,10 +133,12 @@ export async function rollRiderDamage(
   riders: HitRider[],
   critical: boolean,
   tool: string,
+  existing?: Map<HitRider, RiderRoll>,
 ): Promise<Map<HitRider, RiderRoll>> {
-  const rolled = new Map<HitRider, RiderRoll>();
+  const rolled = new Map<HitRider, RiderRoll>(existing);
+  if (!target.alive) return rolled;
   for (const rider of riders) {
-    if (rider.kind !== 'damage') continue;
+    if (rider.kind !== 'damage' || rolled.has(rider)) continue;
     const flat = flatRider(rider);
     if (flat !== null) {
       // A negative flat rider is never rolled or offered to the player: it folds into the damage parts.
