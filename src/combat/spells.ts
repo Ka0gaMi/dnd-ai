@@ -188,6 +188,24 @@ function durationRounds(text: string): number | null {
   return match ? Number(match[1]) * ROUNDS_PER[match[2]!.toLowerCase()]! : null;
 }
 
+/** Spells whose damage type must be chosen at casting rather than fixed in the SRD entry. */
+export const CHOSEN_DAMAGE_TYPES: Readonly<Record<string, readonly string[]>> = {
+  'chromatic orb': ['acid', 'cold', 'fire', 'lightning', 'poison', 'thunder'],
+  'sorcerous burst': ['acid', 'cold', 'fire', 'lightning', 'poison', 'psychic', 'thunder'],
+};
+
+/** Validates and normalises a chosen damage type for Chromatic Orb or Sorcerous Burst; returns null for other spells. */
+export function resolveChosenDamageType(spellName: string, given: string | undefined): string | null {
+  const allowed = CHOSEN_DAMAGE_TYPES[spellName.trim().toLowerCase()];
+  if (!allowed) return null;
+  const wanted = (given ?? '').trim().toLowerCase();
+  if (allowed.includes(wanted)) return wanted;
+  const bad = given ? `, and "${given}" is not one` : '';
+  throw new Error(
+    `${spellName} requires choosing a damage type${bad}: pass damage_type (or choice) with one of ${allowed.join(', ')}.`,
+  );
+}
+
 /** Everything use_action needs about an SRD spell, at the slot it is cast with. */
 export function spellFill(
   name: string,
@@ -361,7 +379,7 @@ const FAMILIAR_FORMS = ['Bat', 'Cat', 'Frog', 'Hawk', 'Lizard', 'Octopus', 'Owl'
 
 /**
  * Wild Companion and Pact of the Chain both cast Find Familiar as a Magic action: the Druid pays a use of
- * Wild Shape for it, the Warlock pays nothing at all, and the form the familiar takes is named with option.
+ * Wild Shape or a spell slot, the Warlock pays nothing, and the form the familiar takes is named with option.
  */
 function planFamiliarCast(
   actor: Combatant,
@@ -369,6 +387,7 @@ function planFamiliarCast(
   spell: SpellFill,
   which: 'wild_companion' | 'pact_of_the_chain',
   option: string | undefined,
+  slotLevel?: number,
 ): { cost?: FeatureCost; feature: string; familiar: string } {
   const chain = which === 'pact_of_the_chain';
   const feature = chain ? 'Pact of the Chain' : 'Wild Companion';
@@ -387,11 +406,36 @@ function planFamiliarCast(
       `Find Familiar needs the animal form to take: pass option with one of ${FAMILIAR_FORMS.join(', ')}.`,
     );
   }
-  spell.slot_level = null;
-  spell.notes.push(
-    `${feature}: Find Familiar cast as a Magic action with no spell slot${chain ? '' : ' and no Material components'}.`,
-  );
-  if (chain) return { feature, familiar: form };
+  if (chain) {
+    spell.slot_level = null;
+    spell.notes.push(`${feature}: Find Familiar cast as a Magic action with no spell slot.`);
+    return { feature, familiar: form };
+  }
+  // 2024 Wild Companion: expend a spell slot (if requested or when out of Wild Shape) or a use of Wild Shape.
+  if (slotLevel !== undefined) {
+    spell.slot_level = slotLevel;
+    spell.notes.push(
+      `${feature}: Find Familiar cast as a Magic action using a level ${slotLevel} spell slot and no Material components.`,
+    );
+    return { feature, familiar: form };
+  }
+  if (resourceLeft(sheet, 'wild_shape') > 0) {
+    spell.slot_level = null;
+    spell.notes.push(`${feature}: Find Familiar cast as a Magic action with no spell slot and no Material components.`);
+    requireResource(sheet, actor, { resource: 'wild_shape', amount: 1 }, feature);
+    return { cost: { resource: 'wild_shape', amount: 1 }, feature, familiar: form };
+  }
+  const openLevel = Object.entries(sheet.spell_slots)
+    .map(([level, entry]) => [Number(level), slotsLeft(entry)] as const)
+    .filter(([level, left]) => level >= 1 && left > 0)
+    .sort((a, b) => a[0] - b[0])[0]?.[0];
+  if (openLevel !== undefined) {
+    spell.slot_level = openLevel;
+    spell.notes.push(
+      `${feature}: no Wild Shape uses left, so Find Familiar is cast as a Magic action using a level ${openLevel} spell slot and no Material components.`,
+    );
+    return { feature, familiar: form };
+  }
   requireResource(sheet, actor, { resource: 'wild_shape', amount: 1 }, feature);
   return { cost: { resource: 'wild_shape', amount: 1 }, feature, familiar: form };
 }
@@ -407,9 +451,10 @@ export function planNamedFreeCast(
   spell: SpellFill,
   which: NamedFreeCast,
   option: string | undefined,
+  slotLevel?: number,
 ): { cost?: FeatureCost; feature: string; familiar?: string } {
   if (which === 'wild_companion' || which === 'pact_of_the_chain') {
-    return planFamiliarCast(actor, sheet, spell, which, option);
+    return planFamiliarCast(actor, sheet, spell, which, option, slotLevel);
   }
   if (which === 'mystic_arcanum') {
     if (!hasFeature(sheet, 'warlock-mystic-arcanum')) {
@@ -472,6 +517,11 @@ export function planNamedFreeCast(
   if (which === 'divine_intervention') {
     if (!hasFeature(sheet, 'cleric-divine-intervention')) {
       throw new Error(`${actor.name} has no Divine Intervention; it is a Cleric feature taken at level 10.`);
+    }
+    if (spell.economy === 'reaction') {
+      throw new Error(
+        `Divine Intervention casts a spell that does not require a Reaction to cast, and ${spell.name} is a Reaction spell. Choose an Action or Bonus Action Cleric spell instead.`,
+      );
     }
     // Greater Divine Intervention, at level 20, is the one thing that reaches past the Cleric list: Wish.
     const wish = /^wish$/i.test(spell.name) && hasFeature(sheet, 'cleric-greater-divine-intervention');

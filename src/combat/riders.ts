@@ -102,28 +102,31 @@ export function expireSourceRiders(
 /** A rolled rider, kept whole so a stance can come off the attack's total before any of it lands. */
 export type RiderRoll = { total: number; expr: string; output: string };
 
-/** A flat negative damage rider, the only kind that folds into the damage instead of landing on its own. */
+/** A flat damage rider with no dice to roll (positive, zero or negative): never needs a player dice card. */
 function flatRider(rider: HitRider): number | null {
-  if (rider.kind !== 'damage' || !/^-?\d+$/.test(rider.dice)) return null;
-  const value = Number(rider.dice);
-  return value < 0 ? value : null;
+  if (rider.kind !== 'damage') return null;
+  const trimmed = rider.dice.trim();
+  if (!/^[+-]?\d+$/.test(trimmed)) return null;
+  return Number(trimmed);
 }
 
-/** Flat negative damage riders need no dice card: extract them ahead of base damage so they fold first. */
+/** Flat damage riders have no dice to roll: collect them ahead of base damage without prompting a card. */
 export function collectFlatRiderRolls(riders: HitRider[]): Map<HitRider, RiderRoll> {
   const rolled = new Map<HitRider, RiderRoll>();
   for (const rider of riders) {
     if (rider.kind !== 'damage') continue;
     const flat = flatRider(rider);
-    if (flat !== null) rolled.set(rider, { total: flat, expr: rider.dice, output: rider.dice });
+    if (flat !== null) {
+      const expr = rider.dice.trim();
+      rolled.set(rider, { total: flat, expr, output: String(flat) });
+    }
   }
   return rolled;
 }
 
 /**
- * Every damage rider rolled ahead of the blow, keyed by the rider it belongs to. When the player rolls
- * their own damage each rider's dice go on their own card exactly as spell damage does, and a card left
- * to time out still comes back as a server roll.
+ * Every damage rider rolled ahead of the blow, keyed by the rider it belongs to. Dice riders stay per-rider
+ * so each preserves its own damage type and feature attribution; flat riders never prompt a card.
  */
 export async function rollRiderDamage(
   db: Db,
@@ -141,8 +144,8 @@ export async function rollRiderDamage(
     if (rider.kind !== 'damage' || rolled.has(rider)) continue;
     const flat = flatRider(rider);
     if (flat !== null) {
-      // A negative flat rider is never rolled or offered to the player: it folds into the damage parts.
-      rolled.set(rider, { total: flat, expr: rider.dice, output: rider.dice });
+      const expr = rider.dice.trim();
+      rolled.set(rider, { total: flat, expr, output: String(flat) });
       continue;
     }
     const expr = critical ? criticalExpr(rider.dice) : rider.dice;

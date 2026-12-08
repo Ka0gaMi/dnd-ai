@@ -414,7 +414,7 @@ interface DamageTraitMechanics {
   resistances?: string[];
   vulnerabilities?: string[];
   immunities?: string[];
-  condition_immunities?: string;
+  condition_immunities?: string | string[];
 }
 
 const words = (line: string | undefined): string[] =>
@@ -423,6 +423,10 @@ const words = (line: string | undefined): string[] =>
     .split(/[,;]/)
     .map((part) => part.trim())
     .filter(Boolean);
+
+/** Normalises condition immunities given either as a comma-separated line or as an array of names. */
+const conditionWords = (value: string | string[] | undefined): string[] =>
+  Array.isArray(value) ? value.flatMap((entry) => words(entry)) : words(value);
 
 /** A magic item only gives its mechanics while it is worn, and attuned when it asks for attunement. */
 const itemActive = (item: InventoryItem): boolean =>
@@ -450,7 +454,7 @@ function damageTraits(
     push(out.resistances, (mechanics.resistances ?? []).map((v) => v.toLowerCase()));
     push(out.vulnerabilities, (mechanics.vulnerabilities ?? []).map((v) => v.toLowerCase()));
     push(out.immunities, (mechanics.immunities ?? []).map((v) => v.toLowerCase()));
-    push(out.condition_immunities, words(mechanics.condition_immunities));
+    push(out.condition_immunities, conditionWords(mechanics.condition_immunities));
   }
   const lines = anchor as (FeatureMechanics & { damage_resistances?: string; damage_vulnerabilities?: string; damage_immunities?: string; condition_immunities?: string }) | null;
   push(out.resistances, words(lines?.damage_resistances));

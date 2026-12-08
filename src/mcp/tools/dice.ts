@@ -7,6 +7,7 @@ import {
   checkModifier,
   exhaustionPenalty,
   heldInspirationDie,
+  passiveScore,
   spendFeatureResource,
   spendInspirationDie,
   toolRollProficiency,
@@ -16,6 +17,7 @@ import type { Advantage, RollType } from '../../core/dice.js';
 import { netAdvantage, recordPassiveCheck, rollForTool, type ModifierPart } from '../../core/rolls.js';
 import { getSettings } from '../../core/settings.js';
 import { abilityMod, SKILL_KEYS, type Ability } from '../../core/rules.js';
+import { autoFailSenseBy, type CheckSense } from '../../combat/conditions.js';
 import { hasFeature, resourceSpec } from '../../combat/features.js';
 import type { RollBoost } from '../../combat/homebrew.js';
 import { combatSheet } from '../../combat/sheet.js';
@@ -30,6 +32,7 @@ const PLAYER_ROLL_REMINDER =
 
 const ABILITY_KEYS = ['str', 'dex', 'con', 'int', 'wis', 'cha'] as const;
 const ABILITY = z.enum(ABILITY_KEYS);
+const SENSE = z.enum(['sight', 'hearing']);
 
 /** The DM left roller off a roll the player would have clicked: say so once, after the result. */
 function playerRollReminder(
@@ -63,6 +66,7 @@ interface OpponentSpec {
   name?: string;
   skill?: string;
   ability?: Ability;
+  sense?: CheckSense;
 }
 
 interface ToolArgs {
@@ -81,6 +85,8 @@ interface ToolArgs {
   /** The conditions a save is made to avoid or end, which Fey Ancestry, Brave and Dwarven Resilience read. */
   against?: string[];
   ability?: Ability;
+  /** If the check relies on sight or hearing: Blinded auto-fails sight checks, Deafened auto-fails hearing checks. */
+  sense?: CheckSense;
   passive?: boolean;
   contest?: { opponent: OpponentSpec; skill?: string; ability?: Ability; save?: Ability };
   group?: number[];
@@ -345,6 +351,7 @@ function composeFromSheet(db: Db, args: ToolArgs, target: SheetTarget, character
   const modifier = checkModifier(db, campaignId, characterId ?? args.character_id, {
     ...target,
     ...(target.save && args.against?.length ? { against: args.against } : {}),
+    ...(!target.save && args.sense ? { sense: args.sense } : {}),
   });
   const notes: string[] = [];
   // Every source is collected here; the caller nets them once, so two Advantages and one Disadvantage cancel.
@@ -392,7 +399,7 @@ function composeFromSheet(db: Db, args: ToolArgs, target: SheetTarget, character
     modifier,
     advantageSources,
     spent: [...boosts.chosen, ...(modifier.feature_spends ?? [])],
-    autoFail: modifier.auto_fail_save ?? null,
+    autoFail: modifier.auto_fail_save ?? modifier.auto_fail_check ?? null,
     fields: {
       modifier_from_sheet: signed(modifier.total_modifier),
       modifier: breakdown(modifier),
@@ -414,28 +421,29 @@ function applyToolProficiency(
   args: ToolArgs,
 ): { args: ToolArgs; advantage?: Advantage; note: string | null } {
   if (!args.tool || args.campaign_id === undefined) return { args, note: null };
-  if (args.roller !== 'player' || args.roll_type !== 'check') {
+  if (args.roller !== 'player' || (args.roll_type !== undefined && args.roll_type !== 'check')) {
     return { args, note: 'A tool proficiency applies to a player check; nothing was added to this roll.' };
   }
-  const skill = skillOfRoll(args.purpose, args.skill);
-  const result = toolRollProficiency(db, args.campaign_id, args.character_id, { tool: args.tool, skill });
+  const checked: ToolArgs = args.roll_type === undefined ? { ...args, roll_type: 'check' } : args;
+  const skill = skillOfRoll(checked.purpose, checked.skill);
+  const result = toolRollProficiency(db, checked.campaign_id!, checked.character_id, { tool: checked.tool!, skill });
   if (result.advantage) {
     // One source among several: the caller nets it against every other one on the roll.
-    return { args, advantage: 'advantage', note: result.note };
+    return { args: checked, advantage: 'advantage', note: result.note };
   }
   if (result.bonus > 0) {
     // The bonus joins the card's breakdown when there is one, so the parts keep summing to the modifier in expr.
-    const parts = (args as { modifier_parts?: ModifierPart[] }).modifier_parts;
+    const parts = (checked as { modifier_parts?: ModifierPart[] }).modifier_parts;
     return {
       args: {
-        ...args,
-        expr: `${args.expr}+${result.bonus}`,
-        ...(parts?.length ? { modifier_parts: [...parts, { label: args.tool, value: result.bonus }] } : {}),
+        ...checked,
+        expr: `${checked.expr}+${result.bonus}`,
+        ...(parts?.length ? { modifier_parts: [...parts, { label: checked.tool!, value: result.bonus }] } : {}),
       },
       note: result.note,
     };
   }
-  return { args, note: result.note };
+  return { args: checked, note: result.note };
 }
 
 /** 2024 exhaustion: every level takes 2 off every d20 test the tired character makes, whoever rolls it. */
@@ -459,30 +467,38 @@ function passiveCheck(db: Db, args: ToolArgs): CallToolResult {
   if (!namesATest(target)) {
     throw new Error(`A passive check needs skill (${SKILL_KEYS.join(', ')}) or ability (${ABILITY_KEYS.join(', ')}). Pass one of them.`);
   }
-  const modifier = checkModifier(db, campaignId, args.character_id, target);
-  // Exhaustion cuts a d20 test; a passive check rolls no die, so its penalty comes back out here.
-  const passive = { ...modifier, exhaustion: 0, total_modifier: modifier.total_modifier + modifier.exhaustion };
-  const advantageSources: Advantage[] = [args.advantage ?? 'none'];
-  if (modifier.stealth_disadvantage) advantageSources.push('disadvantage');
-  // The character's conditions, read through the same table the combat path reads.
-  for (const _line of modifier.condition_disadvantage ?? []) advantageSources.push('disadvantage');
-  // A homebrew clause that gives this check Advantage gives the passive one its +5, the 2024 way.
-  for (const _line of modifier.feature_advantage ?? []) advantageSources.push('advantage');
-  const advantage = netAdvantage(advantageSources);
-  const swing = advantage === 'advantage' ? 5 : advantage === 'disadvantage' ? -5 : 0;
-  const total = 10 + passive.total_modifier + swing;
+  const computed = passiveScore(
+    db,
+    campaignId,
+    args.character_id,
+    { ...target, ...(args.sense ? { sense: args.sense } : {}) },
+    args.advantage ?? 'none',
+  );
+  const passive = computed.modifier;
+  if (passive.auto_fail_check) {
+    return reply(db, campaignId, {
+      passive: true,
+      purpose: `${args.purpose} (passive)`,
+      total: null,
+      dc: args.dc ?? null,
+      outcome: 'failure',
+      auto_fail: passive.auto_fail_check,
+      rules_applied: [`${passive.auto_fail_check}: the check fails automatically.`],
+    });
+  }
+  const { total, advantage } = computed;
   const row = recordPassiveCheck(db, {
     campaign_id: campaignId,
     purpose: args.purpose,
-    character: modifier.name,
-    skill: modifier.skill,
-    ability: modifier.ability,
+    character: passive.name,
+    skill: passive.skill,
+    ability: passive.ability,
     modifier: passive.total_modifier,
     advantage,
     total,
     dc: args.dc ?? null,
   });
-  const conditions = modifier.condition_disadvantage ?? [];
+  const conditions = passive.condition_disadvantage ?? [];
   const answer = reply(db, campaignId, {
     passive: true,
     purpose: row.purpose,
@@ -492,10 +508,10 @@ function passiveCheck(db: Db, args: ToolArgs): CallToolResult {
     advantage,
     modifier_from_sheet: signed(passive.total_modifier),
     modifier: breakdown(passive),
-    ...(modifier.feature_advantage?.length || conditions.length
-      ? { rules_applied: [...(modifier.feature_advantage ?? []), ...conditions] }
+    ...(passive.feature_advantage?.length || conditions.length
+      ? { rules_applied: [...(passive.feature_advantage ?? []), ...conditions] }
       : {}),
-    ...(modifier.reminders?.length ? { reminders: modifier.reminders } : {}),
+    ...(passive.reminders?.length ? { reminders: passive.reminders } : {}),
     event_id: row.event_id,
     note: 'A passive check is not rolled: it goes in the campaign events for you, not in the dice ledger, and nothing was pushed to the player.',
   });
@@ -506,9 +522,14 @@ interface Side {
   name: string;
   bonus: number;
   from: string;
+  advantage?: Advantage;
+  autoFail?: string | null;
+  reroll_ones?: string;
+  notes?: string[];
+  character_id?: number;
 }
 
-/** The bonus the other side of a contest rolls with: their sheet, their stat block, or what you passed. */
+/** The bonus and roll conditions the other side of a contest rolls with: their sheet, their stat block, or what you passed. */
 function opponentSide(db: Db, args: ToolArgs, opponent: OpponentSpec, fallback: SheetTarget): Side {
   const target = namesATest(targetOf(opponent)) ? targetOf(opponent) : fallback;
   if (opponent.character_id !== undefined) {
@@ -516,9 +537,32 @@ function opponentSide(db: Db, args: ToolArgs, opponent: OpponentSpec, fallback: 
       db,
       requireCampaign(args, "A contest against a character's sheet"),
       opponent.character_id,
-      target,
+      { ...target, ...(!target.save && opponent.sense ? { sense: opponent.sense } : {}) },
     );
-    return { name: modifier.name, bonus: modifier.total_modifier, from: 'their sheet' };
+    const notes: string[] = [];
+    const advantageSources: Advantage[] = [];
+    if (modifier.stealth_disadvantage) {
+      advantageSources.push('disadvantage');
+      notes.push(`${modifier.name} wears armour the armour table marks as loud: Disadvantage on Stealth.`);
+    }
+    for (const line of modifier.condition_disadvantage ?? []) {
+      advantageSources.push('disadvantage');
+      notes.push(line);
+    }
+    for (const line of modifier.feature_advantage ?? []) {
+      advantageSources.push('advantage');
+      notes.push(line);
+    }
+    return {
+      name: modifier.name,
+      bonus: modifier.total_modifier,
+      from: 'their sheet',
+      advantage: netAdvantage(advantageSources),
+      autoFail: modifier.auto_fail_save ?? modifier.auto_fail_check ?? null,
+      ...(modifier.reroll_ones ? { reroll_ones: modifier.reroll_ones } : {}),
+      ...(notes.length ? { notes } : {}),
+      character_id: opponent.character_id,
+    };
   }
   if (opponent.creature) {
     const found = srdSearch('creature', opponent.creature, 1, true).results[0] as
@@ -558,7 +602,7 @@ async function contestRoll(db: Db, args: ToolArgs): Promise<CallToolResult> {
   const mine = composeFromSheet(db, { ...args, ...target, dc: undefined }, target);
   const other = opponentSide(db, args, contest.opponent, target);
 
-  // A condition that makes the character's side fail outright: the opponent takes the contest.
+  // A condition that makes either side fail outright skips its die.
   const ours = mine.autoFail
     ? null
     : await rollForTool(db, {
@@ -572,37 +616,62 @@ async function contestRoll(db: Db, args: ToolArgs): Promise<CallToolResult> {
         hidden: behindScreen(args),
         ...(mine.args.reroll_ones ? { reroll_ones: mine.args.reroll_ones } : {}),
       });
-  const theirs = await rollForTool(db, {
-    expr: d20With(other.bonus),
-    purpose: `${other.name}: ${args.purpose} (contest)`,
-    campaign_id: campaignId,
-    roll_type: mine.args.roll_type,
-    roller: 'dm',
-    hidden: behindScreen(args),
-  });
+  const theirs = other.autoFail
+    ? null
+    : await rollForTool(db, {
+        expr: d20With(other.bonus),
+        purpose: `${other.name}: ${args.purpose} (contest)`,
+        campaign_id: campaignId,
+        ...(other.character_id !== undefined ? { character_id: other.character_id } : {}),
+        ...(other.advantage && other.advantage !== 'none' ? { advantage: other.advantage } : {}),
+        roll_type: mine.args.roll_type,
+        roller: 'dm',
+        hidden: behindScreen(args),
+        ...(other.reroll_ones ? { reroll_ones: other.reroll_ones } : {}),
+      });
 
   // The character's side of a contest pays for what it rolled with, exactly as a plain check does.
   if (ours && mine.spent.length) {
     spendComposed(db, campaignId, requirePc(db, campaignId, args.character_id), mine.spent);
   }
 
-  const winner = mine.autoFail
-    ? 'opponent'
-    : ours!.total === theirs.total
+  const winner =
+    mine.autoFail && other.autoFail
       ? 'tie'
-      : ours!.total > theirs.total
-        ? 'character'
-        : 'opponent';
+      : mine.autoFail
+        ? 'opponent'
+        : other.autoFail
+          ? 'character'
+          : ours!.total === theirs!.total
+            ? 'tie'
+            : ours!.total > theirs!.total
+              ? 'character'
+              : 'opponent';
+  const rulesApplied = [
+    ...mine.notes,
+    ...(other.notes ?? []),
+    ...(theirs?.rerolled
+      ? [`${other.name} (${theirs.rerolled.trait}): natural 1 rerolled to ${theirs.rerolled.to}, for ${theirs.total}.`]
+      : []),
+  ];
   return reply(db, campaignId, {
     contest: {
       character: { name: mine.modifier.name, total: ours?.total ?? null, roll: ours?.output ?? `auto-fail: ${mine.autoFail}` },
-      opponent: { name: other.name, bonus: other.bonus, from: other.from, total: theirs.total, roll: theirs.output },
+      opponent: {
+        name: other.name,
+        bonus: other.bonus,
+        from: other.from,
+        total: theirs?.total ?? null,
+        roll: theirs?.output ?? `auto-fail: ${other.autoFail}`,
+        ...(other.advantage && other.advantage !== 'none' ? { advantage: other.advantage } : {}),
+      },
       winner,
       ...(mine.autoFail ? { auto_fail: mine.autoFail } : {}),
+      ...(other.autoFail ? { opponent_auto_fail: other.autoFail } : {}),
       ...(winner === 'tie' ? { tie: TIE_STANDS } : {}),
     },
     ...mine.fields,
-    ...(mine.notes.length ? { rules_applied: mine.notes } : {}),
+    ...(rulesApplied.length ? { rules_applied: rulesApplied } : {}),
   });
 }
 
@@ -697,69 +766,66 @@ export function registerDiceTools(server: McpServer, db: Db): void {
         roll_type: z
           .enum(['attack', 'check', 'save', 'damage', 'other'])
           .optional()
-          .describe('Only "attack" crits on a natural 20 and misses on a natural 1. Inferred from skill, ability or save, else "other".'),
+          .describe('Only "attack" crits on 20 / misses on 1. Inferred from skill/ability/save.'),
         roller: z
           .enum(['player', 'dm'])
           .optional()
-          .describe('"player" waits for their click, or rolls itself after a timeout; "dm" by default.'),
+          .describe('"player" waits for their click (or times out); default "dm".'),
         public: z.boolean().optional(),
         character_id: CHARACTER_ID,
-        skill: z
-          .string()
-          .optional()
-          .describe('The check\'s skill, e.g. "sleight_of_hand".'),
-        save: ABILITY.optional().describe('The saving throw, e.g. "dex".'),
-        against: z.array(z.string()).optional().describe('With save: conditions it avoids or ends, e.g. charmed.'),
-        ability: ABILITY.optional().describe('A raw ability check, e.g. "str".'),
+        skill: z.string().optional().describe('Skill name, e.g. "sleight_of_hand".'),
+        save: ABILITY.optional().describe('Saving throw ability, e.g. "dex".'),
+        against: z.array(z.string()).optional().describe('With save: conditions avoided/ended, e.g. charmed.'),
+        ability: ABILITY.optional().describe('Raw ability check, e.g. "str".'),
+        sense: SENSE.optional().describe('Sense used: Blinded auto-fails sight; Deafened auto-fails hearing.'),
         passive: z
           .boolean()
           .optional()
-          .describe('Passive check: 10 + modifier (+/-5 for Advantage/Disadvantage); needs skill or ability, rolls nothing, shows the player nothing.'),
+          .describe('Passive check (10 + mod, +/-5 Adv/Disadv); needs skill or ability, no roll.'),
         contest: z
           .object({
             opponent: z
               .object({
-                character_id: z.number().int().optional().describe('Another character; their sheet is read.'),
-                creature: z.string().optional().describe('An SRD creature; its stat block is read.'),
-                bonus: z.number().int().optional().describe('A flat bonus otherwise.'),
-                name: z.string().optional().describe('Their name, with bonus.'),
-                skill: z.string().optional().describe('Their skill, when it differs.'),
-                ability: ABILITY.optional().describe('Their ability, when it differs.'),
+                character_id: z.number().int().optional().describe('Character id; sheet is read.'),
+                creature: z.string().optional().describe('SRD creature name.'),
+                bonus: z.number().int().optional().describe('Flat bonus.'),
+                name: z.string().optional().describe('Name with bonus.'),
+                skill: z.string().optional().describe('Opponent skill if different.'),
+                ability: ABILITY.optional().describe('Opponent ability if different.'),
+                sense: SENSE.optional().describe('Opponent sense (sight/hearing).'),
               })
-              .describe('Exactly one of character_id, creature or bonus.'),
-            skill: z.string().optional().describe("The character's skill; default the top-level one."),
-            ability: ABILITY.optional().describe("The character's ability."),
-            save: ABILITY.optional().describe("The character's save."),
+              .describe('One of character_id, creature or bonus.'),
+            skill: z.string().optional().describe("Character's skill; default top-level."),
+            ability: ABILITY.optional().describe("Character's ability."),
+            save: ABILITY.optional().describe("Character's save."),
           })
           .optional()
-          .describe('Both sides roll; the higher total wins, a tie changes nothing.'),
+          .describe('Opposed roll; higher wins, tie changes nothing.'),
         group: z
           .array(z.number().int())
           .min(2)
           .optional()
-          .describe('Character ids for a group check: needs skill or ability and dc; passes when half or more succeed.'),
+          .describe('Character ids for group check; needs skill/ability and dc; half+ pass.'),
         tool: z
           .string()
           .optional()
-          .describe(
-            'A tool, e.g. "Thieves\' Tools": proficiency adds the bonus, or Advantage with a proficient skill. Keep its bonus out of expr.',
-          ),
+          .describe('Tool, e.g. "Thieves\' Tools": adds prof or Advantage with proficient skill.'),
         language: z
           .string()
           .optional()
-          .describe('A language needed: one they do not know means no roll - narrate what they miss.'),
+          .describe('Required language; unknown means no roll.'),
         bardic_inspiration: z
           .boolean()
           .optional()
-          .describe('Spend the held Bardic Inspiration die. Needs dc: rolled only if the test would fail, then spent (Peerless Skill refunds a miss).'),
+          .describe('Spend held Bardic Inspiration die (needs dc; Peerless Skill refunds miss).'),
         dark_ones_luck: z
           .boolean()
           .optional()
-          .describe("Dark One's Own Luck: +1d10 to this check or save; needs dc, rolled only if it would fail and spent only if it turns it."),
+          .describe("Dark One's Own Luck: +1d10 to check/save on failure (needs dc)."),
         boosts: z
           .array(z.string())
           .optional()
-          .describe('Homebrew boost ids from boosts_available, for a companion or your own roll; the player spends theirs in the window.'),
+          .describe('Homebrew boost ids from boosts_available (companions/DM; players click in UI).'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
@@ -776,8 +842,9 @@ export function registerDiceTools(server: McpServer, db: Db): void {
       refusePlayersOwnBoosts(db, args as ToolArgs);
       // A named skill, ability or save is the server's to resolve; the exhaustion penalty is in it already.
       const composed = namesATest(target) ? composeFromSheet(db, args as ToolArgs, target) : null;
-      // A condition that makes the save fail outright: no die is rolled, exactly as the combat path does.
+      // A condition that makes the save or check fail outright: no die is rolled, exactly as the combat path does.
       if (composed?.autoFail) {
+        const testWord = composed.args.roll_type === 'save' ? 'save' : 'check';
         return reply(db, args.campaign_id ?? null, {
           purpose: args.purpose,
           roll_type: composed.args.roll_type,
@@ -786,8 +853,38 @@ export function registerDiceTools(server: McpServer, db: Db): void {
           auto_fail: composed.autoFail,
           // No die is rolled and nothing is spent, so the reply must not claim a boost or a rationed
           // clause was used: those notes describe a roll that never happened.
-          rules_applied: [`${composed.autoFail}: the save fails automatically.`],
+          rules_applied: [`${composed.autoFail}: the ${testWord} fails automatically.`],
         });
+      }
+      // Raw-expression ability check with a required sense: Blinded auto-fails sight, Deafened auto-fails hearing.
+      if (
+        !composed &&
+        args.sense &&
+        args.campaign_id !== undefined &&
+        (args.character_id !== undefined || args.roller === 'player') &&
+        args.roll_type !== 'save' &&
+        args.roll_type !== 'attack' &&
+        args.roll_type !== 'damage'
+      ) {
+        const charId = args.character_id ?? (pcRow(db, args.campaign_id)?.id as number | undefined);
+        if (charId !== undefined) {
+          const row = db
+            .prepare('SELECT name, conditions_json FROM character WHERE id = ? AND campaign_id = ?')
+            .get(charId, args.campaign_id) as { name: string; conditions_json: string | null } | undefined;
+          const conds = row?.conditions_json ? (JSON.parse(row.conditions_json) as string[]) : [];
+          const failed = autoFailSenseBy(conds, args.sense);
+          if (row && failed) {
+            const reason = `${row.name} is ${failed} (check requires ${args.sense})`;
+            return reply(db, args.campaign_id, {
+              purpose: args.purpose,
+              roll_type: args.roll_type ?? 'check',
+              total: null,
+              outcome: 'failure',
+              auto_fail: reason,
+              rules_applied: [`${reason}: the check fails automatically.`],
+            });
+          }
+        }
       }
       const base = composed?.args ?? (args as ToolArgs);
       if (!base.expr) {

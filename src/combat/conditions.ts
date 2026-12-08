@@ -1,6 +1,9 @@
 // The 2024 SRD conditions as mechanics the engine reads: what each one does to a d20, a speed or a turn.
 import type { Ability } from '../core/rules.js';
 
+/** Senses an ability check can depend on for Blinded and Deafened auto-failure. */
+export type CheckSense = 'sight' | 'hearing';
+
 export interface ConditionRule {
   /** One line for the DM, the legal-action hints and the guide. */
   summary: string;
@@ -21,6 +24,8 @@ export interface ConditionRule {
   crit_within_5ft?: boolean;
   /** The holder's ability checks. */
   check_disadvantage?: boolean;
+  /** Senses whose ability checks fail without rolling (Blinded -> sight, Deafened -> hearing). */
+  auto_fail_senses?: CheckSense[];
   /** Saves the holder fails without rolling. */
   auto_fail_saves?: Ability[];
   save_disadvantage?: Ability[];
@@ -41,11 +46,12 @@ export const CONDITIONS: Record<string, ConditionRule> = {
     summary: 'Cannot see: its attacks have disadvantage, attacks against it have advantage, sight checks fail.',
     attack_disadvantage: true,
     attacked_advantage: true,
+    auto_fail_senses: ['sight'],
   },
   charmed: {
     summary: 'Cannot attack the charmer or target them with harmful effects; the charmer has advantage on social checks.',
   },
-  deafened: { summary: 'Cannot hear: checks that need hearing fail.' },
+  deafened: { summary: 'Cannot hear: checks that need hearing fail.', auto_fail_senses: ['hearing'] },
   frightened: {
     summary: 'Disadvantage on attacks and checks while the source is in sight, and it cannot move closer to it.',
     attack_disadvantage: true,
@@ -140,6 +146,10 @@ export const conditionDamageResistances = (conditions: string[]): string[] =>
 /** The conditions a creature holding this list cannot receive. */
 export const conditionImmunitiesFrom = (conditions: string[]): string[] =>
   rulesOf(conditions).flatMap((r) => r.condition_immunities ?? []);
+
+/** The condition in a list that makes an ability check needing this sense fail outright, or null. */
+export const autoFailSenseBy = (conditions: string[], sense: CheckSense): string | null =>
+  conditions.find((c) => conditionRule(c)?.auto_fail_senses?.includes(sense)) ?? null;
 
 /** 2024 exhaustion: every d20 test is reduced by 2 per level, and death comes at level 6. */
 export const exhaustionPenalty = (level: number): number => (level > 0 ? -2 * level : 0);

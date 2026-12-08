@@ -59,6 +59,7 @@ export const ITEM_MAGIC = z
         resistances: z.array(z.string()).optional(),
         vulnerabilities: z.array(z.string()).optional(),
         immunities: z.array(z.string()).optional(),
+        condition_immunities: z.array(z.string()).optional(),
         ac_bonus: z.number().int().optional(),
         clauses: clausesSchema
           .optional()

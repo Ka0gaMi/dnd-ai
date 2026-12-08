@@ -290,6 +290,27 @@ export function stabilizeCombatant(db: Db, input: { campaign_id: number; combata
 function runStabilizeCombatant(db: Db, input: { campaign_id: number; combatant_id: number; source?: string }) {
   const encounter = requireEncounter(db, input.campaign_id);
   const target = getCombatant(db, encounter.id, input.combatant_id);
+  if (!target.alive) {
+    throw refusal('rules', `${target.name} is already dead`, 'Pass the combatant_id of a dying or knocked-out creature.');
+  }
+  // A knocked-out creature (1+ HP and Unconscious) wakes on first aid rather than stabilizing death saves.
+  if (target.hp_current > 0 && target.conditions.includes('unconscious')) {
+    dropCondition(db, encounter, target, 'unconscious');
+    const log = [
+      logCombat(db, encounter, {
+        target_id: target.id,
+        kind: 'stabilize',
+        payload: { woken: true, source: input.source ?? null },
+        text: `${target.name} wakes up${input.source ? ` from ${input.source}` : ''}: no longer unconscious.`,
+      }),
+    ];
+    return finish(db, encounter, 'condition', `${target.name} wakes up.`, log, {
+      combatant_id: target.id,
+      woken: true,
+      hp_current: target.hp_current,
+      conditions: target.conditions,
+    });
+  }
   if (characterOf(target)) {
     throw refusal(
       'rules',
@@ -304,14 +325,11 @@ function runStabilizeCombatant(db: Db, input: { campaign_id: number; combatant_i
       'Pass the combatant_id of a party ally at 0 HP.',
     );
   }
-  if (!target.alive) {
-    throw refusal('rules', `${target.name} is already dead`, 'Pass the combatant_id of a party ally still dying at 0 HP.');
-  }
   if (target.hp_current > 0) {
     throw refusal(
       'rules',
       `${target.name} is at ${target.hp_current} HP and is not dying`,
-      'Pass the combatant_id of a party ally at 0 HP.',
+      'Pass the combatant_id of a party ally at 0 HP or a knocked-out unconscious creature.',
     );
   }
   target.flags = { ...target.flags, stable: true };

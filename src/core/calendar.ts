@@ -1,8 +1,8 @@
 // In-world time: a plain 12-month, 30-day calendar with a season derived from the month and the
 // day's weather rolled from the season table. Real-world dates stay on the event rows.
 import type { Db } from '../db/connection.js';
-import { getCampaign, logEvent } from './campaign.js';
-import { rechargeDailyItems } from './character.js';
+import { getCampaign, logEvent, type RollRecord } from './campaign.js';
+import { rechargeDailyItems, rollDailyRechargeDice, type RestRollSource } from './character.js';
 import { hashSeed, rollTable } from './tables.js';
 import { onDayChange } from './world-hooks.js';
 
@@ -143,8 +143,7 @@ export function isCalendarSet(db: Db, campaignId: number): boolean {
   return row !== undefined;
 }
 
-export function nowState(db: Db, campaignId: number): NowState {
-  const cal = getCalendar(db, campaignId);
+function stateOf(campaignId: number, cal: Calendar): NowState {
   return {
     year: cal.year,
     month: cal.month,
@@ -157,6 +156,29 @@ export function nowState(db: Db, campaignId: number): NowState {
     season: cal.season,
     weather: weatherFor(campaignId, cal),
   };
+}
+
+export function nowState(db: Db, campaignId: number): NowState {
+  return stateOf(campaignId, getCalendar(db, campaignId));
+}
+
+/** Projects a time delta onto the current calendar without writing to the database. */
+export function projectTime(
+  db: Db,
+  campaignId: number,
+  delta: { minutes?: number; hours?: number; days?: number } = {},
+): { before: NowState; after: NowState; cal: Calendar; moved: boolean } {
+  const current = getCalendar(db, campaignId);
+  const before = stateOf(campaignId, current);
+  const cal = addTime(current, delta);
+  const moved = (delta.minutes ?? 0) + (delta.hours ?? 0) + (delta.days ?? 0) !== 0;
+  return { before, after: stateOf(campaignId, cal), cal, moved };
+}
+
+/** Feeds pre-rolled recharge totals into rechargeDailyItems without calling the player source again. */
+function queueRollSource(totals: number[]): RestRollSource {
+  let index = 0;
+  return () => ({ total: totals[index++]! }) as RollRecord;
 }
 
 /** Adds the minutes, hours and days, rolling over into months and years. */
@@ -179,6 +201,7 @@ function addTime(cal: Calendar, delta: { minutes?: number; hours?: number; days?
 
 export interface TimeChange extends NowState {
   changed: { date: boolean; time_of_day: boolean; season: boolean; weather: boolean };
+  recharged?: string[];
 }
 
 /**
@@ -189,32 +212,32 @@ export function advanceTime(
   db: Db,
   campaignId: number,
   delta: { minutes?: number; hours?: number; days?: number } = {},
+  rollSource?: RestRollSource,
 ): TimeChange {
-  const before = nowState(db, campaignId);
-  const cal = addTime(getCalendar(db, campaignId), delta);
-  const moved = (delta.minutes ?? 0) + (delta.hours ?? 0) + (delta.days ?? 0) !== 0;
-  if (moved) {
-    db.prepare('UPDATE campaign SET calendar_json = ? WHERE id = ?').run(JSON.stringify(cal), campaignId);
-  }
-  const after = nowState(db, campaignId);
+  const { before, after, cal, moved } = projectTime(db, campaignId, delta);
   const changed = {
     date: after.day !== before.day || after.month !== before.month || after.year !== before.year,
     time_of_day: after.time_of_day !== before.time_of_day,
     season: after.season !== before.season,
     weather: after.weather !== before.weather,
   };
+  let recharged: string[] = [];
   if (moved) {
-    logEvent(db, {
-      campaign_id: campaignId,
-      kind: 'time',
-      text: `Time passes: it is now ${after.time_of_day} on ${after.date_text} (${after.season}, ${after.weather}).`,
-      payload: { calendar: cal, weather: after.weather, changed },
-    });
-    // A wand that recharges at dawn fills up the moment the clock passes it.
-    rechargeDailyItems(db, campaignId, before, after);
-    if (changed.date) onDayChange(db, campaignId);
+    const preRolled = rollSource ? rollDailyRechargeDice(db, campaignId, before, after, rollSource) : undefined;
+    db.transaction(() => {
+      db.prepare('UPDATE campaign SET calendar_json = ? WHERE id = ?').run(JSON.stringify(cal), campaignId);
+      logEvent(db, {
+        campaign_id: campaignId,
+        kind: 'time',
+        text: `Time passes: it is now ${after.time_of_day} on ${after.date_text} (${after.season}, ${after.weather}).`,
+        payload: { calendar: cal, weather: after.weather, changed },
+      });
+      // A wand that recharges at dawn fills up the moment the clock passes it.
+      recharged = rechargeDailyItems(db, campaignId, before, after, preRolled ? queueRollSource(preRolled) : undefined);
+      if (changed.date) onDayChange(db, campaignId);
+    })();
   }
-  return { ...after, changed };
+  return { ...after, changed, ...(recharged.length ? { recharged } : {}) };
 }
 
 /** Sets today's weather to the DM's text; it lapses when the in-world day changes. */
@@ -248,14 +271,22 @@ export interface SetCalendarInput {
 
 export interface CalendarSet extends NowState {
   era_name: string | null;
+  recharged?: string[];
 }
 
 /**
  * Sets the campaign clock to an exact date, keeping any field the caller omits. Recomputes the
  * season (an override wins until cleared), rolls the new date's weather and logs a time event.
  */
-export function setCalendar(db: Db, campaignId: number, input: SetCalendarInput): CalendarSet {
+export function setCalendar(
+  db: Db,
+  campaignId: number,
+  input: SetCalendarInput,
+  rollSource?: RestRollSource,
+): CalendarSet {
+  const hadCalendar = Boolean(getCampaign(db, campaignId).calendar_json);
   const before = getCalendar(db, campaignId);
+  const beforeNow = hadCalendar ? stateOf(campaignId, before) : null;
   const month = input.month ?? before.month;
   if (!Number.isInteger(month) || month < 1 || month > MONTHS_PER_YEAR) {
     throw new Error(`month must be between 1 and ${MONTHS_PER_YEAR}.`);
@@ -282,13 +313,28 @@ export function setCalendar(db: Db, campaignId: number, input: SetCalendarInput)
     set: true,
   };
   cal.season = resolveSeason(cal);
-  db.prepare('UPDATE campaign SET calendar_json = ? WHERE id = ?').run(JSON.stringify(cal), campaignId);
-  const after = nowState(db, campaignId);
-  logEvent(db, {
-    campaign_id: campaignId,
-    kind: 'time',
-    text: `The calendar is set to ${cal.day} ${monthName(cal)}, ${cal.year} (${after.season}, ${after.time_of_day}).`,
-    payload: { calendar: cal },
-  });
-  return { ...after, era_name: cal.era_name };
+  const after = stateOf(campaignId, cal);
+  const preRolled =
+    beforeNow && rollSource ? rollDailyRechargeDice(db, campaignId, beforeNow, after, rollSource) : undefined;
+  let recharged: string[] = [];
+  db.transaction(() => {
+    db.prepare('UPDATE campaign SET calendar_json = ? WHERE id = ?').run(JSON.stringify(cal), campaignId);
+    logEvent(db, {
+      campaign_id: campaignId,
+      kind: 'time',
+      text: `The calendar is set to ${cal.day} ${monthName(cal)}, ${cal.year} (${after.season}, ${after.time_of_day}).`,
+      payload: { calendar: cal },
+    });
+    // Moving an initialized clock forward across dawn or dusk recharges daily items just like advanceTime.
+    if (beforeNow) {
+      recharged = rechargeDailyItems(
+        db,
+        campaignId,
+        beforeNow,
+        after,
+        preRolled ? queueRollSource(preRolled) : undefined,
+      );
+    }
+  })();
+  return { ...after, era_name: cal.era_name, ...(recharged.length ? { recharged } : {}) };
 }

@@ -5,7 +5,7 @@ import { pcRow } from '../../core/campaign.js';
 import { deathSave, exhaustionPenalty, partyRest, setCondition, setExhaustion, stabilize } from '../../core/character.js';
 import { setCombatCondition } from '../../combat/engine.js';
 import { stabilizeCombatant } from '../../combat/hp.js';
-import { awaitPlayerRoll, playerRollsStep, restWithPlayerRolls } from '../../core/rolls.js';
+import { advanceTimeWithPlayerRolls, awaitPlayerRoll, playerRollsStep, restWithPlayerRolls } from '../../core/rolls.js';
 import { registerOpTool } from './op.js';
 import { reply } from './result.js';
 import { turnReply } from './combat.js';
@@ -32,6 +32,20 @@ async function clickedDeathSave(
     context: { encounter_id: null, tool: 'condition', step: 'death_save', actor_id: pc!.id as number },
   });
   return { total: record.total, natural_d20: record.natural_d20 };
+}
+
+/** The active combatant row for a character in a running encounter, if they are currently in one. */
+function activeCombatantId(db: Db, campaignId: number, characterId?: number): number | undefined {
+  const resolved = characterId ?? (pcRow(db, campaignId)?.id as number | undefined);
+  if (resolved === undefined) return undefined;
+  const row = db
+    .prepare(
+      `SELECT combatant.id AS id
+         FROM combatant JOIN encounter ON encounter.id = combatant.encounter_id
+        WHERE encounter.campaign_id = ? AND encounter.status = 'active' AND combatant.character_id = ?`,
+    )
+    .get(campaignId, resolved) as { id: number } | undefined;
+  return row?.id;
 }
 
 export function registerConditionTools(server: McpServer, db: Db): void {
@@ -69,7 +83,10 @@ export function registerConditionTools(server: McpServer, db: Db): void {
         uses: ['combatant_id', 'duration_rounds'],
         run: (args) => {
           const { op, ...input } = args;
-          if (input.duration_rounds !== undefined && input.combatant_id === undefined) {
+          const isExhaustion = input.condition!.trim().toLowerCase() === 'exhaustion';
+          const resolvedCombatantId =
+            input.combatant_id ?? (isExhaustion ? undefined : activeCombatantId(db, input.campaign_id, input.character_id));
+          if (input.duration_rounds !== undefined && resolvedCombatantId === undefined) {
             const refused: CallToolResult = {
               isError: true,
               content: [
@@ -81,18 +98,21 @@ export function registerConditionTools(server: McpServer, db: Db): void {
             };
             return refused;
           }
-          if (input.combatant_id !== undefined) {
-            return turnReply(
-              db,
-              input.campaign_id,
-              setCombatCondition(db, {
-                campaign_id: input.campaign_id,
-                combatant_id: input.combatant_id,
-                condition: input.condition!,
-                active: input.active!,
-                duration_rounds: input.duration_rounds,
-              }),
-            );
+          if (resolvedCombatantId !== undefined) {
+            const combatResult = setCombatCondition(db, {
+              campaign_id: input.campaign_id,
+              combatant_id: resolvedCombatantId,
+              condition: input.condition!,
+              active: input.active!,
+              duration_rounds: input.duration_rounds,
+            });
+            if (input.combatant_id !== undefined) return turnReply(db, input.campaign_id, combatResult);
+            const target = combatResult.state.combatants.find((c) => c.id === combatResult.combatant_id);
+            return reply(db, input.campaign_id, {
+              name: target?.name ?? null,
+              combatant_id: combatResult.combatant_id,
+              conditions: combatResult.conditions,
+            });
           }
           return reply(
             db,
@@ -236,7 +256,14 @@ export function registerConditionTools(server: McpServer, db: Db): void {
     async ({ party, ...input }) => {
       const asked = { ...input, hit_dice_to_spend: input.hit_dice ?? input.hit_dice_to_spend };
       if (party) {
-        return reply(db, input.campaign_id, { ...(await partyRest(db, asked, (one) => restWithPlayerRolls(db, one))) });
+        return reply(db, input.campaign_id, {
+          ...(await partyRest(
+            db,
+            asked,
+            (one) => restWithPlayerRolls(db, one),
+            (hours) => advanceTimeWithPlayerRolls(db, input.campaign_id, { hours }),
+          )),
+        });
       }
       return reply(db, input.campaign_id, { ...(await restWithPlayerRolls(db, asked)) });
     },

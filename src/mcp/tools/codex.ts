@@ -127,6 +127,7 @@ export function registerCodexTools(server: McpServer, db: Db): void {
         summary: 'Read one entity with its voice card, notes and links',
         requires: [],
         uses: ['id', 'name'],
+        readOnly: true,
         run: (args) => {
           const { op, ...input } = args;
           return reply(

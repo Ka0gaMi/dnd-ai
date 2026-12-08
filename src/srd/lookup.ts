@@ -1033,12 +1033,15 @@ const MUNDANE_CONTAINERS = new Map<string, number | undefined>([
 // "Efficient Quiver" is what 2024 calls the Quiver of Ehlonna.
 const MAGIC_CONTAINERS = new Set(['bag-of-holding', 'handy-haversack', 'portable-hole', 'efficient-quiver']);
 
+/** SRD phrasing indicating a magic container's extradimensional space carries its contents weightlessly. */
+const WEIGHTLESS_CONTENTS = /regardless of its contents|weighs next to nothing|never weighing more than/i;
+
 /** What one of those magic containers holds: the largest capacity its text states. */
 function magicContainerCapacity(desc: string): ContainerCapacity {
   const stated = [...desc.matchAll(/holds? up to ([\d,]+) pounds/gi)].map((m) => Number(m[1]!.replace(/,/g, '')));
   return {
     ...(stated.length === 0 ? {} : { capacity_lb: Math.max(...stated) }),
-    ...(/regardless of its contents/i.test(desc) ? { weightless_contents: true } : {}),
+    ...(WEIGHTLESS_CONTENTS.test(desc) ? { weightless_contents: true } : {}),
   };
 }
 

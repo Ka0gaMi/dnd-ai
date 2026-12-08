@@ -244,11 +244,11 @@ function runMoveToken(
   const map = encounterMap(encounter);
   const ruling = input.ruling?.reason.trim();
   if (input.ruling && !ruling) throw new Error('A DM ruling needs a reason: what the player did to earn it.');
-  // Dragging a grappled creature halves the mover's speed unless it is two or more sizes smaller.
+  // Dragging a grappled creature halves the mover's speed unless it is Tiny or two or more sizes smaller.
   const dragged = (mover.flags.grappling ?? [])
     .map((id) => combatants.find((c) => c.id === id))
     .filter((c): c is Combatant => c !== undefined && c.alive && c.flags.grappled_by === mover.id);
-  const heavy = dragged.some((c) => footprintSizes(mover.size) - footprintSizes(c.size) < 2);
+  const heavy = dragged.some((c) => c.size !== 'T' && footprintSizes(mover.size) - footprintSizes(c.size) < 2);
   const speedLimit = dragged.length > 0 && heavy ? Math.floor(mover.movement_left / 2) : mover.movement_left;
   const budget = Math.min(speedLimit, input.max_ft ?? speedLimit);
 

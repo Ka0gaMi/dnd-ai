@@ -39,6 +39,11 @@ export function droppedToZero(db: Db, encounter: EncounterRow, victim: Combatant
       by_me: killer?.id === combatant.id,
     });
     for (const outcome of outcomes) entries.push(...applyOutcome(db, encounter, combatant, sheet, outcome));
+    if (outcomes.length > 0 && killer && combatant.id === killer.id) {
+      const latest = getCombatant(db, encounter.id, killer.id);
+      killer.movement_left = latest.movement_left;
+      killer.flags = latest.flags;
+    }
   }
   return entries;
 }
@@ -109,6 +114,7 @@ export function applyOutcome(
   if (outcome.movement_ft) {
     on.movement_left += outcome.movement_ft;
     saveCombatant(db, on);
+    who.movement_left = on.movement_left;
   }
   const healed = outcome.heal_amount ?? (outcome.heal_expr ? rollHealing(outcome.heal_expr, sheet).total : 0);
   if (healed > 0) {

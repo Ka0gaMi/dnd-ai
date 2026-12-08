@@ -12,6 +12,7 @@ import {
   dmItems,
   itemEquipment,
   maskItemsForPlayer,
+  passiveScore,
   sheetExtras,
   type AcBreakdown,
   type InventoryItem,
@@ -141,6 +142,8 @@ export interface CharacterSummary {
   proficiency_bonus: number;
   initiative_bonus: number;
   passive_perception: number;
+  passive_insight: number;
+  passive_investigation: number;
   carried_lb: number;
   capacity_lb: number;
   encumbered: boolean;
@@ -810,7 +813,9 @@ export function getCharacterSheet(
         (features.some((f) => f.mechanics?.initiative_proficiency) ? proficiencyBonus(row.level as number) : 0) +
         // And what an `always` clause adds, which is the number the fight rolls with.
         grants.initiative,
-    passive_perception: overrides.passive_perception ?? 10 + (skills?.perception?.bonus ?? 0),
+    passive_perception: passiveScore(db, campaignId, row.id as number, { skill: 'perception' }).total,
+    passive_insight: passiveScore(db, campaignId, row.id as number, { skill: 'insight' }).total,
+    passive_investigation: passiveScore(db, campaignId, row.id as number, { skill: 'investigation' }).total,
     carried_lb: load.carried_lb,
     capacity_lb: load.capacity_lb,
     encumbered,

@@ -133,6 +133,8 @@ export interface CombatFlags {
   peerless_aim_used?: boolean;
   /** The homebrew clauses that have fired this turn, by their resource key: the once-a-turn ones. */
   homebrew_used?: string[];
+  /** Structured bonus-die metadata keyed by active effect id, read back onto Effect rows. */
+  effect_bonus_dice?: Record<string, EffectBonusDie>;
 }
 
 export type CombatantKind = 'pc' | 'companion' | 'monster';
@@ -183,6 +185,15 @@ export interface Combatant extends Token {
   portrait_path: string | null;
 }
 
+/** A structured die added to or subtracted from matching d20 tests while its effect stays active. */
+export interface EffectBonusDie {
+  dice: string;
+  sign: 1 | -1;
+  applies_to: Array<'attack' | 'save' | 'check'>;
+  once?: boolean;
+  skill?: string;
+}
+
 export interface Effect {
   id: number;
   encounter_id: number;
@@ -200,6 +211,7 @@ export interface Effect {
   concentration_of: number | null;
   created_round: number;
   active: boolean;
+  bonus_die?: EffectBonusDie;
 }
 
 export interface CombatLogEntry {
@@ -435,8 +447,11 @@ export function saveCombatant(db: Db, c: Combatant): void {
 }
 
 function toEffect(row: Record<string, unknown>): Effect {
+  const id = row.id as number;
+  const targetFlags = parse(row.target_flags_json as string | null | undefined ?? null, {} as CombatFlags);
+  const bonusDie = targetFlags.effect_bonus_dice?.[String(id)];
   return {
-    id: row.id as number,
+    id,
     encounter_id: row.encounter_id as number,
     target_id: row.target_id as number,
     source_id: (row.source_id as number | null) ?? null,
@@ -452,13 +467,20 @@ function toEffect(row: Record<string, unknown>): Effect {
     concentration_of: (row.concentration_of as number | null) ?? null,
     created_round: row.created_round as number,
     active: row.active === 1,
+    ...(bonusDie ? { bonus_die: bonusDie } : {}),
   };
 }
 
 export function listEffects(db: Db, encounterId: number, activeOnly = true): Effect[] {
   return (
     db
-      .prepare(`SELECT * FROM effect WHERE encounter_id = ?${activeOnly ? ' AND active = 1' : ''} ORDER BY id`)
+      .prepare(
+        `SELECT e.*, c.flags_json AS target_flags_json
+           FROM effect e
+           LEFT JOIN combatant c ON c.id = e.target_id
+          WHERE e.encounter_id = ?${activeOnly ? ' AND e.active = 1' : ''}
+          ORDER BY e.id`,
+      )
       .all(encounterId) as Array<Record<string, unknown>>
   ).map(toEffect);
 }
@@ -466,7 +488,13 @@ export function listEffects(db: Db, encounterId: number, activeOnly = true): Eff
 export function effectsFor(db: Db, encounterId: number, targetId: number, tick: 'start' | 'end'): Effect[] {
   return (
     db
-      .prepare('SELECT * FROM effect WHERE encounter_id = ? AND target_id = ? AND tick = ? AND active = 1 ORDER BY id')
+      .prepare(
+        `SELECT e.*, c.flags_json AS target_flags_json
+           FROM effect e
+           LEFT JOIN combatant c ON c.id = e.target_id
+          WHERE e.encounter_id = ? AND e.target_id = ? AND e.tick = ? AND e.active = 1
+          ORDER BY e.id`,
+      )
       .all(encounterId, targetId, tick) as Array<Record<string, unknown>>
   ).map(toEffect);
 }

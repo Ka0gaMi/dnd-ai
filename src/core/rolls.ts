@@ -2,8 +2,25 @@ import { EventEmitter } from 'node:events';
 import { playerKeySalt, scrubPurpose } from '../combat/log-view.js';
 import type { Db } from '../db/connection.js';
 import { bus } from './bus.js';
+import {
+  advanceTime,
+  setCalendar,
+  type CalendarSet,
+  type NowState,
+  type SetCalendarInput,
+  type TimeChange,
+} from './calendar.js';
 import { getCampaign, logEvent, pcRow, type RollRecord } from './campaign.js';
-import { rest, spendFeatureResource, spendInspiration, type RestInput, type RestResult, type RestRollSource } from './character.js';
+import {
+  rechargeDailyItems,
+  rest,
+  spendFeatureResource,
+  spendInspiration,
+  type RestInput,
+  type RestResult,
+  type RestRollRequest,
+  type RestRollSource,
+} from './character.js';
 import { maskItemKeys, type RollBoost } from '../combat/homebrew.js';
 import {
   applyRollOverride,
@@ -656,11 +673,17 @@ export async function awaitPlayerRoll(
   return chosen.length ? { ...roll, boosts_chosen: chosen } : roll;
 }
 
-/** A rest die the player has not answered yet: the rest stops here until the card resolves. */
+/** A rest or recharge die the player has not answered yet: the operation pauses until the card resolves. */
 class RestRollPending extends Error {
-  constructor(readonly pending: PendingRollRow) {
-    super(`Waiting for the player to roll ${pending.expr} (${pending.purpose}).`);
+  constructor(readonly request: RestRollRequest) {
+    super(`Waiting for the player to roll ${request.expr} (${request.purpose}).`);
   }
+}
+
+/** Whether the table asked the player to click every non-d20 die (rests, item recharges). */
+function playerRollsAllDice(db: Db, campaignId: number): boolean {
+  const settings = getSettings(db, campaignId);
+  return settings.roll_mode === 'player' && settings.player_rolls === 'all';
 }
 
 /**
@@ -668,34 +691,68 @@ class RestRollPending extends Error {
  * every die. A companion's rest never waits, and neither does a rest under roll_mode 'auto'.
  */
 function restRollsToPlayer(db: Db, campaignId: number, characterId?: number): boolean {
-  const settings = getSettings(db, campaignId);
-  return settings.roll_mode === 'player' && settings.player_rolls === 'all' && isPlayerCharacter(db, campaignId, characterId);
+  return playerRollsAllDice(db, campaignId) && isPlayerCharacter(db, campaignId, characterId);
 }
 
-/**
- * A rest the way the table asked for it: under player_rolls 'all' the hit dice and any homebrew rest
- * healing wait on a card like every other player roll, with the same timeout fallback. The rest body
- * is synchronous, so it is run again from the current sheet once each card resolves.
- */
-export async function restWithPlayerRolls(db: Db, input: RestInput): Promise<RestResult> {
-  if (!restRollsToPlayer(db, input.campaign_id, input.character_id)) return rest(db, input);
-  const timeoutMs = getSettings(db, input.campaign_id).roll_timeout_s * 1000;
+/** Runs a synchronous operation that may pause for player rolls, pushing each pending card outside any transaction. */
+async function runWithPlayerRolls<T>(db: Db, campaignId: number, run: (source: RestRollSource) => T): Promise<T> {
+  const timeoutMs = getSettings(db, campaignId).roll_timeout_s * 1000;
   const answers: RollRecord[] = [];
   for (;;) {
     let served = 0;
     const source: RestRollSource = (request) => {
       if (served < answers.length) return answers[served++]!;
-      // The rest has reached a die the player has not rolled: push the card and stop this run.
-      throw new RestRollPending(createPendingRoll(db, { ...request, campaign_id: input.campaign_id }));
+      throw new RestRollPending(request);
     };
     try {
-      return rest(db, input, source);
+      return run(source);
     } catch (err) {
       if (!(err instanceof RestRollPending)) throw err;
-      // Outside any transaction, so the wait never holds one open; a timeout or a rewind rolls it here.
-      answers.push(await awaitPendingRoll(db, err.pending, timeoutMs));
+      // Outside any transaction, so creating and awaiting the card never rolls back or holds a lock.
+      const pending = createPendingRoll(db, { ...err.request, campaign_id: campaignId });
+      answers.push(await awaitPendingRoll(db, pending, timeoutMs));
     }
   }
+}
+
+/**
+ * A rest the way the table asked for it: under player_rolls 'all' the hit dice, homebrew rest healing
+ * and PC dawn/dusk recharge dice wait on a card like every other player roll, with the same timeout fallback.
+ */
+export async function restWithPlayerRolls(db: Db, input: RestInput): Promise<RestResult> {
+  if (!restRollsToPlayer(db, input.campaign_id, input.character_id)) return rest(db, input);
+  return runWithPlayerRolls(db, input.campaign_id, (source) => rest(db, input, source));
+}
+
+/** Recharges daily items across a clock jump, routing PC recharge dice to the player under player_rolls 'all'. */
+export async function rechargeDailyItemsWithPlayerRolls(
+  db: Db,
+  campaignId: number,
+  before: NowState,
+  after: NowState,
+): Promise<string[]> {
+  if (!playerRollsAllDice(db, campaignId)) return rechargeDailyItems(db, campaignId, before, after);
+  return runWithPlayerRolls(db, campaignId, (source) => rechargeDailyItems(db, campaignId, before, after, source));
+}
+
+/** Advances the campaign clock, routing PC dawn/dusk item recharge dice to the player under player_rolls 'all'. */
+export async function advanceTimeWithPlayerRolls(
+  db: Db,
+  campaignId: number,
+  delta: { minutes?: number; hours?: number; days?: number } = {},
+): Promise<TimeChange> {
+  if (!playerRollsAllDice(db, campaignId)) return advanceTime(db, campaignId, delta);
+  return runWithPlayerRolls(db, campaignId, (source) => advanceTime(db, campaignId, delta, source));
+}
+
+/** Sets the campaign calendar, routing PC dawn/dusk item recharge dice to the player under player_rolls 'all'. */
+export async function setCalendarWithPlayerRolls(
+  db: Db,
+  campaignId: number,
+  input: SetCalendarInput,
+): Promise<CalendarSet> {
+  if (!playerRollsAllDice(db, campaignId)) return setCalendar(db, campaignId, input);
+  return runWithPlayerRolls(db, campaignId, (source) => setCalendar(db, campaignId, input, source));
 }
 
 async function awaitPendingRoll(db: Db, pending: PendingRollRow, timeoutMs: number): Promise<RollRecord> {

@@ -1,7 +1,8 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Db } from '../../db/connection.js';
-import { advanceTime, setCalendar, setWeather } from '../../core/calendar.js';
+import { setWeather, type SetCalendarInput } from '../../core/calendar.js';
+import { advanceTimeWithPlayerRolls, setCalendarWithPlayerRolls } from '../../core/rolls.js';
 import {
   addAct,
   addPlotThread,
@@ -214,6 +215,7 @@ export function registerStoryTools(server: McpServer, db: Db): void {
         summary: 'List unresolved rumours to narrate, unheard first; marks nothing',
         requires: [],
         uses: ['scope', 'limit', 'heard'],
+        readOnly: true,
         run: (args) => {
           const { op, ...input } = args;
           return reply(db, input.campaign_id, {
@@ -269,21 +271,25 @@ export function registerStoryTools(server: McpServer, db: Db): void {
         summary: 'Move the in-world clock by minutes, hours or days',
         requires: [],
         uses: ['minutes', 'hours', 'days'],
-        run: (args) => {
+        run: async (args) => {
           const { op, ...input } = args;
-          return reply(db, input.campaign_id, advanceTime(db, input.campaign_id, input) as unknown as Record<string, unknown>);
+          return reply(
+            db,
+            input.campaign_id,
+            (await advanceTimeWithPlayerRolls(db, input.campaign_id, input)) as unknown as Record<string, unknown>,
+          );
         },
       },
       set_calendar: {
         summary: 'Set the in-world date, clock and calendar outright',
         requires: [],
         uses: ['year', 'month', 'day', 'hour', 'minute', 'month_names', 'era_name', 'season_override', 'hemisphere'],
-        run: (args) => {
+        run: async (args) => {
           const { op, ...input } = args;
           return reply(
             db,
             input.campaign_id,
-            setCalendar(db, input.campaign_id, input as Parameters<typeof setCalendar>[2]) as unknown as Record<string, unknown>,
+            (await setCalendarWithPlayerRolls(db, input.campaign_id, input as SetCalendarInput)) as unknown as Record<string, unknown>,
           );
         },
       },

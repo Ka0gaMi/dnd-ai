@@ -57,6 +57,8 @@ export interface D20Context {
   auto_fail: string | null;
   /** The roller's trait that rerolls a natural 1 (Halfling Luck), for rollD20's reroll_ones. */
   reroll_ones: string | null;
+  /** Effect ids with `bonus_die.once` that should be ended once this d20 roll actually resolves. */
+  once_bonus_effects?: number[];
 }
 
 interface D20Ask {
@@ -112,36 +114,89 @@ export function charmedBy(db: Db, encounter: EncounterRow, roller: Combatant, ta
   );
 }
 
+/** Ends any single-use bonus-die effects consumed by a resolved d20 roll. */
+export function consumeBonusEffects(db: Db, encounter: EncounterRow, ids: number[] | undefined): void {
+  if (!ids || ids.length === 0) return;
+  const stmt = db.prepare('UPDATE effect SET active = 0 WHERE id = ? AND encounter_id = ?');
+  for (const id of ids) stmt.run(id, encounter.id);
+}
+
 /**
- * Bless and Bane put 1d4 on or off attack rolls and saves, and Guidance adds 1d4 to checks with the skill
- * its effect name carries ("Guidance (Stealth)"). Each spell counts once, however many castings are on the roller.
+ * Structured `effect.bonus_die` buffs (Bless, Bane, Guidance, or custom dice buffs) plus backwards-compatible
+ * fallback for older saved Bless/Bane/Guidance rows without `bonus_die`. Each named spell counts once.
  */
-function bonusDice(db: Db, encounter: EncounterRow, roller: Combatant, ask: D20Ask): { dice: string; notes: string[] } {
-  const names = listEffects(db, encounter.id)
-    .filter((e) => e.target_id === roller.id)
-    .map((e) => e.name.trim());
+function bonusDice(
+  db: Db,
+  encounter: EncounterRow,
+  roller: Combatant,
+  ask: D20Ask,
+): { dice: string; notes: string[]; onceIds: number[] } {
+  const mine = listEffects(db, encounter.id).filter((e) => e.target_id === roller.id);
+  const skillKey = (text: string): string => text.toLowerCase().replace(/[^a-z]/g, '');
   let dice = '';
   const notes: string[] = [];
+  const onceIds: number[] = [];
+  const seen = new Set<string>();
+
+  for (const effect of mine) {
+    const bd = effect.bonus_die;
+    if (!bd || !bd.applies_to.includes(ask.kind)) continue;
+    const name = effect.name.trim();
+    const dedupeKey = /^bless(ed)?(\s*\(.*\))?$/i.test(name)
+      ? 'bless'
+      : /^bane(\s*\(.*\))?$/i.test(name)
+        ? 'bane'
+        : /^guidance(\s*\(.*\))?$/i.test(name)
+          ? 'guidance'
+          : name.toLowerCase();
+    if (seen.has(dedupeKey)) continue;
+    if (ask.kind === 'check') {
+      const requiredSkill = bd.skill ?? (/^guidance\b/i.test(name) ? /\(([^)]+)\)/.exec(name)?.[1] : undefined);
+      if (requiredSkill !== undefined) {
+        if (!ask.skill || skillKey(requiredSkill) !== skillKey(ask.skill)) continue;
+      } else if (/^guidance$/i.test(name)) {
+        if (ask.skill) notes.push('Guidance names no skill, so it adds nothing: apply it as "Guidance (Stealth)"');
+        continue;
+      }
+    }
+    const clean = bd.dice.trim().replace(/^[+-]/, '');
+    if (!clean) continue;
+    const signedDie = `${bd.sign < 0 ? '-' : '+'}${clean}`;
+    seen.add(dedupeKey);
+    dice += signedDie;
+    notes.push(`${name}: ${signedDie}`);
+    if (bd.once) onceIds.push(effect.id);
+  }
+
+  const legacyNames = mine.filter((e) => !e.bonus_die).map((e) => e.name.trim());
   if (ask.kind !== 'check') {
-    if (names.some((name) => /^bless(ed)?(\s*\(.*\))?$/i.test(name))) {
+    if (!seen.has('bless') && legacyNames.some((name) => /^bless(ed)?(\s*\(.*\))?$/i.test(name))) {
+      seen.add('bless');
       dice += '+1d4';
       notes.push('Bless: +1d4');
     }
-    if (names.some((name) => /^bane(\s*\(.*\))?$/i.test(name))) {
+    if (!seen.has('bane') && legacyNames.some((name) => /^bane(\s*\(.*\))?$/i.test(name))) {
+      seen.add('bane');
       dice += '-1d4';
       notes.push('Bane: -1d4');
     }
-    return { dice, notes };
+  } else if (!seen.has('guidance')) {
+    const guidance = legacyNames.filter((name) => /^guidance(\s*\(.*\))?$/i.test(name));
+    if (ask.skill && guidance.length > 0) {
+      const skill = guidance
+        .map((name) => /\(([^)]+)\)/.exec(name)?.[1])
+        .find((named) => named && skillKey(named) === skillKey(ask.skill!));
+      if (skill) {
+        seen.add('guidance');
+        dice += '+1d4';
+        notes.push(`Guidance (${skill}): +1d4`);
+      } else if (guidance.some((name) => !name.includes('('))) {
+        notes.push('Guidance names no skill, so it adds nothing: apply it as "Guidance (Stealth)"');
+      }
+    }
   }
-  const guidance = names.filter((name) => /^guidance(\s*\(.*\))?$/i.test(name));
-  if (!ask.skill || guidance.length === 0) return { dice, notes };
-  const key = (text: string): string => text.toLowerCase().replace(/[^a-z]/g, '');
-  const skill = guidance.map((name) => /\(([^)]+)\)/.exec(name)?.[1]).find((named) => named && key(named) === key(ask.skill!));
-  if (skill) return { dice: '+1d4', notes: [`Guidance (${skill}): +1d4`] };
-  if (guidance.some((name) => !name.includes('('))) {
-    notes.push('Guidance names no skill, so it adds nothing: apply it as "Guidance (Stealth)"');
-  }
-  return { dice, notes };
+
+  return { dice, notes, onceIds };
 }
 
 /**
@@ -261,9 +316,10 @@ export function d20Context(db: Db, encounter: EncounterRow, roller: Combatant, a
     if (!sheet || !roller.character_id) continue;
     spendFeatureCost(db, encounter, roller, sheet, source.spend!, source.feature ?? source.note);
   }
-  const { dice, notes: diceNotes } = bonusDice(db, encounter, roller, ask);
+  const { dice, notes: diceNotes, onceIds } = bonusDice(db, encounter, roller, ask);
   notes.push(...diceNotes);
   const rerollOnes = sheet ? naturalOneReroll(sheet, ask.kind) : null;
+  const onceField = onceIds.length > 0 ? { once_bonus_effects: onceIds } : {};
   // Elusive: nothing gives an attack roll Advantage against this Rogue unless they are Incapacitated.
   const targetSheet = ask.kind === 'attack' && target ? sheetOf(db, target) : null;
   if (targetSheet && deniesAdvantage(targetSheet, target!) && sources.includes('advantage')) {
@@ -278,6 +334,7 @@ export function d20Context(db: Db, encounter: EncounterRow, roller: Combatant, a
       notes,
       auto_fail: autoFail,
       reroll_ones: rerollOnes,
+      ...onceField,
     };
   }
   return {
@@ -289,6 +346,7 @@ export function d20Context(db: Db, encounter: EncounterRow, roller: Combatant, a
     notes,
     auto_fail: autoFail,
     reroll_ones: rerollOnes,
+    ...onceField,
   };
 }
 
@@ -653,6 +711,7 @@ export async function rollSave(
     },
     pre,
   );
+  consumeBonusEffects(db, encounter, ctx.once_bonus_effects);
   // A 1d10 the warlock declared before the roll: it is added here and the declaration is spent.
   const luck = darkOnesLuck(db, encounter, combatant, 'save');
   let total = rolled.total + (luck?.bonus ?? 0);
@@ -764,6 +823,7 @@ export async function rollCheck(
     },
     pre,
   );
+  consumeBonusEffects(db, encounter, ctx.once_bonus_effects);
   // Reliable Talent: a d20 of 9 or lower counts as a 10 on a check the Rogue is proficient in.
   const talented = sheet !== null && hasReliableTalent(sheet) && proficient && rolled.natural !== null && rolled.natural < 10;
   const luck = darkOnesLuck(db, encounter, combatant, 'check');
