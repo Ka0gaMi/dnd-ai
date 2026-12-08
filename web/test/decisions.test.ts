@@ -139,6 +139,56 @@ describe('the decision dialog', () => {
     expect(decisions.queue).toEqual([]);
     expect(decisions.current).toBeNull();
   });
+
+  it('closes an open card immediately when a server event resolves it externally', () => {
+    const decisions = new DecisionStore();
+    decisions.setOpen([asked(1), asked(2)]);
+    decisions.resolveById(1);
+    expect(decisions.current?.id).toBe(2);
+    expect(decisions.phase).toBe('asking');
+    decisions.resolveById(2);
+    expect(decisions.current).toBeNull();
+  });
+
+  it('prunes already-resolved decisions on reconnect while keeping an active answered banner', () => {
+    const decisions = new DecisionStore();
+    decisions.setOpen([asked(1), asked(2)]);
+    // Reconnect after decision 1 was answered elsewhere while still in asking phase: card drops.
+    decisions.setOpen([asked(2)]);
+    expect(decisions.queue.map((row) => row.id)).toEqual([2]);
+    // Local click shows the answered banner; a concurrent setOpen keeps the banner until dismissed.
+    decisions.showResult(answered('accept'));
+    decisions.setOpen([]);
+    expect(decisions.current?.id).toBe(2);
+    expect(decisions.phase).toBe('answered');
+    decisions.dismiss();
+    expect(decisions.current).toBeNull();
+  });
+
+  it('pins an in-flight busy card and an answered banner even when setOpen brings older open cards', () => {
+    const decisions = new DecisionStore();
+    decisions.setOpen([asked(1), asked(2)]);
+    decisions.start();
+    // Server already resolved #1 before our POST returns: #1 stays pinned so #2 is not clobbered.
+    decisions.resolveById(1);
+    decisions.setOpen([asked(2)]);
+    expect(decisions.current?.id).toBe(1);
+    expect(decisions.busy).toBe(true);
+    decisions.showResult(answered('accept'));
+    decisions.dismiss();
+    expect(decisions.current?.id).toBe(2);
+    expect(decisions.phase).toBe('asking');
+
+    // Reconnect while #2 is answered and an older open #1 arrives: #2 stays pinned at index 0, never zombie-queued.
+    decisions.showResult(answered('accept'));
+    decisions.resolveById(2);
+    decisions.setOpen([asked(1)]);
+    expect(decisions.queue.map((row) => row.id)).toEqual([2, 1]);
+    expect(decisions.phase).toBe('answered');
+    decisions.dismiss();
+    expect(decisions.queue.map((row) => row.id)).toEqual([1]);
+    expect(decisions.phase).toBe('asking');
+  });
 });
 
 const subclassPayload = (): HomebrewSubclassPayload => ({

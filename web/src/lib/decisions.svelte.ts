@@ -226,15 +226,44 @@ export class DecisionStore {
     return this.queue[0] ?? null;
   }
 
-  /** The open questions on connect; ones already on screen keep their place and their phase. */
+  /** The open questions on connect; resolved ones drop out, while an active or answered card keeps its spot. */
   setOpen(rows: PendingDecision[]): void {
-    const known = new Set(this.queue.map((row) => row.id));
-    this.queue = inOrder([...this.queue, ...rows.filter((row) => !known.has(row.id) && row.resolved_at === null)]);
+    const open = rows.filter((row) => row.resolved_at === null);
+    const openIds = new Set(open.map((row) => row.id));
+    const hadCurrent = this.current?.id ?? null;
+    const pinned =
+      this.current && (this.phase === 'answered' || this.busy) && !openIds.has(this.current.id)
+        ? this.current
+        : null;
+    const kept = this.queue.filter((row) => openIds.has(row.id));
+    const known = new Set(kept.map((row) => row.id));
+    const ordered = inOrder([...kept, ...open.filter((row) => !known.has(row.id))]);
+    this.queue = pinned ? [pinned, ...ordered] : ordered;
+    if (hadCurrent !== null && this.current?.id !== hadCurrent) this.resetUi();
   }
 
   add(row: PendingDecision): void {
     if (row.resolved_at !== null || this.queue.some((queued) => queued.id === row.id)) return;
     this.queue = inOrder([...this.queue, row]);
+  }
+
+  /** Closes a decision that was answered outside this click (another tab, the harness, or a server event). */
+  resolveById(decisionId: number): void {
+    if (this.current?.id === decisionId) {
+      if (!this.busy && this.phase !== 'answered') this.dismiss();
+      return;
+    }
+    this.queue = this.queue.filter((row) => row.id !== decisionId);
+  }
+
+  private resetUi(): void {
+    this.phase = 'asking';
+    this.result = null;
+    this.edit = {};
+    this.timedOut = false;
+    this.note = null;
+    this.error = null;
+    this.busy = false;
   }
 
   start(): void {
@@ -284,13 +313,7 @@ export class DecisionStore {
 
   dismiss(): void {
     this.queue = this.queue.slice(1);
-    this.phase = 'asking';
-    this.result = null;
-    this.edit = {};
-    this.timedOut = false;
-    this.note = null;
-    this.error = null;
-    this.busy = false;
+    this.resetUi();
   }
 
   clear(): void {

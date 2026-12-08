@@ -470,6 +470,96 @@ function fillClauses(db: Db, features: Feature[], level: number): void {
   }
 }
 
+/**
+ * Seeds or updates limited-use counters for granted homebrew features so the sheet shows available
+ * uses before the first spend and tracks proficiency-scaled caps on level-up or revision.
+ */
+function seedHomebrewCounters(pc: PcState): void {
+  const read: ClauseSheet = {
+    level: pc.level,
+    proficiency_bonus: proficiencyBonus(pc.level),
+    abilities: pc.abilities,
+    features: pc.features,
+    inventory: pc.inventory,
+  };
+  const holders = pc.features.filter((feature) => feature.mechanics?.homebrew_id !== undefined && feature.clauses?.length);
+  for (const feature of holders) {
+    const index = homebrewIndex(feature);
+    const counters = (feature.clauses ?? [])
+      .map((clause, at) => ({ clause, at, spec: clauseUsesMax(read, clause.uses) }))
+      .filter((entry): entry is { clause: Clause; at: number; spec: { max: number; per: ResourcePeriod } } => entry.spec !== null);
+    if (counters.length === 0) continue;
+    if (counters.length === 1) {
+      const { clause, at, spec } = counters[0]!;
+      const key = clauseResourceKey(index, at);
+      const rechargeAt =
+        typeof clause.uses === 'object' &&
+        'charges' in clause.uses &&
+        (clause.uses.charges.recharge === 'dawn' || clause.uses.charges.recharge === 'dusk')
+          ? clause.uses.charges.recharge
+          : undefined;
+      const existing = resourceFeatureRow(pc, key);
+      const baseResource = feature.mechanics?.resource;
+      const canAttachToFeature = !baseResource || baseResource.startsWith(`${index}:`);
+      if (existing || canAttachToFeature) {
+        const target = existing ?? feature;
+        const mechanics = target.mechanics ?? (target.mechanics = {});
+        mechanics.resource = key;
+        mechanics.max = spec.max;
+        mechanics.per = spec.per;
+        mechanics.used ??= 0;
+        if (rechargeAt) mechanics.recharge_at = rechargeAt;
+        else delete mechanics.recharge_at;
+      } else {
+        pc.features.push({
+          name: clauseLabel(feature, at),
+          source: feature.source,
+          text: describeClause(clause),
+          mechanics: {
+            resource: key,
+            max: spec.max,
+            used: 0,
+            per: spec.per,
+            ...(rechargeAt ? { recharge_at: rechargeAt } : {}),
+          },
+        });
+      }
+      continue;
+    }
+    for (const { clause, at, spec } of counters) {
+      const key = clauseResourceKey(index, at);
+      const rechargeAt =
+        typeof clause.uses === 'object' &&
+        'charges' in clause.uses &&
+        (clause.uses.charges.recharge === 'dawn' || clause.uses.charges.recharge === 'dusk')
+          ? clause.uses.charges.recharge
+          : undefined;
+      const existing = resourceFeatureRow(pc, key);
+      if (existing) {
+        const mechanics = existing.mechanics ?? (existing.mechanics = {});
+        mechanics.max = spec.max;
+        mechanics.per = spec.per;
+        mechanics.used ??= 0;
+        if (rechargeAt) mechanics.recharge_at = rechargeAt;
+        else delete mechanics.recharge_at;
+      } else {
+        pc.features.push({
+          name: clauseLabel(feature, at),
+          source: feature.source,
+          text: describeClause(clause),
+          mechanics: {
+            resource: key,
+            max: spec.max,
+            used: 0,
+            per: spec.per,
+            ...(rechargeAt ? { recharge_at: rechargeAt } : {}),
+          },
+        });
+      }
+    }
+  }
+}
+
 /** The feature rows as the sheet stores them: what was read off the library row does not go back in. */
 const storedFeatures = (features: Feature[]): Feature[] => features.map(({ clauses, ...feature }) => feature);
 
@@ -5235,6 +5325,8 @@ export function levelUp(db: Db, input: { campaign_id: number; character_id?: num
   // The Elven Lineage and Fiendish Legacy spells of levels 3 and 5.
   const taught = sheetLineageSpells(pc);
   gained.push(...grantLineageSpells(pc, taught, lineageAbility(pc)).map((spell) => `${spell} (lineage spell)`));
+  fillClauses(db, pc.features, pc.level);
+  seedHomebrewCounters(pc);
   recompute(pc);
 
   return db.transaction(() => {
@@ -5559,10 +5651,11 @@ export function grantFeature(
     name: input.name,
     source: input.source,
     text: input.text,
-    ...(input.mechanics ? { mechanics: input.mechanics } : {}),
+    ...(input.mechanics ? { mechanics: { ...input.mechanics } } : {}),
   });
   // The new row's clauses have to be on it before the armour class column is worked out again.
   fillClauses(db, pc.features, pc.level);
+  seedHomebrewCounters(pc);
   recompute(pc);
   return db.transaction(() => {
     savePc(db, pc);
@@ -5588,6 +5681,7 @@ export function refreshHomebrewHolders(db: Db, campaignId: number, homebrewId: n
   for (const row of rows) {
     if (!row.features_json?.includes(`"homebrew_id":${homebrewId}`)) continue;
     const pc = loadPc(db, campaignId, row.id);
+    seedHomebrewCounters(pc);
     recompute(pc);
     savePc(db, pc);
     touched += 1;

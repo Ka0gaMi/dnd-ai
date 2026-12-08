@@ -504,6 +504,14 @@ export const AUTO_STANCE_REASON =
 export const SAVE_ENDS_REASON =
   'a save-ends duration is not modelled: the clause names no save ability or DC for the target to end it with';
 
+/** Post-hit and post-cast prompts wait for A4b; declare these before the swing or casting instead. */
+export const ASK_AFTER_BLOW_REASON =
+  'nothing asks you after the blow: use ask_before to declare this before the swing';
+
+/** A cast hook runs when the spell is chosen, not after it resolves. */
+export const ASK_AFTER_CAST_REASON =
+  'nothing asks you after the casting: use ask_before to declare this before casting';
+
 export interface ClauseStatus {
   status: 'runs' | 'planned' | 'reminds';
   reasons: string[];
@@ -520,6 +528,10 @@ export function classifyClause(clause: Clause): ClauseStatus {
     if (capability && capability.status !== 'runs') found.push(capability);
   };
   collect(CLAUSE_SUPPORT.when[clause.when]);
+  if (clause.decide === 'ask_after') {
+    if (RIDER_HOOKS.includes(clause.when)) collect(reminds(ASK_AFTER_BLOW_REASON));
+    else if (clause.when === 'cast') collect(reminds(ASK_AFTER_CAST_REASON));
+  }
   for (const key of CLAUSE_IF_KEYS) {
     if (clause.if?.[key] === undefined) continue;
     if (key === 'roll') {

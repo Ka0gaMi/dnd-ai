@@ -93,6 +93,7 @@ import {
   releaseReady,
 } from './standard-actions.js';
 import {
+  collectFlatRiderRolls,
   rollRiderDamage,
   foldNegativeRiders,
   applyHitRiders,
@@ -620,9 +621,9 @@ async function runAttack(
       riders.push(rider);
     }
   }
-  const riderRolls = await rollRiderDamage(db, encounter, attacker, target, riders, critical, 'attack');
-  // A negative flat rider comes off the parts it rides on before any of them lands, and is dropped from
-  // what applyHitRiders will apply; a positive rider is unchanged.
+  // Fold negative flat riders ahead of the blow without prompting; positive rider dice wait until after
+  // base damage unless target mitigation (Uncanny Dodge / Deflect Attacks) must halve the combined blow.
+  let riderRolls = collectFlatRiderRolls(riders);
   const foldedRiders = foldNegativeRiders(db, encounter, attacker, target, dealt, riderRolls);
   log.push(...foldedRiders.log);
   // A folded rider fired, so its use is still spent even though its damage never lands on its own.
@@ -635,6 +636,9 @@ async function runAttack(
 
   // Uncanny Dodge and Deflect Attacks are declared ahead of the blow, and come off its whole damage.
   const mitigation = hit ? mitigateHit(db, encounter, target, damageParts[0]?.type ?? null) : null;
+  if (mitigation && ridersToApply.length > 0) {
+    riderRolls = await rollRiderDamage(db, encounter, attacker, target, ridersToApply, critical, 'attack', riderRolls);
+  }
   let redirect: { attacker_id: number; within_ft: number } | null = null;
   if (mitigation) {
     log.push(...mitigation.log);
@@ -720,6 +724,9 @@ async function runAttack(
 
   let featureEffects: Array<Record<string, unknown>> = [];
   if (sheet && ridersToApply.length > 0) {
+    if (!mitigation && target.alive) {
+      riderRolls = await rollRiderDamage(db, encounter, attacker, target, ridersToApply, critical, 'attack', riderRolls);
+    }
     const resolved = await applyHitRiders(db, encounter, attacker, target, sheet, ridersToApply, riderRolls, critical, true);
     log.push(...resolved.log);
     featureEffects = resolved.applied;

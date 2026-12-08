@@ -100,6 +100,36 @@ describe('GameStore', () => {
     expect(store.error).toBe('No campaign with id 7.');
   });
 
+  it('closes a pending decision card when homebrew_decision arrives over the bus', () => {
+    const store = new GameStore();
+    store.apply({ type: 'snapshot', data: snapshot() });
+    store.decisions.add({
+      id: 42,
+      campaign_id: 1,
+      kind: 'homebrew_feature',
+      payload: {
+        name: "Smith's Hammerfall",
+        text: 'Knock a foe prone.',
+        mechanics: {},
+        report: { budget_used: 0.5, budget_allowed: 1, items: [], verdict: 'within', text: '' },
+        character_id: 1,
+      },
+      created_at: '2026-11-08T17:07:47.000Z',
+      resolved_at: null,
+    });
+    expect(store.decisions.current?.id).toBe(42);
+    const resolved: GameEvent = {
+      campaign_id: 1,
+      event_id: 9,
+      kind: 'homebrew_decision',
+      text: 'Player accepted "Smith\'s Hammerfall".',
+      ts: '2026-11-08T17:07:48.000Z',
+      payload: { decision_id: 42, decision: 'accept', applied: true, name: "Smith's Hammerfall" },
+    };
+    expect(store.apply({ type: 'event', event: resolved })).toBe('resubscribe');
+    expect(store.decisions.current).toBeNull();
+  });
+
   it('leaves pending rolls, portraits and settings out of the story feed', () => {
     const store = new GameStore();
     store.apply({ type: 'snapshot', data: snapshot() });

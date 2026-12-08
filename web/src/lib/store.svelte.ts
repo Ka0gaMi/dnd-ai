@@ -137,6 +137,12 @@ export class GameStore {
       this.decisions.add(event.payload as PendingDecision);
       return 'none';
     }
+    // A resolved decision drops its open card right away, then resubscribes so the sheet updates.
+    if (event.kind === 'homebrew_decision') {
+      const id = (event.payload as { decision_id?: unknown } | null)?.decision_id;
+      if (typeof id === 'number') this.decisions.resolveById(id);
+      return 'resubscribe';
+    }
     if (event.kind === 'settings') {
       // The patch is enough for the panel; the snapshot brings the fight's new visibility with it.
       this.settings = mergeSettings(this.settings, event.payload);

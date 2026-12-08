@@ -61,10 +61,11 @@
     if (!current || decisions.busy) return;
     decisions.start();
     try {
-      decisions.showResult(await resolveDecision(current.id, choice));
+      const result = await resolveDecision(current.id, choice);
+      if (decisions.current?.id === current.id) decisions.showResult(result);
       onresolved();
     } catch (problem) {
-      fail(problem);
+      if (decisions.current?.id === current.id) fail(problem);
     }
   }
 
@@ -79,10 +80,11 @@
     }
     decisions.start();
     try {
-      decisions.showResult(await resolveDecision(current.id, 'edit', edited.edits));
+      const result = await resolveDecision(current.id, 'edit', edited.edits);
+      if (decisions.current?.id === current.id) decisions.showResult(result);
       onresolved();
     } catch (problem) {
-      fail(problem);
+      if (decisions.current?.id === current.id) fail(problem);
     }
   }
 
@@ -93,6 +95,13 @@
     }
     decisions.fail(problem instanceof Error ? problem.message : String(problem));
   }
+
+  /** An answered card shows its confirmation briefly and then closes on its own. */
+  $effect(() => {
+    if (!decision || decisions.phase !== 'answered') return;
+    const timer = setTimeout(() => decisions.dismiss(), 4000);
+    return () => clearTimeout(timer);
+  });
 
   /** The DM waits as long as they wait for a roll, then carries on; the card does not go away. */
   $effect(() => {
