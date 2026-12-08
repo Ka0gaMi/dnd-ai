@@ -30,10 +30,14 @@ export function connectLive(store: GameStore, campaignId: number): () => void {
   };
 
   const loadCombatLog = () => {
+    const encounterId = store.combat.state?.encounter.id;
+    if (encounterId === undefined) return;
     getCombatLog(campaignId)
-      .then((rows) => store.combat.seedHistory(rows))
+      .then((rows) => {
+        if (!disposed) store.combat.seedHistory(rows, encounterId);
+      })
       .catch(() => {
-        store.combat.clearHistoryRequest();
+        if (!disposed) store.combat.clearHistoryRequest(encounterId);
         console.warn('Failed to load the fight log; will retry.');
       });
   };

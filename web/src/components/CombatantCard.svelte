@@ -24,6 +24,7 @@
     portrait = null,
     effects = new Map(),
     nameOf = (id: number) => `#${id}`,
+    distanceFt = undefined,
   }: {
     combatant: Combatant;
     visibility: Visibility;
@@ -35,6 +36,8 @@
     effects?: Map<string, string>;
     /** Names the flag chips need: who is grappling whom. */
     nameOf?: (id: number) => string;
+    /** PC-relative grid distance in feet; null hides the row, undefined falls back to server data. */
+    distanceFt?: number | null;
   } = $props();
 
   let problem = $state<string | null>(null);
@@ -65,6 +68,7 @@
   const senses = $derived((known?.senses ?? []).map((sense) => ({ sense, help: senseHelp(sense) })));
 
   const states = $derived(flagChips(combatant, nameOf));
+  const shownDistance = $derived(distanceFt === undefined ? combatant.distance_ft : distanceFt);
   /** Armour they were never trained in is the player's own business: only their side is told. */
   const untrainedArmour = $derived(combatant.armor_penalty === true && combatant.team === 'party');
 
@@ -118,10 +122,10 @@
         <dd class="num">{combatant.movement_left} ft</dd>
       </div>
     {/if}
-    {#if combatant.distance_ft !== null}
+    {#if shownDistance !== null}
       <div>
         <dt class="label"><Help k="distance" text="Distance" /></dt>
-        <dd class="num">{combatant.distance_ft} ft</dd>
+        <dd class="num">{shownDistance} ft</dd>
       </div>
     {/if}
   </dl>

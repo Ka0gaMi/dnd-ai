@@ -25,7 +25,9 @@ import {
   type CombatLogEntry,
   type EncounterRow,
   type Effect,
+  type EffectBonusDie,
 } from './state.js';
+import { revertWildShape } from './spells.js';
 import { type PreRoll, partyHp, finish, sheetOf, immuneTo } from './engine-core.js';
 import { rollDamage } from './damage-math.js';
 import { rollSave } from './d20.js';
@@ -270,6 +272,7 @@ export interface EffectInput {
   ends?: Effect['ends'];
   remaining_rounds?: number;
   concentration_of?: number | null;
+  bonus_die?: EffectBonusDie;
 }
 
 function insertEffect(db: Db, encounter: EncounterRow, input: EffectInput): Effect {
@@ -297,6 +300,14 @@ function insertEffect(db: Db, encounter: EncounterRow, input: EffectInput): Effe
         encounter.round,
       ).lastInsertRowid,
   );
+  if (input.bonus_die) {
+    const target = getCombatant(db, encounter.id, input.target_id);
+    target.flags = {
+      ...target.flags,
+      effect_bonus_dice: { ...(target.flags.effect_bonus_dice ?? {}), [String(id)]: input.bonus_die },
+    };
+    saveCombatant(db, target);
+  }
   return listEffects(db, encounter.id).find((e) => e.id === id)!;
 }
 
@@ -409,7 +420,7 @@ export function killEntry(db: Db, encounter: EncounterRow, target: Combatant, so
   });
 }
 
-/** What a condition does the moment it lands: speed 0 stops the turn, incapacitation breaks concentration. */
+/** What a condition does the moment it lands: speed 0 stops movement, incapacitation ends concentration, Rage and Wild Shape. */
 function conditionLanded(db: Db, encounter: EncounterRow, target: Combatant, condition: string): CombatLogEntry[] {
   const rule = conditionRule(condition);
   if (!rule) return [];
@@ -419,9 +430,34 @@ function conditionLanded(db: Db, encounter: EncounterRow, target: Combatant, con
     saveCombatant(db, fresh);
     target.movement_left = 0;
   }
-  if (!rule.incapacitated || !fresh.concentration) return [];
-  const entries = endConcentration(db, encounter, fresh, `${fresh.name} is ${condition}`);
-  target.concentration = null;
+  if (!rule.incapacitated) return [];
+  const entries: CombatLogEntry[] = [];
+  if (fresh.concentration) {
+    entries.push(...endConcentration(db, encounter, fresh, `${fresh.name} is ${condition}`));
+    target.concentration = null;
+  }
+  const now = getCombatant(db, encounter.id, target.id);
+  if (now.flags.raging) {
+    const sheet = sheetOf(db, now);
+    const persistent = sheet !== null && hasFeature(sheet, 'barbarian-persistent-rage');
+    if (!persistent || condition === 'unconscious') {
+      const why = `${now.name} is ${condition}`;
+      now.flags = { ...now.flags, raging: undefined };
+      saveCombatant(db, now);
+      target.flags = now.flags;
+      entries.push(
+        logCombat(db, encounter, {
+          actor_id: now.id,
+          kind: 'feature_note',
+          payload: { feature: 'Rage', ended: true, reason: why },
+          text: `${now.name}'s Rage ends: ${why}.`,
+        }),
+      );
+    }
+  }
+  if (getCombatant(db, encounter.id, target.id).flags.wild_shape) {
+    entries.push(...revertWildShape(db, encounter, target, `${target.name} is ${condition}`));
+  }
   return entries;
 }
 

@@ -136,8 +136,7 @@ Every clause comes back in one of three states.
 
 - `runs` — the engine applies it at the hook and writes it into the fight log.
 - `planned` — the hook is there, the seam is not: an `if.roll` condition on a `roll` clause (it runs
-  at `hit`, `miss` and `save_succeeded`, and reminds at a hook with no roll result), and the
-  `save_succeeded` trigger.
+  at `hit`, `miss` and `save_succeeded`, and reminds at a hook with no roll result).
 - `reminds` — nothing will run it, and the reason says why: damage-die surgery (`min_die`,
   `max_damage_dice`, a `reroll` on `kind: damage`), a `crit_range` with an `if` or a counter, a
   `save_ends` duration, `bonus {to: hp_max}` and `hp_per_level`, an `effect` outside an `action`

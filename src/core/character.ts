@@ -8,6 +8,7 @@ import {
   DAYS_PER_MONTH,
   MONTHS_PER_YEAR,
   nowState,
+  projectTime,
   type NowState,
   type TimeChange,
 } from './calendar.js';
@@ -40,14 +41,15 @@ import {
   type ClauseSheet,
   type RollBoost,
 } from '../combat/homebrew.js';
-import { conditionRule, exhaustionSpeedPenalty, type ConditionRule } from '../combat/conditions.js';
+import { autoFailSenseBy, conditionRule, exhaustionSpeedPenalty, type CheckSense, type ConditionRule } from '../combat/conditions.js';
+import type { Advantage } from './dice.js';
 import { featureConditionImmunities, hasFeature, ragingConditionImmunities, type ResourcePeriod } from '../combat/features.js';
 import { combatSheet, type CombatSheet } from '../combat/sheet.js';
 import { heldWildShape } from '../combat/spells.js';
 import { speciesTraitsHeld } from '../combat/species-traits.js';
 import type { Combatant } from '../combat/state.js';
 import { describeClause, describeDo, doCapability, type Clause } from './mechanics.js';
-import { getOverrides, stripHandSet } from './overrides.js';
+import { getOverrides, parseOverrides, stripHandSet } from './overrides.js';
 import {
   customSpells,
   customSubclassFeatures,
@@ -256,6 +258,11 @@ export interface ItemContainer extends ContainerCapacity {
   contents: InventoryItem[];
 }
 
+/** Magic item mechanics: same shape as FeatureMechanics, with condition immunities also accepted as a list. */
+export type ItemMechanics = Omit<FeatureMechanics, 'condition_immunities'> & {
+  condition_immunities?: string | string[];
+};
+
 /** What makes an item magical: where it came from, what it does, and whether anyone knows yet. */
 export interface ItemMagic {
   /** The SRD magic item this came from, when it came from one. */
@@ -272,7 +279,7 @@ export interface ItemMagic {
   /** False until someone works out what it is; the player's own sheet only sees its kind until then. */
   identified: boolean;
   /** Resistances and the like the item grants, in the shape a feature carries them. */
-  mechanics?: FeatureMechanics;
+  mechanics?: ItemMechanics;
 }
 
 export interface InventoryItem {
@@ -4116,12 +4123,21 @@ export function rest(db: Db, input: RestInput, rollSource?: RestRollSource): Res
   const roll: RestRollSource =
     rollSource ?? ((request) => rollAndRecord(db, { ...request, campaign_id: input.campaign_id }));
   const { focusing, needed, hours, interrupted, shortBenefits, blocked, forced } = checkRest(db, pc, input);
-  const moveClock = (spent: number): TimeChange | null =>
-    input.advance_time === false || spent <= 0 ? null : advanceTime(db, input.campaign_id, { hours: spent });
+  const moveClock = (spent: number, source?: RestRollSource): TimeChange | null =>
+    input.advance_time === false || spent <= 0 ? null : advanceTime(db, input.campaign_id, { hours: spent }, source);
+  // Pre-roll PC dawn/dusk recharge dice before entering db.transaction so a pending roll never aborts mid-commit.
+  const preRollClock = (spent: number): RestRollSource | undefined => {
+    if (!rollSource || input.advance_time === false || spent <= 0) return undefined;
+    const clock = projectTime(db, input.campaign_id, { hours: spent });
+    if (!clock.moved) return undefined;
+    const totals = rollDailyRechargeDice(db, input.campaign_id, clock.before, clock.after, rollSource);
+    let index = 0;
+    return () => ({ total: totals[index++]! }) as RollRecord;
+  };
 
   // A rest that was broken off gives nothing back, only the hours spent on it, unless it earned a short rest's benefits.
   if (interrupted && !shortBenefits) {
-    const now = moveClock(hours);
+    const now = moveClock(hours, rollSource);
     return {
       name: pc.name,
       kind: input.kind,
@@ -4156,6 +4172,7 @@ export function rest(db: Db, input: RestInput, rollSource?: RestRollSource): Res
     const resourceful = pc.is_pc && pc.features.some((f) => f.source === 'species' && f.name === 'Resourceful');
     const inspired = resourceful && pc.inspiration === 0;
     if (inspired) pc.inspiration = 1;
+    const clockRolls = preRollClock(LONG_REST_HOURS);
     return db.transaction((): RestResult => {
       savePc(db, pc);
       if (input.mirror !== false) mirrorIntoCombat(db, input.campaign_id, pc);
@@ -4176,7 +4193,7 @@ export function rest(db: Db, input: RestInput, rollSource?: RestRollSource): Res
       }
       logRestClauses(db, input.campaign_id, pc.name, clauseEffects.applied);
       // A rest is time spent: the clock, the season and the weather move with it.
-      const now = moveClock(LONG_REST_HOURS);
+      const now = moveClock(LONG_REST_HOURS, clockRolls);
       const dropped = endConcentration(db, input.campaign_id, pc.id, 'a long rest');
       const stamp = stampLongRest(db, input.campaign_id, pc.id);
       return {
@@ -4263,6 +4280,7 @@ export function rest(db: Db, input: RestInput, rollSource?: RestRollSource): Res
   const opening = interrupted
     ? `${pc.name}'s long rest breaks off after ${ranFor} and gives the benefits of a short rest`
     : `${pc.name} finishes a short rest`;
+  const clockRolls = preRollClock(restHours);
 
   return db.transaction((): RestResult => {
     savePc(db, pc);
@@ -4282,7 +4300,7 @@ export function rest(db: Db, input: RestInput, rollSource?: RestRollSource): Res
       }.`,
     });
     logRestClauses(db, input.campaign_id, pc.name, clauseEffects.applied);
-    const now = moveClock(restHours);
+    const now = moveClock(restHours, clockRolls);
     const held = readConcentration(db, pc.id);
     // A clock left where it was still has the rest end restHours from now.
     const end = clockMinutes(nowState(db, input.campaign_id)) + (now || input.clock_moved ? 0 : restHours * 60);
@@ -4383,6 +4401,7 @@ export async function partyRest(
   db: Db,
   input: RestInput,
   restOne: (input: RestInput) => Promise<RestResult>,
+  advanceClock?: (hours: number) => Promise<TimeChange>,
 ): Promise<PartyRestResult> {
   const chosen = PER_CHARACTER_REST.filter((key) => input[key] !== undefined).map((key) =>
     key === 'hit_dice_to_spend' ? 'hit_dice' : key,
@@ -4413,7 +4432,12 @@ export async function partyRest(
 
   const spent = plan.interrupted ? plan.hours : plan.needed;
   // The clock moves first, so each long rest is stamped when the rest ends, as a single rest's is.
-  const now = input.advance_time === false || spent <= 0 ? null : advanceTime(db, input.campaign_id, { hours: spent });
+  const now =
+    input.advance_time === false || spent <= 0
+      ? null
+      : advanceClock
+        ? await advanceClock(spent)
+        : advanceTime(db, input.campaign_id, { hours: spent });
   for (const member of resting) {
     lines.set(
       member.id,
@@ -5816,6 +5840,8 @@ export interface CheckModifier {
   condition_disadvantage?: string[];
   /** Set when a condition makes this save fail without a roll: Paralyzed, Petrified, Stunned or Unconscious. */
   auto_fail_save?: string;
+  /** Set when a condition makes this ability check fail without a roll: Blinded (sight) or Deafened (hearing). */
+  auto_fail_check?: string;
   /** Homebrew clauses and species traits that give this roll Advantage by themselves, in the words the reply shows. */
   feature_advantage?: string[];
   /** The species trait that rerolls a natural 1 on this d20 and keeps the new roll: Halfling Luck. */
@@ -6020,17 +6046,19 @@ export function checkModifier(
   db: Db,
   campaignId: number,
   characterId: number | undefined,
-  what: { skill?: string; ability?: Ability; save?: Ability; against?: string[] },
+  what: { skill?: string; ability?: Ability; save?: Ability; against?: string[]; sense?: CheckSense },
 ): CheckModifier {
   const pc = loadPc(db, campaignId, characterId);
   const against = what.against?.map((name) => name.trim().toLowerCase());
   const prof = proficiencyBonus(pc.level);
   const exhaustion = pc.exhaustion * EXHAUSTION_PER_LEVEL;
-  const passive = clausePassives(pc.features);
+  const passive = clausePassives(pc.features, { inventory: pc.inventory });
   const conditions = heldConditions(pc.conditions);
   const checkDisadvantage = conditions
     .filter(({ rule }) => rule.check_disadvantage)
     .map(({ condition }) => `${pc.name} is ${condition}`);
+  const senseFail = !what.save && what.sense ? autoFailSenseBy(pc.conditions, what.sense) : null;
+  const autoFailCheck = senseFail ? `${pc.name} is ${senseFail} (check requires ${what.sense})` : undefined;
   // An ability score increase from a clause is read here, the way the combat sheet reads it.
   const scoreMod = (ability: Ability): number =>
     abilityMod(withAsi(pc.abilities[ability]?.score ?? 10, passive.asi[ability]));
@@ -6117,6 +6145,7 @@ export function checkModifier(
       total_modifier: mod + proficiency + bonus - exhaustion,
       stealth_disadvantage:
         key === 'stealth' && armorLoad(pc.inventory, pc.abilities.str?.score ?? 10).stealth_disadvantage,
+      ...(autoFailCheck ? { auto_fail_check: autoFailCheck } : {}),
       ...(checkDisadvantage.length ? { condition_disadvantage: checkDisadvantage } : {}),
       ...extras(clause, offered({ kind: 'check', skill: key, ability }), speciesRollSources(db, pc, { ability, skill: key })),
     };
@@ -6140,9 +6169,57 @@ export function checkModifier(
     feature_bonus: bonus,
     feature_note: [feature?.note, clause.note].filter(Boolean).join('; ') || null,
     total_modifier: mod + bonus - exhaustion,
+    ...(autoFailCheck ? { auto_fail_check: autoFailCheck } : {}),
     ...(checkDisadvantage.length ? { condition_disadvantage: checkDisadvantage } : {}),
     ...extras(clause, offered({ kind: 'check', ability: what.ability }), speciesRollSources(db, pc, { ability: what.ability })),
   };
+}
+
+export interface PassiveScore {
+  total: number;
+  advantage: Advantage;
+  modifier: CheckModifier;
+  overridden: boolean;
+}
+
+/**
+ * 2024 passive check: 10 plus the check modifier (without exhaustion, which only hits d20 tests)
+ * and +/-5 for net Advantage or Disadvantage, honoring a hand-set passive_perception override.
+ */
+export function passiveScore(
+  db: Db,
+  campaignId: number,
+  characterId: number | undefined,
+  target: { skill?: string; ability?: Ability; sense?: CheckSense },
+  extraAdvantage: Advantage = 'none',
+): PassiveScore {
+  const modifier = checkModifier(db, campaignId, characterId, target);
+  // Exhaustion cuts a d20 test; a passive check rolls no die, so its penalty comes back out here.
+  const passive: CheckModifier = {
+    ...modifier,
+    exhaustion: 0,
+    total_modifier: modifier.total_modifier + modifier.exhaustion,
+  };
+  const advantageSources: Advantage[] = [extraAdvantage];
+  if (modifier.stealth_disadvantage) advantageSources.push('disadvantage');
+  for (const _line of modifier.condition_disadvantage ?? []) advantageSources.push('disadvantage');
+  for (const _line of modifier.feature_advantage ?? []) advantageSources.push('advantage');
+  const up = advantageSources.includes('advantage');
+  const down = advantageSources.includes('disadvantage');
+  const advantage: Advantage = up && down ? 'none' : up ? 'advantage' : down ? 'disadvantage' : 'none';
+  const swing = advantage === 'advantage' ? 5 : advantage === 'disadvantage' ? -5 : 0;
+
+  if (passive.skill === 'perception') {
+    const row = db.prepare('SELECT overrides_json FROM character WHERE id = ?').get(modifier.character_id) as
+      | { overrides_json: string | null }
+      | undefined;
+    const override = parseOverrides(row?.overrides_json ?? null).passive_perception;
+    if (override !== undefined) {
+      const extraSwing = extraAdvantage === 'advantage' ? 5 : extraAdvantage === 'disadvantage' ? -5 : 0;
+      return { total: override + extraSwing, advantage: extraAdvantage, modifier: passive, overridden: true };
+    }
+  }
+  return { total: 10 + passive.total_modifier + swing, advantage, modifier: passive, overridden: false };
 }
 
 // --- concentration outside a fight ------------------------------------------
@@ -7167,22 +7244,71 @@ const marksPassed = (from: number, to: number, hour: number): number =>
   Math.max(0, Math.floor((to - hour * 60) / (24 * 60)) - Math.floor((from - hour * 60) / (24 * 60)));
 
 /**
+ * Pre-rolls every PC dawn/dusk recharge die in memory using rollSource before any database write or
+ * event publication, so a pending player roll can pause and resume without partial commits.
+ */
+export function rollDailyRechargeDice(
+  db: Db,
+  campaignId: number,
+  before: NowState,
+  after: NowState,
+  rollSource: RestRollSource,
+): number[] {
+  const from = clockMinutes(before);
+  const to = clockMinutes(after);
+  if (to <= from) return [];
+  const rows = db
+    .prepare('SELECT id, inventory_json FROM character WHERE campaign_id = ? AND is_pc = 1')
+    .all(campaignId) as Array<{ id: number; inventory_json: string | null }>;
+  const totals: number[] = [];
+  for (const row of rows) {
+    const inventory = parse(row.inventory_json, [] as InventoryItem[]);
+    for (const item of allItems(inventory)) {
+      const charges = item.magic?.charges;
+      if (charges?.recharge !== 'dawn' && charges?.recharge !== 'dusk') continue;
+      if (!charges.dice) continue;
+      const passes = marksPassed(from, to, charges.recharge === 'dawn' ? DAWN_HOUR : DUSK_HOUR);
+      let current = charges.current;
+      for (let n = 0; n < passes && current < charges.max; n += 1) {
+        const rolled = rollSource({
+          expr: charges.dice,
+          purpose: `${displayItemName(item)} recharges ${RECHARGE_TEXT[charges.recharge]}`,
+        }).total;
+        totals.push(rolled);
+        current += Math.min(charges.max - current, rolled);
+      }
+    }
+  }
+  return totals;
+}
+
+/**
  * Gives back the charges of every dawn or dusk item in the campaign when the clock passes that hour,
  * and wakes a creature whose 1d4 stable hours are up. Called wherever world time moves, so a wand is
  * full again the morning after it was spent.
  */
-export function rechargeDailyItems(db: Db, campaignId: number, before: NowState, after: NowState): void {
+export function rechargeDailyItems(
+  db: Db,
+  campaignId: number,
+  before: NowState,
+  after: NowState,
+  rollSource?: RestRollSource,
+): string[] {
   const from = clockMinutes(before);
   const to = clockMinutes(after);
-  if (to <= from) return;
+  if (to <= from) return [];
+  // Pre-roll PC recharge dice before writing to the database so a pending player roll never leaves partial state.
+  const preRolled = rollSource ? rollDailyRechargeDice(db, campaignId, before, after, rollSource) : null;
+  let rollIndex = 0;
   const rows = db
     .prepare(
-      `SELECT id, name, inventory_json, features_json, hp_current, stable, conditions_json, death_saves_json
+      `SELECT id, name, is_pc, inventory_json, features_json, hp_current, stable, conditions_json, death_saves_json
          FROM character WHERE campaign_id = ?`,
     )
     .all(campaignId) as Array<{
     id: number;
     name: string;
+    is_pc: number;
     inventory_json: string | null;
     features_json: string | null;
     hp_current: number | null;
@@ -7190,6 +7316,7 @@ export function rechargeDailyItems(db: Db, campaignId: number, before: NowState,
     conditions_json: string | null;
     death_saves_json: string | null;
   }>;
+  const summary: string[] = [];
   for (const row of rows) {
     // A stable creature regains 1 HP once the 1d4 hours rolled when it stabilised have passed.
     if (row.stable === 1 && (row.hp_current ?? 0) === 0) {
@@ -7229,11 +7356,13 @@ export function rechargeDailyItems(db: Db, campaignId: number, before: NowState,
       let back = 0;
       for (let n = 0; n < passes && charges.current < charges.max; n += 1) {
         const rolled = charges.dice
-          ? rollAndRecord(db, {
-              expr: charges.dice,
-              purpose: `${displayItemName(item)} recharges ${RECHARGE_TEXT[charges.recharge]}`,
-              campaign_id: campaignId,
-            }).total
+          ? row.is_pc === 1 && preRolled
+            ? preRolled[rollIndex++]!
+            : rollAndRecord(db, {
+                expr: charges.dice,
+                purpose: `${displayItemName(item)} recharges ${RECHARGE_TEXT[charges.recharge]}`,
+                campaign_id: campaignId,
+              }).total
           : charges.max;
         const gained = Math.min(charges.max - charges.current, rolled);
         charges.current += gained;
@@ -7255,7 +7384,9 @@ export function rechargeDailyItems(db: Db, campaignId: number, before: NowState,
       text: `${row.name}'s charged items recharge: ${regained.join('; ')}.`,
       payload: { character_id: row.id, regained },
     });
+    summary.push(`${row.name}: ${regained.join('; ')}`);
   }
+  return summary;
 }
 
 /** What a magic item is, in one line; its full rules text comes back from inventory {op: use}. */

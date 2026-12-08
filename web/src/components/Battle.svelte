@@ -6,7 +6,7 @@
   import InitiativeBar from './InitiativeBar.svelte';
   import { undoCombat } from '../lib/api';
   import { actionHelpKey } from '../lib/rulesHelp';
-  import { conditionEffects, splitHint, surprisedIds, type Totals } from '../lib/combat.svelte';
+  import { cardDistanceFt, conditionEffects, splitHint, surprisedIds, type Totals } from '../lib/combat.svelte';
   import type { BattleState, Combatant, CombatLogEntry } from '../lib/types';
 
   let {
@@ -26,6 +26,7 @@
   const party = $derived(battle.combatants.filter((c) => c.team === 'party'));
   const foes = $derived(battle.combatants.filter((c) => c.team !== 'party'));
   const active = $derived(battle.combatants.find((c) => c.id === battle.active?.id) ?? null);
+  const pc = $derived(battle.combatants.find((c) => c.kind === 'pc') ?? null);
   const effects = $derived(conditionEffects(log));
   const surprised = $derived(surprisedIds(log));
   const names = $derived(new Map(battle.combatants.map((c) => [c.id, c.name])));
@@ -78,6 +79,7 @@
         portrait={portraitOf(combatant)}
         {effects}
         {nameOf}
+        distanceFt={cardDistanceFt(combatant, pc)}
       />
     {/each}
   </div>
@@ -98,6 +100,7 @@
           portrait={portraitOf(combatant)}
           {effects}
           {nameOf}
+          distanceFt={cardDistanceFt(combatant, pc)}
         />
       {/each}
     </div>

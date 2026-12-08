@@ -1,4 +1,5 @@
 // Combat engine: the standard actions and the Unarmed Strike options.
+import { stabilize as stabilizePc } from '../core/character.js';
 import { type Advantage } from '../core/dice.js';
 import { abilityMod, type Ability } from '../core/rules.js';
 import type { Db } from '../db/connection.js';
@@ -19,7 +20,7 @@ import {
 } from './state.js';
 import { type PreRoll, sheetOf, profBonusOf } from './engine-core.js';
 import { saveBonus, type SaveResult, rollSave, rollCheck } from './d20.js';
-import { dropCondition } from './hp.js';
+import { characterOf, dropCondition, mirrorCharacter } from './hp.js';
 import { endEffect, attachEffect } from './effects.js';
 import { footprintSizes, reachOf, pushToken } from './movement.js';
 
@@ -39,6 +40,9 @@ const STANDARD_ALIASES: Record<string, string> = {
   escape: 'escape_grapple',
   escape_the_grapple: 'escape_grapple',
   'break_free': 'escape_grapple',
+  first_aid: 'stabilize',
+  administer_first_aid: 'stabilize',
+  wake: 'stabilize',
 };
 
 /** The standard action a name asks for, or null when it is a spell, a weapon or a stat-block action. */
@@ -119,6 +123,8 @@ export interface StandardActionData {
   pushed_ft?: number;
   to?: Point;
   ruling?: string;
+  stabilized?: boolean;
+  woken?: boolean;
 }
 
 export interface StandardActionInput {
@@ -133,6 +139,7 @@ export interface StandardActionInput {
 
 const SHOVE_FT = 5;
 const HIDE_DC = 15;
+const FIRST_AID_DC = 10;
 
 /**
  * Grapple and Shove, the 2024 Unarmed Strike options: the target saves with the better of STR and DEX
@@ -416,6 +423,86 @@ export async function standardAction(
       const done = await grappleOrShove(db, encounter, actor, id, input);
       log.push(...done.log);
       data = done.data;
+      break;
+    }
+    case 'stabilize': {
+      if (input.target_id === undefined) {
+        throw new Error('stabilize needs target_id: the dying or unconscious creature within 5 ft.');
+      }
+      const target = getCombatant(db, encounter.id, input.target_id);
+      if (!target.alive) {
+        throw new Error(`${target.name} is already dead and cannot be stabilized or woken with first aid.`);
+      }
+      const away = distanceBetween(actor, target);
+      if (away > 5) {
+        throw new Error(`${target.name} is ${away} ft away; first aid needs them within 5 ft. Move closer first.`);
+      }
+      const dying = target.hp_current === 0;
+      const knockedOut = target.hp_current > 0 && target.conditions.includes('unconscious');
+      if (!dying && !knockedOut) {
+        throw new Error(`${target.name} is awake at ${target.hp_current} HP and does not need stabilization or first aid.`);
+      }
+      if (dying) {
+        const targetSheet = sheetOf(db, target);
+        const alreadyStable = targetSheet ? targetSheet.stable : target.flags.stable === true;
+        if (alreadyStable) {
+          throw new Error(
+            `${target.name} is already stable at 0 HP. Use hp {op: heal} or a healing spell to bring them back up.`,
+          );
+        }
+      }
+      const check = await rollCheck(db, encounter, actor, {
+        ability: 'wis',
+        skill: 'medicine',
+        dc: FIRST_AID_DC,
+        purpose: dying ? `Medicine check to stabilize ${target.name}` : `Medicine check (first aid) to wake ${target.name}`,
+        tool: 'use_action',
+        ...(input.rolls?.[String(actor.id)] ? { roll: input.rolls[String(actor.id)] } : {}),
+      });
+      if (!check.success) {
+        data = { target_id: target.id, dc: FIRST_AID_DC, check, stabilized: false, woken: false };
+        note(`${actor.name}'s first aid fails on ${target.name} (Medicine ${check.total} vs DC ${FIRST_AID_DC}).`, data);
+        break;
+      }
+      if (dying) {
+        const charId = characterOf(target);
+        if (charId) {
+          stabilizePc(db, {
+            campaign_id: encounter.campaign_id,
+            character_id: charId,
+            source: `${actor.name}'s first aid`,
+            mirror: false,
+          });
+          mirrorCharacter(db, target);
+          saveCombatant(db, target);
+        } else {
+          target.flags = { ...target.flags, stable: true };
+          target.death_saves = { successes: 0, failures: 0 };
+          saveCombatant(db, target);
+        }
+        data = { target_id: target.id, dc: FIRST_AID_DC, check, stabilized: true };
+        log.push(
+          logCombat(db, encounter, {
+            actor_id: actor.id,
+            target_id: target.id,
+            kind: 'stabilize',
+            payload: { stable: true, check, dc: FIRST_AID_DC },
+            text: `${actor.name} stabilizes ${target.name} (Medicine ${check.total} vs DC ${FIRST_AID_DC}): still unconscious at 0 HP, but no longer dying.`,
+          }),
+        );
+      } else {
+        dropCondition(db, encounter, target, 'unconscious');
+        data = { target_id: target.id, dc: FIRST_AID_DC, check, woken: true };
+        log.push(
+          logCombat(db, encounter, {
+            actor_id: actor.id,
+            target_id: target.id,
+            kind: 'stabilize',
+            payload: { woken: true, check, dc: FIRST_AID_DC },
+            text: `${actor.name} administers first aid to ${target.name} (Medicine ${check.total} vs DC ${FIRST_AID_DC}): ${target.name} wakes up.`,
+          }),
+        );
+      }
       break;
     }
     default:

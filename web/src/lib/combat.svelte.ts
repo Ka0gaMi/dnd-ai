@@ -249,6 +249,25 @@ const cellAt = (map: BattleMap, x: number, y: number): string =>
 
 export const cellKey = (x: number, y: number): string => `${x},${y}`;
 
+/** Chebyshev distance in feet between two tokens' footprints, matching the engine's square distance. */
+export function tokenDistanceFt(
+  a: Pick<Combatant, 'x' | 'y' | 'footprint'>,
+  b: Pick<Combatant, 'x' | 'y' | 'footprint'>,
+): number {
+  const afp = Math.max(1, a.footprint || 1);
+  const bfp = Math.max(1, b.footprint || 1);
+  const dx = Math.max(0, Math.max(a.x - (b.x + bfp - 1), b.x - (a.x + afp - 1)));
+  const dy = Math.max(0, Math.max(a.y - (b.y + bfp - 1), b.y - (a.y + afp - 1)));
+  return Math.max(dx, dy) * CELL_FT;
+}
+
+/** Distance shown on a combatant card: measured from the PC when present, else the server's value. */
+export function cardDistanceFt(combatant: Combatant, pc: Combatant | null): number | null {
+  if (!pc) return combatant.distance_ft;
+  if (combatant.id === pc.id) return null;
+  return tokenDistanceFt(pc, combatant);
+}
+
 /** Cells the active combatant could still walk to: as the engine moves, difficult ground double, creatures impassable. */
 export function reachable(map: BattleMap, combatants: Combatant[], active: Combatant | null): Set<string> {
   const done = new Set<string>();
@@ -339,10 +358,24 @@ function endSummary(payload: CombatEventPayload): EncounterEnd | null {
   };
 }
 
-/** Newest first, no duplicates: the snapshot's tail, the fetched history and the event's entries overlap. */
-function mergeLog(current: CombatLogEntry[], incoming: CombatLogEntry[]): CombatLogEntry[] {
+/** A log entry that may carry the encounter it belongs to. */
+export type EncounterLogEntry = CombatLogEntry & { encounter_id?: number | null };
+
+/** Newest first, no duplicates, dropping entries that belong to a different encounter. */
+export function mergeLog(
+  current: CombatLogEntry[],
+  incoming: EncounterLogEntry[],
+  encounterId?: number | null,
+): CombatLogEntry[] {
+  if (encounterId === null) return current;
   const seen = new Set(current.map((entry) => entry.id));
-  const fresh = incoming.filter((entry) => !seen.has(entry.id));
+  const fresh: CombatLogEntry[] = [];
+  for (const entry of incoming) {
+    if (seen.has(entry.id)) continue;
+    if (encounterId !== undefined && entry.encounter_id != null && entry.encounter_id !== encounterId) continue;
+    seen.add(entry.id);
+    fresh.push(entry);
+  }
   return [...fresh, ...current].sort((a, b) => b.id - a.id).slice(0, LOG_LIMIT);
 }
 
@@ -379,7 +412,7 @@ export class CombatStore {
   applyEvent(payload: CombatEventPayload): void {
     if (this.state && this.state.encounter.id !== payload.encounter_id) this.log = [];
     this.state = dedupeState(payload.state);
-    this.log = mergeLog(this.log, payload.log);
+    this.log = mergeLog(this.log, payload.log, this.state.encounter.id);
     const ended = endSummary(payload);
     if (ended) this.lastEnd = ended;
   }
@@ -393,7 +426,7 @@ export class CombatStore {
     if (this.state && this.state.encounter.id !== encounter.encounter.id) this.log = [];
     if (encounter.encounter.status === 'active') this.lastEnd = null;
     this.state = dedupeState(encounter);
-    this.log = mergeLog(this.log, encounter.log_tail);
+    this.log = mergeLog(this.log, encounter.log_tail, this.state.encounter.id);
   }
 
   /** True once per active encounter: the caller then fetches the whole log and hands it to `seedHistory`. */
@@ -404,14 +437,19 @@ export class CombatStore {
     return true;
   }
 
-  /** The fight so far, oldest first: what happened before the window opened. */
-  seedHistory(entries: CombatLogEntry[]): void {
-    this.log = mergeLog(this.log, entries);
+  /** The fight so far, oldest first: ignores stale responses from another encounter or after clear. */
+  seedHistory(entries: EncounterLogEntry[], encounterId?: number): void {
+    const activeId = this.state?.encounter.id ?? null;
+    if (activeId === null) return;
+    if (encounterId !== undefined && encounterId !== activeId) return;
+    this.log = mergeLog(this.log, entries, activeId);
   }
 
   /** The fetch `takeHistoryRequest` asked for failed: clear the mark so the next snapshot or event retries it. */
-  clearHistoryRequest(): void {
-    this.historyFor = null;
+  clearHistoryRequest(encounterId?: number): void {
+    if (encounterId === undefined || this.historyFor === encounterId) {
+      this.historyFor = null;
+    }
   }
 
   clearEncounter(): void {

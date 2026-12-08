@@ -45,6 +45,7 @@ import {
   type FeatureHandler,
   type FeatureOutcome,
   type HitRider,
+  type SpellInfo,
 } from './features.js';
 import {
   aoeTargets,
@@ -109,7 +110,7 @@ import {
   damageTypeNote,
   type DamageResult,
 } from './damage-math.js';
-import { d20Context, rollD20, askPlayer, type SaveResult, rollSave } from './d20.js';
+import { consumeBonusEffects, d20Context, rollD20, askPlayer, type SaveResult, rollSave } from './d20.js';
 import {
   mirrorCharacter,
   isDowned,
@@ -138,6 +139,7 @@ import {
   type NamedFreeCast,
   FREE_CAST_ECONOMY,
   planNamedFreeCast,
+  resolveChosenDamageType,
   spellInfoOf,
   requireMetamagic,
   planCast,
@@ -1232,16 +1234,25 @@ function spellTargetCap(spell: SpellFill): { cap: number; upcasts: boolean } {
 
 const RESISTANCE_TYPES = ['acid', 'bludgeoning', 'cold', 'fire', 'lightning', 'necrotic', 'piercing', 'poison', 'radiant', 'slashing', 'thunder'];
 
-/** The effect Bless, Bane, Guidance or Resistance leaves on each target, named the way the d20 and damage rules read it. */
+/** The effect Bless, Bane, Guidance or Resistance leaves on each target, with structured bonus_die metadata. */
 function bonusDieEffect(spell: string, choice: string | undefined): Omit<EffectInput, 'target_id'> | undefined {
   const held = { kind: 'buff' as const, tick: 'end' as const, ends: 'concentration' as const };
-  if (/^(bless|bane)$/i.test(spell)) return { ...held, name: spell };
+  if (/^bless$/i.test(spell)) {
+    return { ...held, name: spell, bonus_die: { dice: '1d4', sign: 1, applies_to: ['attack', 'save'] } };
+  }
+  if (/^bane$/i.test(spell)) {
+    return { ...held, name: spell, bonus_die: { dice: '1d4', sign: -1, applies_to: ['attack', 'save'] } };
+  }
   const wanted = (choice ?? '').trim().toLowerCase();
   const given = choice ? `, and "${choice}" is not one` : '';
   if (/^guidance$/i.test(spell)) {
     const skill = SKILL_KEYS.find((key) => key.replace(/_/g, '') === wanted.replace(/[^a-z]/g, ''));
     if (!skill) throw new Error(`Guidance helps one skill${given}: pass choice with one of ${SKILL_KEYS.join(', ')}.`);
-    return { ...held, name: `Guidance (${skill.replace(/_/g, ' ')})` };
+    return {
+      ...held,
+      name: `Guidance (${skill.replace(/_/g, ' ')})`,
+      bonus_die: { dice: '1d4', sign: 1, applies_to: ['check'], skill },
+    };
   }
   if (/^resistance$/i.test(spell)) {
     if (!RESISTANCE_TYPES.includes(wanted)) {
@@ -1250,6 +1261,22 @@ function bonusDieEffect(spell: string, choice: string | undefined): Omit<EffectI
     return { ...held, name: 'Resistance', damage_type: wanted };
   }
   return undefined;
+}
+
+/** Whether a non-self, non-area SRD spell requires at least one creature target before spending a slot. */
+function spellRequiresTarget(
+  spell: SpellFill,
+  opts: { hasEffect: boolean; hasDamageOrHeal: boolean; hasShape: boolean },
+): boolean {
+  if (opts.hasShape) return false;
+  const entry = findSpell(spell.name);
+  if (!entry || /^self/i.test(entry.range_text)) return false;
+  if (opts.hasEffect || opts.hasDamageOrHeal || spell.attack_roll || spell.save_ability) return true;
+  const lead = entry.desc.slice(0, 140);
+  const namesCreature = /\b(creatures?|humanoids?|beasts?|targets?|all(?:y|ies)|corpses?)\b/i.test(lead);
+  const namesSpaceOrObject =
+    /\b(unoccupied space|point (?:you|of your|within)|object|surface|ground|door|rope|portal|wall|terrain)\b/i.test(lead);
+  return namesCreature && !namesSpaceOrObject;
 }
 
 async function runGenericUseAction(
@@ -1337,6 +1364,8 @@ async function runGenericUseAction(
     );
   }
   // What the casting costs: the spell's own casting time, or the entry's kind for everything else.
+  const homebrewSpell =
+    custom && !declaredEffect ? findHomebrewSpell(db, encounter.campaign_id, input.action_name) : undefined;
   const customCastingTime = custom
     ? input._feature_effect
       ? input._feature_effect.outcome.economy === 'bonus_action'
@@ -1344,8 +1373,7 @@ async function runGenericUseAction(
         : input._feature_effect.outcome.economy === 'reaction'
           ? 'reaction'
           : 'action'
-      : ((findHomebrewSpell(db, encounter.campaign_id, input.action_name)?.schema as { casting_time?: string } | undefined)
-          ?.casting_time ?? 'action')
+      : ((homebrewSpell?.schema as { casting_time?: string } | undefined)?.casting_time ?? 'action')
     : null;
   // Wild Companion and Pact of the Chain cast Find Familiar as a Magic action, its own hour notwithstanding.
   const freeCastEconomy = input.free_cast ? FREE_CAST_ECONOMY[input.free_cast] : undefined;
@@ -1366,6 +1394,11 @@ async function runGenericUseAction(
     );
   }
   if (casting === 'reaction' && !input.out_of_turn) {
+    if (spell && input.free_cast === 'divine_intervention') {
+      throw new Error(
+        `Divine Intervention casts a spell that does not require a Reaction to cast, and ${spell.name} is a Reaction spell. Choose an Action or Bonus Action Cleric spell instead.`,
+      );
+    }
     throw new Error(
       `${spell?.name ?? input.action_name} is cast as a Reaction: pass out_of_turn true with reason naming what triggered it.`,
     );
@@ -1463,6 +1496,24 @@ async function runGenericUseAction(
     }
   }
 
+  if (
+    spell &&
+    !input.point &&
+    targets.length === 0 &&
+    spellRequiresTarget(spell, {
+      hasEffect: Boolean(input.effect || marking || /^(bless|bane|guidance|resistance)$/i.test(spell.name)),
+      hasDamageOrHeal: Boolean(damageExpr || healExpr),
+      hasShape: shape !== undefined,
+    })
+  ) {
+    const targetArg = spellTargetCap(spell).cap > 1 ? 'target_id or target_ids' : 'target_id';
+    throw new Error(`${spell.name} needs a target: pass ${targetArg} with the creature to affect.`);
+  }
+  const chosenDamageType = spell
+    ? resolveChosenDamageType(spell.name, input.damage_type ?? input.choice)
+    : null;
+  if (spell && chosenDamageType) spell.damage_type = chosenDamageType;
+
   const options: CastOptions = {
     metamagic: input.metamagic ?? [],
     ...(input.sculpt ? { sculpt: input.sculpt } : {}),
@@ -1497,7 +1548,7 @@ async function runGenericUseAction(
     spell && sheet
       ? planCast(sheet, actor, spell, targets, options, {
           save_dc: input.save_dc ?? custom?.save_dc ?? spell.save_dc,
-          damage_type: input.damage_type ?? custom?.damage_type ?? spell.damage_type ?? null,
+          damage_type: chosenDamageType ?? input.damage_type ?? custom?.damage_type ?? spell.damage_type ?? null,
         })
       : null;
   // Twinned Spell casts the spell a level higher, which is what buys the second creature.
@@ -1531,7 +1582,8 @@ async function runGenericUseAction(
     spell.duration_rounds *= plan.duration_multiplier;
   }
 
-  const damageType = plan?.damage_type ?? input.damage_type ?? custom?.damage_type ?? spell?.damage_type ?? known?.damage?.[0]?.type ?? null;
+  const damageType =
+    plan?.damage_type ?? chosenDamageType ?? input.damage_type ?? custom?.damage_type ?? spell?.damage_type ?? known?.damage?.[0]?.type ?? null;
   const saveDc = plan?.save_dc ?? input.save_dc ?? custom?.save_dc ?? spell?.save_dc;
   const halfOnSave = input.half_on_save ?? custom?.half_on_save ?? spell?.half_on_save;
 
@@ -1637,12 +1689,17 @@ async function runGenericUseAction(
     for (const cost of costs) {
       prelude.push(spendFeatureCost(db, encounter, actor, sheet, cost, input._feature_effect.action.name));
     }
+    if (input._feature_effect.outcome.flags) {
+      actor.flags = { ...actor.flags, ...input._feature_effect.outcome.flags };
+    }
   }
   let familiar: { form: string; feature: string } | null = null;
   if (spell) {
     // Every refusal happens before a single spend: a casting the engine turns down has to cost nothing.
     // A feature that pays for the whole casting: Divine Intervention and Natural Recovery, named outright.
-    const named = input.free_cast && sheet ? planNamedFreeCast(actor, sheet, spell, input.free_cast, input.option) : null;
+    const named = input.free_cast && sheet
+      ? planNamedFreeCast(actor, sheet, spell, input.free_cast, input.option, input.slot_level)
+      : null;
     // Paladin's Smite and Favored Enemy pay for a casting a long rest out of their own feature, not a slot.
     const free = input.slot_level === undefined && sheet && !input.free_cast ? freeCastOf(sheet, spell.name) : null;
     if (free) {
@@ -1916,6 +1973,7 @@ async function runGenericUseAction(
         },
         pre,
       );
+      consumeBonusEffects(db, encounter, attackContext.once_bonus_effects);
       if (lucky) attackContext.notes.push(lucky);
       let rolled: RollOutcome = first;
       let landed = rolled.natural === 20 || (rolled.natural !== 1 && rolled.total >= ac);
@@ -2126,18 +2184,64 @@ async function runGenericUseAction(
       }
     }
 
-    if (spell && sheet && !carved && (save?.success === true || (spellAttack !== null && !spellAttack.hit))) {
+    const customSpellSchema = homebrewSpell?.schema as
+      | { level?: number; school?: string; classes?: string[] }
+      | undefined;
+    const effectiveSpellInfo: SpellInfo | null = spell
+      ? spellInfoOf(spell)
+      : homebrewSpell
+        ? {
+            name: homebrewSpell.name,
+            level: Number(customSpellSchema?.level ?? 0),
+            slot_level: input.slot_level ?? (Number(customSpellSchema?.level ?? 0) || null),
+            school: (customSpellSchema?.school ?? '').toLowerCase(),
+            damage_type: damageType,
+            attack_roll: Boolean(custom?.attack_roll),
+            ...(saveAbility ? { save_ability: saveAbility } : {}),
+            concentration: Boolean(concentration),
+            range_ft: null,
+            classes: customSpellSchema?.classes ?? [],
+          }
+        : null;
+    if (effectiveSpellInfo && sheet && !carved && (save?.success === true || (spellAttack !== null && !spellAttack.hit))) {
       const result = save
         ? { natural: save.natural, total: save.total, dc: save.dc, success: save.success }
         : { natural: spellAttack!.roll.natural, total: spellAttack!.roll.total, dc: spellAttack!.ac, success: spellAttack!.hit };
       for (const outcome of saveSucceededOutcomes(sheet, {
         actor,
-        spell: spellInfoOf(spell),
+        spell: effectiveSpellInfo,
         target,
         missed: spellAttack !== null && !spellAttack.hit,
         roll: result,
       })) {
         log.push(...applyOutcome(db, encounter, actor, sheet, outcome));
+      }
+    }
+    if (save?.success === true && !carved && (target.id !== actor.id || !effectiveSpellInfo)) {
+      const saver = getCombatant(db, encounter.id, target.id);
+      const targetSheet = sheetOf(db, saver);
+      if (targetSheet && saver.alive) {
+        const saveSpell: SpellInfo = effectiveSpellInfo ?? {
+          name: input.action_name,
+          level: 0,
+          slot_level: null,
+          school: '',
+          damage_type: damageType,
+          attack_roll: false,
+          ...(saveAbility ? { save_ability: saveAbility } : {}),
+          concentration: false,
+          range_ft: null,
+          classes: [],
+        };
+        for (const outcome of saveSucceededOutcomes(targetSheet, {
+          actor: saver,
+          spell: saveSpell,
+          target: actor,
+          missed: false,
+          roll: { natural: save.natural, total: save.total, dc: save.dc, success: save.success },
+        })) {
+          log.push(...applyOutcome(db, encounter, saver, targetSheet, outcome));
+        }
       }
     }
 
@@ -2269,7 +2373,15 @@ async function runGenericUseAction(
     actor.flags = { ...actor.flags, spent_slot_this_turn: true };
   }
   if (economy !== 'free') spendResource(actor, spends, input.out_of_turn);
-  // The spell may have healed or hurt the caster: keep what the row says over what this object holds.
+  // The spell may have healed, hurt, buffed or triggered homebrew marks on the caster: keep what the row says.
+  const latestFlags = getCombatant(db, encounter.id, actor.id).flags;
+  if (latestFlags.effect_bonus_dice !== undefined) {
+    actor.flags = { ...actor.flags, effect_bonus_dice: latestFlags.effect_bonus_dice };
+  }
+  if (latestFlags.homebrew_used?.length) {
+    const mergedUsed = [...new Set([...(actor.flags.homebrew_used ?? []), ...latestFlags.homebrew_used])];
+    actor.flags = { ...actor.flags, homebrew_used: mergedUsed };
+  }
   refreshVitals(db, encounter, actor);
   saveCombatant(db, actor);
   // What is still on offer once this call has paid for everything it took.

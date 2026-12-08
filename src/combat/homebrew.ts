@@ -35,7 +35,7 @@ import type {
   RollSource,
 } from './features.js';
 import type { CombatSheet, SheetFeature } from './sheet.js';
-import type { Combatant } from './state.js';
+import type { Combatant, CombatFlags } from './state.js';
 import { distanceBetween, distanceToPoint } from './grid.js';
 
 /** A feature row as the clause reader sees it: its name, its counters and its clauses. */
@@ -271,6 +271,16 @@ const spentThisTurn = (actor: Combatant | undefined, key: string): boolean =>
   (actor?.flags.homebrew_used ?? []).includes(key);
 
 const oncePerTurn = (uses: ClauseUses): boolean => uses === 'once_per_turn' || uses === 'once_per_round';
+
+/** Adds a once-per-turn mark to existing flags without losing prior marks or sibling flags. */
+const withHomebrewUsed = (
+  flags: Partial<CombatFlags> | undefined,
+  actor: Combatant | undefined,
+  mark: string,
+): Partial<CombatFlags> => {
+  const prior = flags?.homebrew_used ?? actor?.flags.homebrew_used ?? [];
+  return { ...flags, homebrew_used: prior.includes(mark) ? prior : [...prior, mark] };
+};
 
 // --- compiling ---------------------------------------------------------------
 
@@ -514,7 +524,7 @@ function ridersOf(entry: Compiled['clauses'][number], feature: SheetFeature, ctx
       kind: 'stance',
       feature: name,
       on: 'self',
-      flags: { homebrew_used: [...(ctx.actor?.flags.homebrew_used ?? []), mark] },
+      flags: withHomebrewUsed(undefined, ctx.actor, mark),
       note: `${name} is spent for this turn.`,
     });
   }
@@ -706,6 +716,10 @@ function outcomeOf(
         applied = true;
         break;
       case 'effect':
+        if (outcome.action_effect) {
+          notes.push(reminderLine(name, clause, 'an action clause carries at most one spell-shaped effect'));
+          break;
+        }
         outcome.action_effect = {
           effect: what.effect,
           concentration: what.concentration ?? false,
@@ -726,6 +740,7 @@ function outcomeOf(
   if (notes.length) outcome.notes = notes;
   if (!applied) return notes.length ? outcome : null;
   if (spec) outcome.spend = { resource: key, amount: 1 };
+  if (oncePerTurn(clause.uses)) outcome.flags = withHomebrewUsed(outcome.flags, ctx.actor, mark);
   return outcome;
 }
 
@@ -959,14 +974,37 @@ export function compileHomebrew(feature: SheetFeature, sheet?: CombatSheet): Fea
       );
   }
   if (saveSucceededClauses.length > 0) {
-    handler.onSaveSucceededOutcome = (ask) =>
-      saveSucceededClauses.reduce<FeatureOutcome | null>(
-        (found, entry) => found ?? outcomeOf(entry, feature, {
-          sheet: ask.sheet, actor: ask.actor, target: ask.target, source: 'spell',
-          spell: { name: ask.spell.name, school: ask.spell.school, level: ask.spell.level }, roll: ask.roll,
-        }, 'free'),
+    handler.onSaveSucceededOutcome = (ask) => {
+      const spell =
+        ask.spell && (ask.spell.name || ask.spell.school)
+          ? { name: ask.spell.name, school: ask.spell.school, level: ask.spell.level }
+          : undefined;
+      const distance_ft =
+        typeof ask.actor?.x === 'number' &&
+        typeof ask.actor?.y === 'number' &&
+        typeof ask.target?.x === 'number' &&
+        typeof ask.target?.y === 'number'
+          ? distanceBetween(ask.actor, ask.target)
+          : undefined;
+      return saveSucceededClauses.reduce<FeatureOutcome | null>(
+        (found, entry) =>
+          found ??
+          outcomeOf(
+            entry,
+            feature,
+            {
+              sheet: ask.sheet,
+              actor: ask.actor,
+              target: ask.target,
+              ...(distance_ft === undefined ? {} : { distance_ft }),
+              ...(spell ? { source: 'spell' as const, spell } : {}),
+              roll: ask.roll,
+            },
+            'free',
+          ),
         null,
       );
+    };
   }
   if (autoRerollClauses.length > 0) {
     // Decision 1 again: an automatic reroll is not declared, so it is armed on every roll it fits.
@@ -1032,6 +1070,12 @@ export function compileHomebrew(feature: SheetFeature, sheet?: CombatSheet): Fea
       const stance = stanceClauses.find((entry) => stanceAction(entry, feature, index).id === ask.action_id);
       if (stance) return stanceOutcome(stance, feature, ask.sheet);
       const entry = actionClauses.find((one) => actionOf(one, feature, index).id === ask.action_id) ?? actionClauses[0]!;
+      if (oncePerTurn(entry.clause.uses) && spentThisTurn(ask.actor, entry.mark)) {
+        const period = entry.clause.uses === 'once_per_round' ? 'round' : 'turn';
+        throw new Error(
+          `${ask.actor.name} has already used ${feature.name} this ${period}; it is once per ${period}. Wait until the next ${period} or choose another action.`,
+        );
+      }
       const outcome = outcomeOf(
           entry,
           feature,
@@ -1091,7 +1135,7 @@ function actionOf(entry: Compiled['clauses'][number], feature: SheetFeature, ind
   const effect = entry.clause.do.find((what) => what.kind === 'effect');
   return {
     id: actionId(index, entry.at),
-    kind: economyOf(entry.clause) === 'bonus_action' ? 'bonus_action' : economyOf(entry.clause) === 'free' ? 'free' : 'action',
+    kind: economyOf(entry.clause),
     name: feature.name,
     hint: describeClause(entry.clause),
     ...(typeof spec === 'string' && spec !== 'once_ever' ? {} : { cost: { resource: entry.key, amount: 1 } }),
@@ -1152,6 +1196,7 @@ function castModifiersOf(
   if (isBoost(clause) && !chosen(sheet, key)) {
     return handBack('the player chooses this one: name it in boosts on the casting and it is applied there');
   }
+  if (oncePerTurn(clause.uses) && spentThisTurn(actor, entry.mark)) return [];
   if (clauseUsesLeft(sheet, clause.uses, key) <= 0) return [];
   const spec = clauseUsesMax(sheet, clause.uses);
   const out: CastModifier[] = [];
@@ -1373,6 +1418,7 @@ export function boostsFor(
       if (!hooks.includes(clause.when) || !isBoost(clause)) return;
       if (!clauseApplies(clause, { ...ctx, sheet }).ok) return;
       const key = clauseResourceKey(index, at);
+      if (oncePerTurn(clause.uses) && spentThisTurn(ctx.actor, clauseResourceKey(shownIndex(feature), at))) return;
       const left = clauseUsesLeft(sheet, clause.uses, key);
       if (left <= 0) return;
       const spec = clauseUsesMax(sheet, clause.uses);

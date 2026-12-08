@@ -344,7 +344,7 @@ const reminds = (reason: string): ClauseCapability => ({ status: 'reminds', reas
 function whenSupport(): Record<ClauseWhen, ClauseCapability> {
   const table = Object.fromEntries(CLAUSE_WHEN.map((when) => [when, RUNS])) as Record<ClauseWhen, ClauseCapability>;
   table.damage_taken = RUNS;
-  table.save_succeeded = planned('fires only on an SRD spell a caster dealt for now; a feature or homebrew spell does not carry it yet');
+  table.save_succeeded = RUNS;
   table.rest_short = RUNS;
   table.rest_long = RUNS;
   table.dawn = reminds('only an item recharges at dawn; a feature that fires at dawn is applied by the DM');
@@ -512,6 +512,21 @@ export const ASK_AFTER_BLOW_REASON =
 export const ASK_AFTER_CAST_REASON =
   'nothing asks you after the casting: use ask_before to declare this before casting';
 
+/** Hooks that fire automatically with no player choice seam: ask_before and ask_after remind. */
+const AUTO_ONLY_HOOKS: ClauseWhen[] = [
+  'save_succeeded',
+  'damage_taken',
+  'turn_start',
+  'turn_end',
+  'initiative',
+  'rest_short',
+  'rest_long',
+];
+
+/** Outcome and rest hooks have no prompt seam; declare them as auto instead. */
+export const ASK_AT_AUTO_HOOK_REASON =
+  'nothing asks you at this hook: use auto to apply it automatically';
+
 export interface ClauseStatus {
   status: 'runs' | 'planned' | 'reminds';
   reasons: string[];
@@ -531,6 +546,9 @@ export function classifyClause(clause: Clause): ClauseStatus {
   if (clause.decide === 'ask_after') {
     if (RIDER_HOOKS.includes(clause.when)) collect(reminds(ASK_AFTER_BLOW_REASON));
     else if (clause.when === 'cast') collect(reminds(ASK_AFTER_CAST_REASON));
+    else if (AUTO_ONLY_HOOKS.includes(clause.when)) collect(reminds(ASK_AT_AUTO_HOOK_REASON));
+  } else if (clause.decide === 'ask_before' && AUTO_ONLY_HOOKS.includes(clause.when)) {
+    collect(reminds(ASK_AT_AUTO_HOOK_REASON));
   }
   for (const key of CLAUSE_IF_KEYS) {
     if (clause.if?.[key] === undefined) continue;
@@ -552,6 +570,9 @@ export function classifyClause(clause: Clause): ClauseStatus {
   // The spell-shaped effect is the whole of what an action clause carries now: the other verbs a
   // mixed action clause writes are dropped by the effect path, so they say so instead of promising.
   if (clause.when === 'action' && clause.do.some((entry) => entry.kind === 'effect')) {
+    if (clause.do.filter((entry) => entry.kind === 'effect').length > 1) {
+      collect(reminds('an action clause carries at most one spell-shaped effect'));
+    }
     for (const entry of clause.do) {
       if (entry.kind !== 'effect') collect(reminds('a spell-shaped effect is the whole of what an action clause carries here'));
     }

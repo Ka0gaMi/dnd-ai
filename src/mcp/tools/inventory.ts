@@ -27,7 +27,7 @@ export function registerInventoryTools(server: McpServer, db: Db): void {
   registerOpTool(server, 'inventory', {
     title: 'Gold, items and equipment',
     description:
-      "Gold and items change only here: never narrate a price paid or an item found without calling it. gold takes delta or coins, never both; change is made across denominations, and it refuses only when the whole purse is worth less, unless allow_debt. Buying an item is add with cost_gp. add copies an SRD item's stats and weight, and an SRD magic name or +N its magic; an invented item needs magic.rarity, and a bonus needs base. Over STR x 15 lb it warns and drops speed to 5 ft. remove reaches into containers, and when no such name is carried it lists what is: read that back, never invent their pack. equip recomputes AC with ac_breakdown: read that AC back, never compute one. list changes nothing. use spends charges, refuses at zero and casts nothing. sell pays half the SRD price unless you pass price_gp, which a magic item needs; a gift or a theft is remove. Something equipped or attuned, or a container still holding something, needs force.",
+      "Gold and items change only here: never narrate a price paid or item found without calling it. gold takes delta or coins (never both), makes change across denominations, and refuses below zero unless allow_debt. Buying is add with cost_gp. add copies SRD stats/weight/magic; invented items need magic.rarity and bonuses need base. Over STR x 15 lb warns and drops speed to 5 ft. remove reaches into containers and lists carried items on miss. equip recomputes AC (read ac_breakdown back). list changes nothing. use spends charges, refuses at zero, casts nothing. sell pays half SRD price unless price_gp is given (required for magic items); gifts/thefts use remove. Equipped, attuned, or non-empty containers need force.",
     fields: {
       campaign_id: CAMPAIGN_ID,
       character_id: CHARACTER_ID,
@@ -128,6 +128,7 @@ export function registerInventoryTools(server: McpServer, db: Db): void {
       list: {
         summary: 'List the inventory, purse and equipment',
         requires: [],
+        readOnly: true,
         run: (args) => {
           const { op, ...input } = args;
           return reply(db, input.campaign_id, listInventory(db, input));

@@ -763,6 +763,71 @@ export interface PlayProfile extends Record<string, unknown> {
   };
 }
 
+interface RollProfileRow {
+  purpose: string | null;
+  overridden: number;
+  luck_bias_applied: number;
+  event_kind: string | null;
+  event_payload_json: string | null;
+}
+
+interface RollEventPayload {
+  character_id?: number;
+  pending_roll_id?: number | null;
+  roll_type?: string;
+}
+
+interface PendingRollContext {
+  character_id?: number;
+  boosts_character_id?: number;
+  encounter_id?: number | null;
+  actor_id?: number;
+}
+
+type RollOwner = number | 'other' | null;
+
+/** Attributes a roll row to a character id, `'other'` (monster or hidden DM roll), or `null` when legacy/unattributed. */
+function rollOwner(
+  row: RollProfileRow,
+  eventPayload: RollEventPayload,
+  pendingContexts: Map<number, PendingRollContext>,
+  combatantCharacter: Map<number, number | null>,
+  charactersByName: ReadonlyArray<{ id: number; lower: string }>,
+  pcId: number | null,
+): RollOwner {
+  if (typeof eventPayload.character_id === 'number') return eventPayload.character_id;
+  if (typeof eventPayload.pending_roll_id === 'number') {
+    const ctx = pendingContexts.get(eventPayload.pending_roll_id);
+    if (ctx) {
+      if (typeof ctx.character_id === 'number') return ctx.character_id;
+      if (typeof ctx.boosts_character_id === 'number') return ctx.boosts_character_id;
+      if (typeof ctx.actor_id === 'number') {
+        if (ctx.encounter_id === null) return ctx.actor_id;
+        return combatantCharacter.get(ctx.actor_id) ?? 'other';
+      }
+    }
+    // Player-clicked pending rolls without explicit context belong to the campaign PC.
+    return pcId ?? 'other';
+  }
+  if (row.event_kind === 'secret_roll') return 'other';
+  const lower = (row.purpose ?? '').toLowerCase();
+  if (lower) {
+    for (const c of charactersByName) {
+      if (lower.startsWith(`${c.lower}:`) || lower.includes(`(${c.lower})`)) return c.id;
+    }
+  }
+  return null;
+}
+
+/** Maps a roll's structured roll_type or purpose text into the four play-profile buckets. */
+function classifyRoll(rollType: string | undefined, text: string): 'attack' | 'damage' | 'save' | 'check' {
+  if (rollType === 'attack' || rollType === 'damage' || rollType === 'save' || rollType === 'check') return rollType;
+  if (text.startsWith('attack') || text.includes('spell attack')) return 'attack';
+  if (text.startsWith('damage')) return 'damage';
+  if (text.includes('saving throw') || /\bsave\b/.test(text)) return 'save';
+  return 'check';
+}
+
 /**
  * How this character actually plays: the DM's tags and best lines, plus what the engine has seen
  * them do - the skills they roll, the attacks they make and the effects they leave on the field.
@@ -785,24 +850,59 @@ export function playProfile(db: Db, campaignId: number, characterId?: number): P
     .slice(0, 5)
     .map((note) => ({ text: note.text, tags: parse<string[]>(note.tags_json, []), created_at: note.created_at }));
 
+  const characters = db
+    .prepare('SELECT id, name, is_pc, status FROM character WHERE campaign_id = ?')
+    .all(campaignId) as Array<{ id: number; name: string; is_pc: number; status: string }>;
+  const pcId =
+    characters.find((c) => c.is_pc === 1 && c.status === 'active')?.id ??
+    characters.find((c) => c.is_pc === 1)?.id ??
+    null;
+  const charactersByName = characters
+    .map((c) => ({ id: c.id, lower: c.name.trim().toLowerCase() }))
+    .filter((c) => c.lower.length > 0)
+    .sort((a, b) => b.lower.length - a.lower.length);
+
+  const pendingContexts = new Map<number, PendingRollContext>();
+  for (const row of db
+    .prepare('SELECT id, context_json FROM pending_roll WHERE campaign_id = ? AND context_json IS NOT NULL')
+    .all(campaignId) as Array<{ id: number; context_json: string }>) {
+    pendingContexts.set(row.id, parse<PendingRollContext>(row.context_json, {}));
+  }
+  const combatantCharacter = new Map<number, number | null>();
+  for (const row of db
+    .prepare(
+      'SELECT c.id AS id, c.character_id AS character_id FROM combatant c JOIN encounter e ON e.id = c.encounter_id WHERE e.campaign_id = ?',
+    )
+    .all(campaignId) as Array<{ id: number; character_id: number | null }>) {
+    combatantCharacter.set(row.id, row.character_id);
+  }
+
   const skills: Record<string, number> = {};
   const rolls: Record<string, number> = {};
-  const purposes = db
-    .prepare('SELECT purpose, overridden, luck_bias_applied FROM roll WHERE campaign_id = ?')
-    .all(campaignId) as Array<{ purpose: string | null; overridden: number; luck_bias_applied: number }>;
+  const rollRows = db
+    .prepare(
+      `SELECT r.purpose AS purpose, r.overridden AS overridden, r.luck_bias_applied AS luck_bias_applied,
+              e.kind AS event_kind, e.payload_json AS event_payload_json
+       FROM roll r LEFT JOIN event e ON e.id = r.event_id
+       WHERE r.campaign_id = ?`,
+    )
+    .all(campaignId) as RollProfileRow[];
   let excluded = 0;
-  for (const row of purposes) {
+  for (const row of rollRows) {
+    const eventPayload = parse<RollEventPayload>(row.event_payload_json, {});
+    const owner = rollOwner(row, eventPayload, pendingContexts, combatantCharacter, charactersByName, pcId);
+    if (owner === 'other') continue;
+    // Unattributed legacy roll rows fall back to the campaign PC when scoping by character_id.
+    if (characterId !== undefined && owner !== characterId && !(owner === null && characterId === pcId)) continue;
     // An edited roll and a roll the luck dial pulled are not evidence of how this character plays.
     if (row.overridden === 1 || row.luck_bias_applied !== 0) {
       excluded += 1;
       continue;
     }
     const text = (row.purpose ?? '').toLowerCase();
-    for (const key of SKILL_KEYS) if (text.includes(key.replace(/_/g, ' '))) countInto(skills, key);
-    if (text.startsWith('attack')) countInto(rolls, 'attack');
-    else if (text.startsWith('damage')) countInto(rolls, 'damage');
-    else if (text.includes('saving throw')) countInto(rolls, 'save');
-    else countInto(rolls, 'check');
+    const normalized = text.replace(/[_-]+/g, ' ');
+    for (const key of SKILL_KEYS) if (normalized.includes(key.replace(/_/g, ' '))) countInto(skills, key);
+    countInto(rolls, classifyRoll(eventPayload.roll_type, text));
   }
 
   const actions: Record<string, number> = {};
@@ -814,13 +914,18 @@ export function playProfile(db: Db, campaignId: number, characterId?: number): P
         `SELECT l.kind AS kind, l.payload_json AS payload_json FROM combat_log l
          JOIN combatant c ON c.id = l.actor_id
          JOIN encounter e ON e.id = l.encounter_id
-         WHERE e.campaign_id = ? AND (? IS NULL OR c.character_id = ?)`,
+         WHERE e.campaign_id = ? AND ((? IS NULL AND c.character_id IS NOT NULL) OR c.character_id = ?)`,
       )
       .all(campaignId, characterId ?? null, characterId ?? null) as Array<{ kind: string; payload_json: string | null }>;
     for (const row of rows) {
-      const payload = parse<{ action?: string; name?: string }>(row.payload_json, {});
-      if ((row.kind === 'attack' || row.kind === 'action') && payload.action) countInto(actions, payload.action);
-      if (row.kind === 'effect_start' && payload.name) countInto(effects, payload.name);
+      const payload = parse<{ action?: string; name?: string; effect?: { name?: string } }>(row.payload_json, {});
+      if ((row.kind === 'attack' || row.kind === 'action' || row.kind === 'feature_action') && payload.action) {
+        countInto(actions, payload.action);
+      }
+      if (row.kind === 'effect_start') {
+        const effectName = payload.effect?.name ?? payload.name;
+        if (effectName) countInto(effects, effectName);
+      }
     }
   }
 

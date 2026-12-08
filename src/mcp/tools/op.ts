@@ -9,6 +9,8 @@ export interface OpSpec<Shape extends z.ZodRawShape> {
   requires: ReadonlyArray<keyof Shape & string>;
   /** The optional fields this op reads besides requires; any other declared field is refused. */
   uses?: ReadonlyArray<keyof Shape & string>;
+  /** True when this op only reads and changes no state. */
+  readOnly?: boolean;
   run: (args: z.infer<z.ZodObject<Shape>> & { op: string }) => CallToolResult | Promise<CallToolResult>;
 }
 
@@ -27,6 +29,28 @@ export interface OpToolConfig<Shape extends z.ZodRawShape, Ops extends Record<st
 }
 
 const OP_LINE = 'You must set op; there is no default.';
+
+const readOnlyOps = new Map<string, ReadonlySet<string>>();
+const serverReadOnlyOps = new WeakMap<McpServer, Map<string, ReadonlySet<string>>>();
+
+/** Whether `op` on a registered op-tool is declared read-only (changes no state). */
+export function isReadOnlyOp(toolName: string, op: string, server?: McpServer): boolean {
+  const table = server ? serverReadOnlyOps.get(server) : readOnlyOps;
+  return table?.get(toolName)?.has(op) ?? false;
+}
+
+/** Whether a tool call's arguments name a read-only op on `toolName`. */
+export function isReadOnlyCall(toolName: string, args: unknown, server?: McpServer): boolean {
+  if (!args || typeof args !== 'object') return false;
+  const op = (args as { op?: unknown }).op;
+  return typeof op === 'string' && isReadOnlyOp(toolName, op, server);
+}
+
+/** All read-only ops declared on `toolName`, in registration order. */
+export function readOnlyOpsOf(toolName: string, server?: McpServer): readonly string[] {
+  const table = server ? serverReadOnlyOps.get(server) : readOnlyOps;
+  return [...(table?.get(toolName) ?? [])];
+}
 
 const sentence = (text: string): string => text.replace(/\.\s*$/, '');
 
@@ -48,8 +72,18 @@ export function registerOpTool<Shape extends z.ZodRawShape, Ops extends Record<s
     .map(([field]) => field);
   const shared = config.shared ?? [];
   const retired: ReadonlyArray<string> = config.retired ?? [];
+  const ro = new Set(names.filter((opName) => config.ops[opName]?.readOnly === true));
+  const perServer = serverReadOnlyOps.get(server) ?? new Map<string, ReadonlySet<string>>();
+  serverReadOnlyOps.set(server, perServer);
+  if (ro.size > 0) {
+    readOnlyOps.set(name, ro);
+    perServer.set(name, ro);
+  } else {
+    readOnlyOps.delete(name);
+    perServer.delete(name);
+  }
   const perOp = names.map((name_) => {
-    const { summary, requires, uses = [] } = config.ops[name_]!;
+    const { summary, requires, uses = [], readOnly } = config.ops[name_]!;
     // The schema's required list already names the baseline, so a line only adds what this op needs.
     const tail =
       requires.length > 0
@@ -57,7 +91,7 @@ export function registerOpTool<Shape extends z.ZodRawShape, Ops extends Record<s
         : uses.length > 0
           ? `Optional: ${uses.join(', ')}.`
           : 'Nothing else needed.';
-    return `op=${name_}: ${sentence(summary)}. ${tail}`;
+    return `op=${name_}: ${sentence(summary)}. ${tail}${readOnly ? ' [read-only]' : ''}`;
   });
   const family = config.description.includes(OP_LINE) ? config.description : `${sentence(config.description)}. ${OP_LINE}`;
   const description = `${family}\n\n${perOp.join('\n')}`;
@@ -89,11 +123,16 @@ export function registerOpTool<Shape extends z.ZodRawShape, Ops extends Record<s
     // The SDK parsed args against this very shape, so the object is the shape's output.
     return spec.run(args as unknown as z.infer<z.ZodObject<Shape>> & { op: string });
   };
+  const allReadOnly = names.length > 0 && ro.size === names.length;
+  const annotations: ToolAnnotations =
+    allReadOnly && config.annotations.readOnlyHint === undefined
+      ? { ...config.annotations, readOnlyHint: true }
+      : config.annotations;
   // The SDK's ToolCallback conditional cannot resolve against a generic shape, so the handler is cast once.
   const schema = z.object(inputSchema);
   server.registerTool(
     name,
-    { title: config.title, description, inputSchema: schema, annotations: config.annotations },
+    { title: config.title, description, inputSchema: schema, annotations },
     handler as unknown as ToolCallback<typeof schema>,
   );
 }

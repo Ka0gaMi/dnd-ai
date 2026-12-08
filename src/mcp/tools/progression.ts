@@ -721,6 +721,7 @@ export function registerProgressionTools(server: McpServer, db: Db): void {
         summary: 'List the homebrew kept across campaigns',
         requires: [],
         uses: ['kind'],
+        readOnly: true,
         run: (args) => {
           const { op, ...input } = args;
           return reply(db, null, { library: listLibrary(db, input.kind) });

@@ -313,14 +313,14 @@ const archeryBonus = (sheet: CombatSheet): number =>
   sheet.features.reduce((sum, f) => sum + (f.mechanics?.ranged_attack_bonus ?? 0), 0);
 
 /**
- * 1 plus the Strength modifier, never less than 1, and always proficient. A Monk with Martial Arts rolls
+ * 1 plus the Strength modifier, minimum 0, and always proficient. A Monk with Martial Arts rolls
  * their own die instead and may swing it with Dexterity.
  */
 function unarmedStrike(sheet: CombatSheet | null, strMod: number): StatBlockAction {
   const proficiency = sheet?.proficiency_bonus ?? 0;
   const die = sheet ? martialArtsDie(sheet) : null;
   const mod = sheet && die ? sheetAbilityMod(sheet, weaponAbility(sheet, undefined)) : strMod;
-  const dice = die ? `${die}${mod === 0 ? '' : signed(mod)}` : `${Math.max(1, 1 + mod)}`;
+  const dice = die ? `${die}${mod === 0 ? '' : signed(mod)}` : `${Math.max(0, 1 + mod)}`;
   return {
     name: 'Unarmed Strike',
     kind: 'melee_weapon_attack',
@@ -344,6 +344,10 @@ export const STANDARD_ACTIONS: Record<string, { label: string; hint: string }> =
   shove: { label: 'Shove', hint: 'Unarmed Strike option: a creature within reach saves or is pushed 5 ft or knocked Prone, your choice.' },
   stand: { label: 'Stand up', hint: 'Ends Prone for half your speed in movement, rounded down.' },
   escape_grapple: { label: 'Escape the grapple', hint: 'STR (Athletics) or DEX (Acrobatics) check against the grappler DC.' },
+  stabilize: {
+    label: 'Stabilize / First aid',
+    hint: 'DC 10 Wisdom (Medicine) check within 5 ft to stabilize a dying creature at 0 HP or wake a knocked-out creature.',
+  },
 };
 
 /** The "what can I do this turn" list for the active combatant, data-driven from its sheet or stat block. */

@@ -73,7 +73,7 @@ import {
   spendChosenBoosts,
 } from './resources.js';
 import { criticalExpr, rollDamage, greatWeaponBonus, type DamageResult } from './damage-math.js';
-import { charmedBy, d20Context, rollD20, askPlayer, applyD20Stance } from './d20.js';
+import { charmedBy, consumeBonusEffects, d20Context, rollD20, askPlayer, applyD20Stance } from './d20.js';
 import { isDowned, damageCombatant, refreshVitals } from './hp.js';
 import { afterDamage } from './effects.js';
 import { droppedToZero, afterKill, applyOutcome, remindersOf } from './outcome.js';
@@ -142,6 +142,38 @@ function unknownWeaponBonus(attacker: Combatant, sheet: CombatSheet | null, acti
   );
   const known = actionsFor(attacker, { ...sheet, inventory })[at];
   return (shown[at]!.attack_bonus ?? 0) - (known?.attack_bonus ?? 0);
+}
+
+/** Refuses PC-only attack options on a monster or stat-block combatant that has no character sheet. */
+function refuseMonsterAttackOptions(
+  attacker: Combatant,
+  options: AttackOptions,
+  extra: { mastery_property?: string; prey_target_id?: number; boosts?: string[] },
+): void {
+  const used: string[] = [];
+  if (options.reckless) used.push('reckless');
+  if (options.sneak_attack !== undefined) used.push('sneak_attack');
+  if (options.stunning_strike) used.push('stunning_strike');
+  if (options.brutal_strike && (!Array.isArray(options.brutal_strike) || options.brutal_strike.length > 0)) {
+    used.push('brutal_strike');
+  }
+  if (options.cunning_strike?.length) used.push('cunning_strike');
+  if (options.quivering_palm) used.push('quivering_palm');
+  if (options.hurl_through_hell) used.push('hurl_through_hell');
+  if (options.empowered_strike) used.push('empowered_strike');
+  if (options.flurry) used.push('flurry');
+  if (options.sacred_weapon) used.push('sacred_weapon');
+  if (options.eldritch_smite) used.push('eldritch_smite');
+  if (options.inspiration) used.push('inspiration');
+  if (options.peerless_aim) used.push('peerless_aim');
+  if (extra.mastery_property) used.push('mastery_property');
+  if (extra.prey_target_id !== undefined) used.push('prey_target_id');
+  if (extra.boosts?.length) used.push('boosts');
+  if (used.length > 0) {
+    throw new Error(
+      `${attacker.name} has no character sheet and cannot use PC attack option${used.length === 1 ? '' : 's'} (${used.join(', ')}).`,
+    );
+  }
 }
 
 export async function attack(db: Db, input: Parameters<typeof runAttack>[1]) {
@@ -250,6 +282,7 @@ async function runAttack(
   const heldDie =
     sheet && attacker.character_id ? heldInspirationDie(db, encounter.campaign_id, attacker.character_id) : null;
   if (sheet) requireAttackOptions(sheet, attacker, action, options, input.mastery_property, heldDie);
+  else refuseMonsterAttackOptions(attacker, options, input);
   // Cleave's extra swing is part of the attack that earned it: it spends no action and no attack of one.
   const cleaving = input.cleave_from !== undefined;
   // A Flurry of Blows strike is paid for by the Focus Point already spent on the bonus action.
@@ -425,6 +458,7 @@ async function runAttack(
     },
     pre,
   );
+  consumeBonusEffects(db, encounter, context.once_bonus_effects);
   // Cutting Words comes off the roll before it is read, and a Bardic Inspiration die goes on after:
   // the die is only rolled for a swing that would otherwise miss, and only spent when it turns one.
   const cut = cuttingWords(db, encounter, attacker, combatants);
@@ -564,17 +598,20 @@ async function runAttack(
   if (hit) {
     for (const part of damageParts) {
       const damageExpr = critical ? criticalExpr(part.dice) : part.dice;
+      const flatBase = !/d\d+/i.test(damageExpr);
       const rolledDamage = rollDamage(
         part.dice,
         critical,
-        await askPlayer(db, encounter, attacker, 'damage', {
-          tool: 'attack',
-          expr: damageExpr,
-          purpose: `Damage: ${damageExpr}${part.type ? ` (${part.type})` : ''}`,
-          roll_type: 'damage',
-          target_id: target.id,
-          ...(critical ? { dice_notes: [`Doubled on a critical hit: ${part.dice} becomes ${damageExpr}`] } : {}),
-        }),
+        flatBase
+          ? undefined
+          : await askPlayer(db, encounter, attacker, 'damage', {
+              tool: 'attack',
+              expr: damageExpr,
+              purpose: `Damage: ${damageExpr}${part.type ? ` (${part.type})` : ''}`,
+              roll_type: 'damage',
+              target_id: target.id,
+              ...(critical ? { dice_notes: [`Doubled on a critical hit: ${part.dice} becomes ${damageExpr}`] } : {}),
+            }),
       );
       dealt.push({
         type: part.type,

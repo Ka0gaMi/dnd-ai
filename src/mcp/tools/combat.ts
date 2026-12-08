@@ -459,7 +459,7 @@ export function registerCombatTools(server: McpServer, db: Db): void {
     {
       title: 'Use a spell, ability or area effect',
       description:
-        'Resolves anything that is not a plain attack roll: a spell, a class feature, a standard action, a breath weapon, a potion, an area effect. A class feature is taken by its id (rage, second_wind, action_surge, lay_on_hands, wild_shape, ...; read_guide {section: "class-features"} has them all) and the engine spends the use, the action and the resource; legal_actions in the turn view lists what this character has left, and an id it does not know is refused rather than spending the Action. The D20 Test stances (indomitable, disciplined_survivor, peerless_skill, stroke_of_luck, boon_of_fate) are declared the same way and spend their use only on the next roll of theirs that fails. For a spell pass its SRD name: the engine fills in dice, damage type, save, DC, area, range, concentration and duration and spends the slot (slot_level to upcast); it refuses with no slot left, and refuses anything longer than an action in a fight. A bonus-action spell spends the bonus action; a reaction spell needs out_of_turn. Standard actions: dash, disengage, dodge, help, hide, ready, utilize, stand, grapple, shove, escape_grapple - grapple and shove need target_id, help takes target_id and ally_target_id, ready takes trigger and readied_action. A healing potion goes by its name (Potion of Healing, Greater, Superior or Supreme Healing): a Bonus Action to drink it or give it to target_id within 5 ft, its dice rolled and one taken from the pack. Otherwise describe the effect with damage_expr, damage_type, save_ability, save_dc and half_on_save, and pass effect to leave something ongoing. Returns saves, damage per target and the updated turn.',
+        'Resolves anything that is not a plain attack roll: a spell, a class feature, a standard action, a breath weapon, a potion, an area effect. A class feature is taken by its id (rage, second_wind, action_surge, lay_on_hands, wild_shape, ...; read_guide {section: "class-features"} has them all) and the engine spends the use, the action and the resource; legal_actions in the turn view lists what this character has left, and an id it does not know is refused rather than spending the Action. The D20 Test stances (indomitable, disciplined_survivor, peerless_skill, stroke_of_luck, boon_of_fate) are declared the same way and spend their use only on the next roll of theirs that fails. For a spell pass its SRD name: the engine fills in dice, damage type, save, DC, area, range, concentration and duration and spends the slot (slot_level to upcast); it refuses with no slot left, and refuses anything longer than an action in a fight. A bonus-action spell spends the bonus action; a reaction spell needs out_of_turn. Standard actions: dash, disengage, dodge, help, hide, ready, utilize, stand, grapple, shove, escape_grapple, stabilize - grapple, shove and stabilize need target_id, help takes target_id and ally_target_id, ready takes trigger and readied_action. A healing potion goes by its name (Potion of Healing, Greater, Superior or Supreme Healing): a Bonus Action to drink it or give it to target_id within 5 ft, its dice rolled and one taken from the pack. Otherwise describe the effect with damage_expr, damage_type, save_ability, save_dc and half_on_save, and pass effect to leave something ongoing. Returns saves, damage per target and the updated turn.',
       inputSchema: z.object({
         campaign_id: CAMPAIGN_ID,
         actor_id: z
@@ -474,7 +474,10 @@ export function registerCombatTools(server: McpServer, db: Db): void {
           .array(z.number().int())
           .optional()
           .describe('Every creature a multi-target spell reaches (Bless, Bane: up to 3, +1 per slot level above 1), or a homebrew effect up to its targets.'),
-        choice: z.string().optional().describe('Guidance: the skill it helps. Resistance: the damage type it reduces.'),
+        choice: z
+          .string()
+          .optional()
+          .describe('Guidance: skill. Resistance, Chromatic Orb or Sorcerous Burst: damage type.'),
         amount: z
           .number()
           .int()
@@ -543,7 +546,10 @@ export function registerCombatTools(server: McpServer, db: Db): void {
         point: POINT.optional().describe('Centre of the area; required with shape.'),
         shape: SHAPE.optional(),
         damage_expr: z.string().optional().describe('e.g. "8d6"; defaults to the stat block action damage.'),
-        damage_type: z.string().optional(),
+        damage_type: z
+          .string()
+          .optional()
+          .describe('Damage type; required for Chromatic Orb and Sorcerous Burst unless passed in choice.'),
         save_ability: ABILITY.optional(),
         save_dc: z.number().int().optional(),
         half_on_save: z.boolean().optional(),

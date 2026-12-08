@@ -1473,7 +1473,7 @@ describe('turn state and legal actions', () => {
     const weakling = { ...sheet, abilities: { ...sheet.abilities, str: { score: 8, mod: -1 } } };
     const feeble = sheetActions(weakling).find((a) => a.name === 'Unarmed Strike')!;
     expect(feeble.attack_bonus).toBe(1);
-    expect(feeble.damage).toEqual([{ dice: '1', type: 'bludgeoning' }]); // never less than 1 damage
+    expect(feeble.damage).toEqual([{ dice: '0', type: 'bludgeoning' }]); // 2024 SRD: 1 + STR mod, floored at 0
   });
 
   it('lists a fighter with a longsword the actions they can actually take', async () => {
