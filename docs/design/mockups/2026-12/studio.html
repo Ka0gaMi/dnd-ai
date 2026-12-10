@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The campaign studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="desk.css">
+<style>
+/* The campaign studio: wishes, world, character, then the story. It is its own screen; the desk comes after "Begin". */
+.studio { height: calc(100dvh - 30px); display: grid; grid-template-rows: 56px minmax(0, 1fr) auto; grid-template-columns: 264px minmax(0, 1fr) 300px; grid-template-areas: "top top top" "rail main side" "foot foot foot"; }
+.st-top { grid-area: top; display: flex; align-items: center; gap: 0.9rem; padding: 0 1rem; background: var(--surface); border-bottom: 1px solid var(--line); }
+.st-top b { font: 600 1rem/1.1 var(--font-display); color: var(--accent); }
+.st-top .saved { margin-left: auto; font-size: 0.82rem; color: var(--ink-3); display: inline-flex; gap: 0.4rem; align-items: center; }
+.st-rail { grid-area: rail; background: var(--surface-2); border-right: 1px solid var(--line); overflow: auto; padding: 0.8rem 0.7rem; display: grid; gap: 0.7rem; align-content: start; }
+.phase { display: grid; gap: 2px; }
+.phase > span { margin: 0 0.4rem 0.15rem; }
+.step { display: grid; grid-template-columns: 22px 1fr auto; gap: 0.5rem; align-items: center; padding: 0.28rem 0.45rem; border-radius: 8px; border: 1px solid transparent; background: none; text-align: left; font-size: 0.9rem; color: var(--ink-2); }
+.step i { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--line-strong); display: grid; place-items: center; font: 500 0.7rem var(--font-num); font-style: normal; }
+.step.done i { background: var(--good); border-color: var(--good); color: var(--surface); }
+.step.now { background: var(--surface); border-color: var(--accent); color: var(--ink); font-weight: 600; }
+.step.now i { border-color: var(--accent); color: var(--accent); }
+.step small { font-size: 0.72rem; color: var(--ink-3); font-weight: 400; }
+.st-ribbon { display: none; grid-area: ribbon; align-items: stretch; justify-content: center; gap: 0.4rem; padding: 0.6rem 1rem 0; }
+.chapter { display: grid; gap: 0.3rem; padding: 0.4rem 0.9rem 0.5rem; border: 1px solid var(--line); border-bottom: 0; border-radius: 10px 10px 0 0; background: var(--surface-2); min-width: 150px; }
+.chapter.now { background: var(--surface); border-color: var(--line-strong); }
+.chapter b { font-size: 0.86rem; }
+.dots { display: flex; gap: 5px; }
+.dots i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--line-strong); }
+.dots i.done { background: var(--good); border-color: var(--good); }
+.dots i.now { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
+.st-main { grid-area: main; overflow: auto; background: var(--surface); padding: 1.3rem 1.6rem 1.6rem; }
+.st-side { grid-area: side; overflow: auto; background: var(--surface-2); border-left: 1px solid var(--line); padding: 1rem 0.9rem; display: grid; gap: 0.6rem; align-content: start; }
+.st-foot { grid-area: foot; display: flex; align-items: center; gap: 0.6rem; padding: 0.6rem 1rem; border-top: 1px solid var(--line); background: var(--surface); }
+.st-foot .history { display: flex; align-items: center; gap: 0.6rem; font-size: 0.84rem; color: var(--ink-2); flex: 1; min-width: 0; }
+.st-foot .history .bar { width: 180px; flex: none; }
+.st-foot .history .bar i { background: var(--accent); }
+
+/* The second layout: the studio as the campaign's binder, written a spread at a time. */
+body[data-layout="book"] .studio { grid-template-columns: minmax(24px, 1fr) minmax(0, 620px) minmax(0, 400px) minmax(24px, 1fr); grid-template-rows: 56px auto minmax(0, 1fr) auto; grid-template-areas: "top top top top" "ribbon ribbon ribbon ribbon" ". main side ." "foot foot foot foot"; background: var(--bg); }
+body[data-layout="book"] .st-rail { display: none; }
+body[data-layout="book"] .st-ribbon { display: flex; }
+body[data-layout="book"] .st-main { border: 1px solid var(--line-strong); border-right: 0; border-radius: 4px 0 0 4px; box-shadow: var(--shadow); margin-bottom: 1rem; }
+body[data-layout="book"] .st-side { background: var(--surface); border: 1px solid var(--line-strong); border-left: 1px dashed var(--line-strong); border-radius: 0 4px 4px 0; box-shadow: var(--shadow); margin-bottom: 1rem; padding: 1.3rem 1.2rem; }
+
+.st-main h1 { font-size: 1.55rem; line-height: 1.2; }
+.lede { font-family: var(--font-prose); font-size: 1.08rem; color: var(--ink-2); max-width: 62ch; margin: 0.3rem 0 1.1rem; }
+.cols { display: grid; gap: 0.9rem; }
+.cols.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cols.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+body[data-layout="book"] .cols.three { grid-template-columns: 1fr; }
+.choice { display: grid; gap: 0.45rem; align-content: start; padding: 0.8rem 0.9rem 0.9rem; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); text-align: left; }
+.choice:hover { border-color: var(--accent); }
+.choice.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent-bg) 45%, var(--surface)); }
+.choice h2 { font-size: 1.05rem; }
+.choice p { font-size: 0.9rem; color: var(--ink-2); }
+.choice .tags { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.plate { border: 1px solid var(--line-strong); border-radius: 6px; background: var(--paper); overflow: hidden; }
+.plate svg { display: block; width: 100%; height: auto; }
+body[data-layout="book"] .choice.sketch, body[data-layout="book"] .choice.pitch { grid-template-columns: 190px 1fr; column-gap: 0.9rem; }
+body[data-layout="book"] .choice.sketch .plate, body[data-layout="book"] .choice.pitch .plate { grid-row: span 4; align-self: start; }
+.field { display: grid; gap: 0.3rem; margin-bottom: 1.1rem; }
+.field input { padding: 0.5rem 0.75rem; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface); font-family: var(--font-prose); font-size: 1.05rem; }
+.wish { display: grid; grid-template-columns: auto 1fr auto; gap: 0.6rem; align-items: center; padding: 0.55rem 0.75rem; border: 1px solid var(--line); border-radius: 10px; }
+.wish.empty { border-style: dashed; color: var(--ink-3); }
+.wish q { font-family: var(--font-prose); font-size: 1.05rem; quotes: "“" "”"; }
+.suggest { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
+.ages { display: grid; gap: 0.55rem; max-width: 640px; }
+.age { display: grid; grid-template-columns: 76px 1fr; gap: 0.8rem; align-items: baseline; padding: 0.5rem 0.8rem; border-left: 3px solid var(--line-strong); }
+.age.legend { font-style: italic; color: var(--ink-2); border-left-style: dashed; }
+.age.latest { border-left-color: var(--accent); background: var(--accent-bg); border-radius: 0 8px 8px 0; }
+.age .num { color: var(--ink-3); font-size: 0.82rem; font-style: normal; }
+.age p { font-family: var(--font-prose); font-size: 1.05rem; }
+.gate { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+.gate li { display: grid; grid-template-columns: 26px 1fr; gap: 0.6rem; align-items: start; }
+.gate li i { width: 24px; height: 24px; border-radius: 50%; background: var(--good); color: var(--surface); display: grid; place-items: center; }
+.gate li i .ico { width: 14px; height: 14px; stroke-width: 2.4; }
+.gate small { display: block; color: var(--ink-3); }
+.owed { display: grid; gap: 0.55rem; }
+.owed div { display: grid; grid-template-columns: 1fr auto; gap: 0.15rem 0.6rem; font-size: 0.88rem; }
+.owed .bar { grid-column: 1 / -1; }
+.owed .bar i { background: var(--accent); }
+.so-far { display: grid; grid-template-columns: auto 1fr; gap: 0.3rem 0.7rem; margin: 0; font-size: 0.86rem; }
+.so-far dt { color: var(--ink-3); }
+.so-far dd { margin: 0; }
+.so-far dd.todo { color: var(--ink-3); font-style: italic; }
+.so-far dd.now { color: var(--accent); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="studio">
+  <header class="st-top">
+    <svg width="30" height="34" viewBox="0 0 30 34" aria-hidden="true"><path d="M2 2h26v15c0 8-6 13-13 15C8 30 2 25 2 17z" fill="var(--accent-bg)" stroke="var(--accent)" stroke-width="1.6"/><path d="M8 20l7-11 7 11M11 20h8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linejoin="round"/></svg>
+    <b>A new campaign</b>
+    <span class="chip" id="doorChip">The full studio</span>
+    <span class="saved"><i class="live"></i>Every step is saved. You can leave at any time and come back.</span>
+    <button class="btn ghost small">Leave the studio</button>
+  </header>
+
+  <nav class="st-rail" id="rail" aria-label="Steps"></nav>
+  <nav class="st-ribbon" id="ribbon" aria-label="Chapters"></nav>
+
+  <main class="st-main">
+    <section data-when="step:doors">
+      <h1 class="h-display">How would you like to begin?</h1>
+      <p class="lede">Both doors lead into the same studio. The quick start takes the default at every step it skips, and almost everything can be changed later.</p>
+      <div class="cols two">
+        <button class="choice"><span class="eyebrow">About five minutes</span><h2>Quick start</h2>
+          <p>Five choices: a temperament for the world, one of three lands, a character, one of three pitches, begin.</p>
+          <span class="tags"><span class="chip">A premade character if you like</span></span></button>
+        <button class="choice on"><span class="eyebrow">About thirty minutes</span><h2>The full studio</h2>
+          <p>Twelve steps, each with a default and “surprise me”. Wishes first, then the world, then your character, then a story found in that world.</p>
+          <span class="tags"><span class="chip">You can leave at any step</span></span></button>
+      </div>
+      <p class="faint" style="margin-top:1.1rem;font-size:0.86rem">Or go back to a campaign on your shelf: <span class="link">The Ashen Road</span>, Westmarch, 14 Leaf-fall 1031.</p>
+    </section>
+
+    <section data-when="step:wishes">
+      <span class="eyebrow">Step 1 of 12</span>
+      <h1 class="h-display">A concept, and up to three wishes</h1>
+      <p class="lede">Say what you want before the world is made. The world will honour each wish or tell you which one it could not.</p>
+      <label class="field"><span class="eyebrow">One line about the game you want (you can skip it)</span>
+        <input value="A ranger who owes a debt to the town she left."></label>
+      <div class="cols" style="max-width:660px">
+        <div class="wish"><span class="chip accent">Land</span><q>Home is a market town near an old forest.</q><span class="chip good">Can be checked</span></div>
+        <div class="wish"><span class="chip accent">History</span><q>An old road was abandoned in a plague year.</q><span class="chip good">Can be checked</span></div>
+        <div class="wish empty"><span class="chip">Society</span><span>A third wish, if you have one</span><button class="btn small">Add</button></div>
+        <div class="suggest"><span class="eyebrow">For example</span>
+          <button class="chip">No dwarves hold a realm</button><button class="chip">Elves rule the coast</button><button class="chip">A young kingdom</button><button class="chip">An inland sea</button><button class="chip">A wall across the north</button></div>
+        <p class="faint" style="font-size:0.84rem">A wish you type is read as one the world can check. If it matches none, you are told what can be wished.</p>
+      </div>
+    </section>
+
+    <section data-when="step:sketch">
+      <span class="eyebrow">Step 3 of 12</span>
+      <h1 class="h-display">Three lands</h1>
+      <p class="lede">Each was made from uplift, rain and time, and judged on its land alone. Pick one; its history is then run once.</p>
+      <div class="cols three">
+        <button class="choice sketch on"><span class="plate"><svg id="sk1"></svg></span><h2>The Broad Land</h2>
+          <p>One wide country with inland waters and a sheltered bay in the east.</p>
+          <span class="tags"><span class="chip">Wide plains</span><span class="chip">One long range</span></span>
+          <span class="tags"><span class="chip good">Both wishes fit here</span></span></button>
+        <button class="choice sketch"><span class="plate"><svg id="sk2"></svg></span><h2>The Low Country</h2>
+          <p>A long, low country with a knot of mountains in its south and an islet off the north-east.</p>
+          <span class="tags"><span class="chip">Open plains</span><span class="chip">One mountain knot</span></span>
+          <span class="tags"><span class="chip good">Both wishes fit here</span></span></button>
+        <button class="choice sketch"><span class="plate"><svg id="sk3"></svg></span><h2>The High Island</h2>
+          <p>A compact island crowned with mountains, its towns pressed to the shore.</p>
+          <span class="tags"><span class="chip">Few roads inland</span><span class="chip">Ringed by sea</span></span>
+          <span class="tags"><span class="chip warn">No old forest by a town here</span></span></button>
+      </div>
+    </section>
+
+    <section data-when="step:ages">
+      <span class="eyebrow">Step 5 of 12</span>
+      <h1 class="h-display">The ages go by</h1>
+      <p class="lede">History is running on your land. Watch its headlines as your people would tell them, or go on to the contract; it carries on without you.</p>
+      <div class="ages">
+        <div class="age legend"><span class="num">Legend</span><p>They say the sky fell on the Kestrel Range, and the sea came in after.</p></div>
+        <div class="age legend"><span class="num">Legend</span><p>The first road was laid by a people who are not here now.</p></div>
+        <div class="age"><span class="num">931</span><p>The Charter of Caldmark is sealed at Harrowgate.</p></div>
+        <div class="age"><span class="num">968</span><p>The Salt League is sworn at Saltmere.</p></div>
+        <div class="age"><span class="num">1006</span><p>A plague year. The drove road over the Hartsdown is abandoned.</p></div>
+        <div class="age"><span class="num">1019</span><p>Westmarch is granted its market.</p></div>
+        <div class="age latest"><span class="num">1027</span><p>A reeve's seal goes missing at Fairbrook.</p></div>
+      </div>
+    </section>
+
+    <section data-when="step:pitch">
+      <span class="eyebrow">Step 9 of 12</span>
+      <h1 class="h-display">A home, a trouble and your part in it</h1>
+      <p class="lede">Each of these is happening in your world now. They were chosen to differ in kind from each other.</p>
+      <div class="cols three">
+        <button class="choice pitch on"><span class="plate"><svg id="pm1"></svg></span><span class="eyebrow">A crime with a hidden hand</span><h2>Westmarch, a market town of Caldmark</h2>
+          <p><b>The trouble:</b> someone is paying goblins in new silver.</p><p><b>Your part:</b> you owe the outfitter Hollin, and the reeve wants an answer.</p>
+          <span class="tags"><span class="chip good">Fits your concept and both wishes</span></span></button>
+        <button class="choice pitch"><span class="plate"><svg id="pm2"></svg></span><span class="eyebrow">A disputed election</span><h2>Saltmere, a port of the Salt League</h2>
+          <p><b>The trouble:</b> the League votes in three weeks and one elector is missing.</p><p><b>Your part:</b> your cousin stood surety for him.</p>
+          <span class="tags"><span class="chip warn">No old forest near this home</span></span></button>
+        <button class="choice pitch"><span class="plate"><svg id="pm3"></svg></span><span class="eyebrow">A frontier under threat</span><h2>Stonewell, a hill village on the march</h2>
+          <p><b>The trouble:</b> fires in the hills; a horde is gathering.</p><p><b>Your part:</b> you were the warden's apprentice.</p>
+          <span class="tags"><span class="chip good">Fits your first wish</span></span></button>
+      </div>
+      <p style="margin-top:0.9rem"><button class="btn small">Show three more</button></p>
+    </section>
+
+    <section data-when="step:begin">
+      <span class="eyebrow">Step 12 of 12</span>
+      <h1 class="h-display">Ready to begin</h1>
+      <p class="lede">Play can start once four things exist. Everything else is still being made, in the gaps and overnight, and never holds you up.</p>
+      <div class="cols two">
+        <div class="card" style="padding:0.9rem 1rem">
+          <span class="eyebrow">The gate</span>
+          <ul class="gate" style="margin-top:0.5rem">
+            <li><i><svg class="ico" viewBox="0 0 24 24"><path d="m5 12 4 4 10-10"/></svg></i><span><b>The world</b><small>Eight realms, a century of history, 340 mapped settlements</small></span></li>
+            <li><i><svg class="ico" viewBox="0 0 24 24"><path d="m5 12 4 4 10-10"/></svg></i><span><b>The home</b><small>Westmarch, with seven people you know</small></span></li>
+            <li><i><svg class="ico" viewBox="0 0 24 24"><path d="m5 12 4 4 10-10"/></svg></i><span><b>The character</b><small>Sera, Elf Ranger 1</small></span></li>
+            <li><i><svg class="ico" viewBox="0 0 24 24"><path d="m5 12 4 4 10-10"/></svg></i><span><b>The opening scene and its first fight</b><small>Rehearsed off screen: it fits a Standard table</small></span></li>
+          </ul>
+          <p style="margin-top:0.9rem"><button class="btn primary" style="padding:0.5rem 1.4rem">Begin</button></p>
+        </div>
+        <div class="card" style="padding:0.9rem 1rem">
+          <span class="eyebrow">Still being made</span>
+          <div class="owed" style="margin-top:0.5rem">
+            <div><span>Wording for the other two quests</span><span class="num">1 of 3</span><span class="bar"><i style="width:33%"></i></span></div>
+            <div><span>Rumours at home</span><span class="num">8 of 20</span><span class="bar"><i style="width:40%"></i></span></div>
+            <div><span>Portraits of people you know</span><span class="num">4 of 7</span><span class="bar"><i style="width:57%"></i></span></div>
+            <div><span>The bestiary in your art style</span><span class="num">38 of 331</span><span class="bar"><i style="width:11%"></i></span></div>
+          </div>
+          <p class="faint" style="font-size:0.82rem;margin-top:0.6rem">Until each is ready, plain wording and default art stand in.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <aside class="st-side" aria-label="The binder so far">
+    <span class="eyebrow">The binder so far</span>
+    <dl class="so-far" id="soFar"></dl>
+  </aside>
+
+  <footer class="st-foot">
+    <div class="history" id="history"></div>
+    <button class="btn" id="backBtn">Back</button>
+    <button class="btn" id="surprise">Surprise me</button>
+    <button class="btn primary" id="nextBtn">Next</button>
+  </footer>
+</div>
+
+<script src="desk.js"></script>
+<script src="world.js"></script>
+<script>
+const PHASES = [
+  ['Wishes', [['wishes', 'Concept and wishes']]],
+  ['World', [['world', 'The world'], ['sketch', 'A sketch'], ['peoples', 'Peoples'], ['ages', 'The ages go by']]],
+  ['Character', [['contract', 'The contract'], ['sheet', 'The sheet']]],
+  ['Story', [['truths', 'Truths'], ['pitch', 'Pitch and home'], ['look', 'The look and the voice'], ['roots', 'Roots'], ['begin', 'Begin']]],
+];
+const STEPS = PHASES.flatMap(([, steps]) => steps);
+const DRAWN = ['doors', 'wishes', 'sketch', 'ages', 'pitch', 'begin'];
+const SO_FAR = [
+  ['wishes', 'Concept', 'A ranger who owes a debt to the town she left'],
+  ['wishes', 'Wishes', 'A market town near an old forest; a road abandoned in a plague year'],
+  ['world', 'World', 'Standard size, one continent, a hard century'],
+  ['sketch', 'Land', 'The Broad Land'],
+  ['peoples', 'Peoples', 'Three human cultures, elves, dwarves, halflings'],
+  ['ages', 'History', 'A thousand years of ages, then a century'],
+  ['contract', 'Contract', 'Standard danger, grounded, an adventure with an ending'],
+  ['sheet', 'Character', 'Sera, Elf Ranger 1'],
+  ['truths', 'Truths', 'Five, as your people hold them'],
+  ['pitch', 'Home', 'Westmarch: who pays the goblins?'],
+  ['look', 'Look and voice', 'Ink and wash; a dry, close teller'],
+  ['roots', 'Roots', 'A debt to Hollin; Borin comes with you'],
+];
+
+const sketchSeeds = [17, 12, 9], worlds = sketchSeeds.map((seed) => World.make(seed, 40, 23, 10));
+worlds.forEach((world, i) => World.render(document.getElementById('sk' + (i + 1)), world, { sketch: true }));
+const first = worlds[0], abroad = first.chartCity.hex, hill = (first.settlements.find((s) => s.kind === 'village' && s.realm === first.homeRealm) || first.home).hex;
+[first.home.hex, abroad, hill].forEach((mark, i) => World.render(document.getElementById('pm' + (i + 1)), first, { sketch: true, mark }));
+
+function go(step) { Desk.set('step', step); }
+document.getElementById('rail').addEventListener('click', (event) => { const b = event.target.closest('[data-step]'); if (b && DRAWN.includes(b.dataset.step)) go(b.dataset.step); });
+document.getElementById('ribbon').addEventListener('click', (event) => { const b = event.target.closest('[data-step]'); if (b) go(b.dataset.step); });
+document.getElementById('nextBtn').addEventListener('click', () => go(DRAWN[Math.min(DRAWN.length - 1, DRAWN.indexOf(Desk.state.step) + 1)]));
+document.getElementById('backBtn').addEventListener('click', () => go(DRAWN[Math.max(0, DRAWN.indexOf(Desk.state.step) - 1)]));
+
+Desk.bar({
+  page: 'studio',
+  groups: [
+    { label: 'Layout', key: 'layout', options: [['rail', 'Chosen · a rail of steps'], ['book', 'Not chosen · the binder, a spread at a time']] },
+    { label: 'Step', key: 'step', options: [['doors', 'Two doors'], ['wishes', '1 Wishes'], ['sketch', '3 A sketch'], ['ages', '5 The ages'], ['pitch', '9 Pitch'], ['begin', '12 Begin']] },
+  ],
+  onChange(state) {
+    const at = STEPS.findIndex(([id]) => id === state.step);
+    const mark = (index) => (index < at ? 'done' : index === at ? 'now' : '');
+    let n = 0;
+    document.getElementById('rail').innerHTML = PHASES.map(([phase, steps]) => `<div class="phase"><span class="eyebrow">${phase}</span>` +
+      steps.map(([id, label]) => { const i = n++; const running = id === 'ages' && at > i && at < 7;
+        return `<button class="step ${mark(i)}" data-step="${id}"><i>${i < at ? '✓' : i + 1}</i><span>${label}</span>${running ? '<small>running</small>' : ''}</button>`; }).join('') + '</div>').join('');
+    n = 0;
+    document.getElementById('ribbon').innerHTML = PHASES.map(([phase, steps]) => {
+      const start = n, here = at >= start && at < start + steps.length, target = steps.map(([id]) => id).find((id) => DRAWN.includes(id));
+      const dots = steps.map(() => `<i class="${mark(n++)}"></i>`).join('');
+      return `<button class="chapter ${here ? 'now' : ''}" data-step="${target}"><b>${phase}</b><span class="dots">${dots}</span></button>`;
+    }).join('');
+    document.getElementById('soFar').innerHTML = SO_FAR.map(([id, label, value]) => {
+      const index = STEPS.findIndex(([step]) => step === id);
+      return `<dt>${label}</dt><dd class="${index < at ? '' : index === at ? 'now' : 'todo'}">${index < at ? value : index === at ? 'Choosing now' : 'Not yet'}</dd>`;
+    }).join('');
+    const history = document.getElementById('history');
+    history.innerHTML = at >= 4 && at <= 6
+      ? '<span class="chip accent">History is running</span><span class="bar"><i style="width:82%"></i></span><span>Year 1027 of 1031. About twenty seconds left.</span>'
+      : at > 6 ? '<span class="chip good">History is finished</span><span>You may run it once more on the same land before the truths are read.</span>'
+      : '<span>History runs once you have picked a land, while you write the contract and the sheet.</span>';
+    document.getElementById('doorChip').hidden = state.step === 'doors';
+    document.getElementById('backBtn').hidden = state.step === 'doors';
+    document.getElementById('surprise').hidden = state.step === 'doors' || state.step === 'begin' || state.step === 'ages';
+    const next = DRAWN[DRAWN.indexOf(state.step) + 1];
+    const button = document.getElementById('nextBtn');
+    button.hidden = state.step === 'begin';
+    button.textContent = state.step === 'doors' ? 'Open the studio' : state.step === 'ages' ? 'Go on to the contract' : 'Next';
+    button.title = next ? 'In this mockup: ' + next : '';
+  },
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The scene: the place is the stage</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="desk.css">
+<style>
+/* The scene: the place fills the stage, the story sits beside it, the verbs run along its foot. */
+.scene { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, var(--place-w, 56%)) minmax(0, 1fr); }
+body[data-layout="open"] { --place-w: 51%; --plate-h: 150px; --tile-cols: 2; }
+body[data-layout="wide"] { --place-w: 57%; --plate-h: 250px; --tile-cols: 3; }
+@media (max-height: 800px) { body[data-layout="open"] { --plate-h: 110px; } body[data-layout="wide"] { --plate-h: 170px; } }
+
+.place { min-height: 0; overflow: auto; border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+.backdrop { position: relative; flex: none; height: var(--plate-h); background: var(--paper); border-bottom: 1px solid var(--line); overflow: hidden; }
+.backdrop svg { width: 100%; height: 100%; display: block; }
+.plate-tags { position: absolute; left: 0.6rem; top: 0.6rem; display: flex; gap: 0.3rem; flex-wrap: wrap; }
+.place-h { padding: 0.75rem 1rem 0.3rem; display: grid; gap: 0.15rem; }
+.place-h h1 { font-size: 1.45rem; line-height: 1.15; }
+.place-h .sense { font-family: var(--font-prose); font-style: italic; font-size: 1rem; color: var(--ink-2); }
+.block { padding: 0.45rem 1rem; display: grid; gap: 0.4rem; }
+.faces { display: flex; gap: 0.35rem; overflow-x: auto; padding-bottom: 0.2rem; }
+.person { display: grid; justify-items: center; gap: 0.15rem; width: 78px; flex: none; text-align: center; font-size: 0.76rem; line-height: 1.25; border: 1px solid transparent; border-radius: 10px; background: none; padding: 0.3rem 0.15rem; }
+.person:hover, .person.on { border-color: var(--accent); background: var(--accent-bg); }
+.person b { font-weight: 600; font-size: 0.8rem; }
+.person small { color: var(--ink-3); font-size: 0.76rem; }
+.tiles { display: grid; grid-template-columns: repeat(var(--tile-cols), minmax(0, 1fr)); gap: 0.45rem; }
+.tile { display: grid; grid-template-columns: auto 1fr; gap: 0 0.5rem; align-items: center; text-align: left; padding: 0.45rem 0.6rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.tile:hover { border-color: var(--accent); }
+.tile .ico { grid-row: span 2; color: var(--accent); }
+.tile b { font-weight: 600; font-size: 0.9rem; }
+.tile small { color: var(--ink-3); font-size: 0.76rem; }
+.exits { display: flex; flex-wrap: wrap; gap: 0.35rem; padding-bottom: 0.6rem; }
+.exit { display: inline-flex; gap: 0.35rem; align-items: center; padding: 0.25rem 0.6rem; border-radius: 8px; border: 1px dashed var(--line-strong); background: none; font-size: 0.84rem; }
+.exit small { color: var(--ink-3); }
+
+.story { min-height: 0; display: flex; flex-direction: column; }
+.story-h { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.9rem; border-bottom: 1px solid var(--line); flex: none; }
+.story-h .btn { margin-left: auto; }
+.talk-h { display: grid; grid-template-columns: auto 1fr auto; gap: 0.1rem 0.7rem; align-items: center; padding: 0.6rem 0.9rem; border-bottom: 1px solid var(--line); background: var(--surface-2); flex: none; }
+.talk-h .face { grid-row: span 2; width: 46px; height: 46px; }
+.talk-h small { color: var(--ink-3); grid-column: 2 / -1; }
+.stream { flex: 1; min-height: 0; overflow: auto; padding: 0.8rem 0.9rem; display: grid; gap: 0.7rem; align-content: start; }
+.eline { font-size: 0.88rem; color: var(--ink-2); padding-left: 0.65rem; border-left: 2px solid var(--line-strong); }
+.eline b { color: var(--ink); font-weight: 600; }
+.moment p { max-width: 62ch; }
+.pmenu { display: flex; gap: 0.9rem; margin: 0.3rem 0 0; padding: 0; list-style: none; font: 400 0.74rem/1.4 var(--font-ui); color: var(--ink-3); }
+.pmenu li { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.said { font-family: var(--font-prose); font-size: 1.0625rem; line-height: 1.55; padding: 0.55rem 0.8rem; border-radius: 4px 12px 12px 12px; background: var(--surface-2); border: 1px solid var(--line); max-width: 58ch; }
+.mine { justify-self: end; font-size: 0.9rem; padding: 0.35rem 0.7rem; border-radius: 12px 4px 12px 12px; background: var(--accent-bg); border: 1px solid var(--line); max-width: 52ch; }
+.picks { padding: 0.55rem 0.9rem; border-top: 1px solid var(--line); display: grid; gap: 0.4rem; flex: none; background: var(--surface); }
+.picks .row { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
+.pick { padding: 0.2rem 0.6rem; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface); font-size: 0.84rem; }
+.pick:hover { border-color: var(--accent); }
+.pick.asked { color: var(--ink-3); border-style: dashed; }
+.pick.move { border-radius: 8px; background: var(--surface-2); font-weight: 500; }
+.pick.risk { border-color: var(--bad); color: var(--bad); }
+.inputbar { display: flex; gap: 0.4rem; padding: 0.5rem 0.9rem 0.6rem; border-top: 1px solid var(--line); flex: none; }
+.inputbar input { flex: 1; min-width: 0; padding: 0.45rem 0.75rem; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface); }
+.quiet { font-size: 0.8rem; color: var(--ink-3); display: flex; gap: 0.4rem; align-items: center; }
+
+.verbs { flex: none; display: flex; gap: 0.35rem; align-items: center; padding: 0.45rem 0.8rem; border-top: 1px solid var(--line); background: var(--surface); overflow-x: auto; }
+.verb { display: inline-flex; gap: 0.4rem; align-items: center; padding: 0.32rem 0.7rem; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); font-weight: 500; white-space: nowrap; }
+.verb:hover { border-color: var(--accent); }
+.verbs .ask { margin-left: auto; position: sticky; right: 0; background: var(--surface); }
+body[data-layout="open"] .verb .kbd { display: none; }
+</style>
+</head>
+<body>
+<div class="app">
+  <main class="stage">
+    <div class="view">
+      <div class="scene">
+
+        <section class="place" aria-label="The place">
+          <div class="backdrop">
+            <svg id="skyline" viewBox="0 0 900 300" preserveAspectRatio="xMidYMax slice" role="img" aria-label="Westmarch from the market square, drawn in ink and wash"></svg>
+            <div class="plate-tags"><span class="chip">Market day</span><span class="chip warn">Watch doubled</span><span class="chip">Light rain</span></div>
+          </div>
+          <header class="place-h">
+            <h1 class="h-display">Market Square</h1>
+            <p class="muted"><span class="link">Westmarch</span>, a market town of <span class="link">Caldmark</span> · you are known here</p>
+            <p class="sense">Woodsmoke, wet wool and frying onions. The hall bell counts the third hour.</p>
+          </header>
+
+          <div class="block">
+            <span class="eyebrow">Who is here</span>
+            <div class="faces">
+              <button class="person" id="hollin"><span class="face f2">H</span><b>Hollin</b><small>outfitter</small></button>
+              <button class="person"><span class="face f4">M</span><b>Old Marga</b><small>brewster</small></button>
+              <button class="person"><span class="face unmet">?</span><b>A wool factor</b><small>not met</small></button>
+              <button class="person"><span class="face unmet">?</span><b>Two wardens</b><small>the watch</small></button>
+              <button class="person"><span class="face unmet">?</span><b>A pilgrim</b><small>not met</small></button>
+              <button class="person"><span class="face unmet">+</span><b>The crowd</b><small>busy today</small></button>
+            </div>
+          </div>
+
+          <div class="block">
+            <span class="eyebrow">Here</span>
+            <div class="tiles">
+              <button class="tile"><svg class="ico" viewBox="0 0 24 24"><use href="#s-stall"/></svg><b>Hollin's stall</b><small>Opens the counter</small></button>
+              <button class="tile"><svg class="ico" viewBox="0 0 24 24"><use href="#s-notice"/></svg><b>The notice board</b><small>1 new notice</small></button>
+              <button class="tile"><svg class="ico" viewBox="0 0 24 24"><use href="#s-scales"/></svg><b>The weighhouse</b><small>Tolls and measures</small></button>
+              <button class="tile"><svg class="ico" viewBox="0 0 24 24"><use href="#s-well"/></svg><b>The well</b><small>Talk gathers here</small></button>
+              <button class="tile"><svg class="ico" viewBox="0 0 24 24"><use href="#s-flame"/></svg><b>The burned plot</b><small>Tanners' Row, roped off</small></button>
+              <button class="tile"><svg class="ico" viewBox="0 0 24 24"><use href="#s-book"/></svg><b>About this place</b><small>Its page: 5 tabs known</small></button>
+            </div>
+          </div>
+
+          <div class="block">
+            <span class="eyebrow">Ways out</span>
+            <div class="exits">
+              <button class="exit"><svg class="ico" viewBox="0 0 24 24"><use href="#s-door"/></svg>Mill Road gate <small>the ford, 2 miles</small></button>
+              <button class="exit"><svg class="ico" viewBox="0 0 24 24"><use href="#s-door"/></svg>Tanners' Row</button>
+              <button class="exit"><svg class="ico" viewBox="0 0 24 24"><use href="#s-door"/></svg>The Crooked Lantern <small>inn</small></button>
+              <button class="exit"><svg class="ico" viewBox="0 0 24 24"><use href="#s-door"/></svg>Charter Hall</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="story" aria-label="The story">
+          <header class="story-h" data-when="state:arrive|ruling|plain">
+            <span class="eyebrow">The story</span>
+            <span class="chip" data-when="state:arrive|ruling">This scene</span>
+            <span class="chip warn" data-when="state:plain">Engine text: no model is running</span>
+            <button class="btn ghost small">Describe</button>
+          </header>
+          <header class="talk-h" data-when="state:talk">
+            <span class="face f2">H</span>
+            <b>Hollin <span class="chip">Neutral, rising</span></b>
+            <button class="btn ghost small">End talk</button>
+            <small>Outfitter of Westmarch. He remembers: you brought his salt through the ford, 9 days ago.</small>
+          </header>
+
+          <div class="stream" data-when="state:arrive">
+            <p class="eline">You come into <b>Westmarch</b> by the Mill Road gate. Market day; light rain.</p>
+            <div class="moment prose">
+              <p>The square is loud under dripping awnings. Wool factors shout weights across the carts, and frying onions fight the smell of wet fleece. <span class="link">Two wardens stand at every gate</span>, which is new since you left, and they are counting carts, not coin. On Tanners' Row <span class="link">a burned plot</span> still smokes behind its rope. The hall bell strikes the third hour, and nobody looks up.</p>
+              <ul class="pmenu"><li>Sources (4)</li><li>Say it again</li><li>Flag</li></ul>
+            </div>
+            <p class="eline"><b>Sera notices</b> (passive Perception): one warden writes each cart's mark on a slate.</p>
+            <p class="eline">Since your last visit: the watch is doubled · a plot has burned · one new notice · Hollin's stall has moved under the hall arcade.</p>
+          </div>
+
+          <div class="stream" data-when="state:talk">
+            <p class="eline">You ask Hollin about <b>the doubled watch</b>.</p>
+            <div>
+              <p class="said">“Since the burnt cart on the Mill Road, the reeve wants every wheel counted. Ask me, he's counting the wrong road.”</p>
+              <ul class="pmenu"><li>Sources (2)</li><li>Say it again</li><li>Flag</li></ul>
+            </div>
+            <p class="mine">“Which road would you count?”</p>
+            <p class="eline">Read as: <b>ask about</b> the wrong road.</p>
+            <div>
+              <p class="said">“The old drove road over the Hartsdown. Nobody's used it since my father's day, and yet the grass is down.”</p>
+              <ul class="pmenu"><li>Sources (1)</li><li>Say it again</li><li>Flag</li></ul>
+            </div>
+            <p class="eline"><b>New in your journal:</b> the drove road over the Hartsdown (heard from Hollin).</p>
+          </div>
+
+          <div class="stream" data-when="state:ruling">
+            <p class="eline">You come into <b>Westmarch</b> by the Mill Road gate. Market day; light rain.</p>
+            <p class="eline"><b>Sera notices</b> (passive Perception): one warden writes each cart's mark on a slate.</p>
+            <p class="mine">I slip behind the weighhouse cart and listen to the wardens.</p>
+            <p class="eline">There is no button for this, so it is a <b>ruling</b>. It waits in the dock: nothing happens until you commit.</p>
+          </div>
+
+          <div class="stream" data-when="state:plain">
+            <p class="eline">You come into <b>Westmarch</b> by the Mill Road gate. Market day; light rain.</p>
+            <p class="eline"><b>Here:</b> Hollin (outfitter), Old Marga (brewster), a wool factor, two wardens of the watch, a pilgrim. The market crowd is busy.</p>
+            <p class="eline"><b>Since your last visit:</b> the watch is doubled · a plot on Tanners' Row has burned · one new notice · Hollin's stall has moved.</p>
+            <p class="eline"><b>Sera notices</b> (passive Perception): one warden writes each cart's mark on a slate.</p>
+            <p class="quiet"><i class="live off"></i>The game is on engine text. The voice returns when a model is running; nothing is lost meanwhile.</p>
+          </div>
+
+          <div class="picks" data-when="state:talk">
+            <div class="row"><span class="eyebrow">Ask about</span>
+              <button class="pick asked">The doubled watch</button><button class="pick">The burned plot</button><button class="pick">The reeve</button><button class="pick">Fairbrook silver</button><button class="pick">The drove road</button></div>
+            <div class="row"><span class="eyebrow">Or</span>
+              <button class="pick move">Tell him…</button><button class="pick move">Trade</button><button class="pick move">Give</button><button class="pick move">Ask a favour</button><button class="pick move">Influence</button><button class="pick move risk">Threaten</button>
+              <span class="faint" style="font-size:0.76rem">A move with stakes shows them first.</span></div>
+          </div>
+
+          <form class="inputbar" data-when="state:arrive|ruling|talk" onsubmit="return false">
+            <input id="say" placeholder="Do or say anything…" aria-label="Do or say anything">
+            <button class="btn primary">Send</button>
+          </form>
+          <div class="inputbar" data-when="state:plain">
+            <button class="btn" style="flex:1;justify-content:space-between">Pick a verb and a target <span class="kbd">Ctrl K</span></button>
+          </div>
+        </section>
+      </div>
+
+      <div class="verbs" aria-label="What you can do here">
+        <button class="verb">Talk <span class="kbd">T</span></button>
+        <button class="verb">Look <span class="kbd">L</span></button>
+        <button class="verb">Search <span class="kbd">S</span></button>
+        <button class="verb">Study <span class="kbd">Y</span></button>
+        <button class="verb">Cast <span class="kbd">C</span></button>
+        <button class="verb">Rest <span class="kbd">R</span></button>
+        <button class="verb">Travel <span class="kbd">G</span></button>
+        <button class="verb">Pack <span class="kbd">I</span></button>
+        <button class="btn ghost ask">What can I do here? <span class="kbd">?</span></button>
+      </div>
+
+      <div class="dock" aria-label="The dock">
+        <p class="dock-empty" data-when="state:arrive|talk|plain"><svg class="ico" viewBox="0 0 24 24"><use href="#s-bell"/></svg>Nothing is waiting for you. Rolls, rulings and decisions queue here, most urgent first.</p>
+        <article class="cardf ruling" data-when="state:ruling">
+          <header class="cf-head"><b><svg class="ico" viewBox="0 0 24 24"><use href="#s-scales"/></svg>Ruling</b><span>the Arbiter</span></header>
+          <div class="cf-body">
+            <p class="cf-what">Listen to the wardens from behind the weighhouse cart.</p>
+            <dl class="cf-slots">
+              <div><dt>Check</dt><dd><b>Stealth</b>, medium</dd></div>
+              <div><dt>Stakes</dt><dd>They notice you, and the watch grows wary of you here.</dd></div>
+              <div><dt>Who notices</dt><dd>The two wardens. The crowd will not.</dd></div>
+              <div><dt>Why</dt><dd>As ruled before: listening unseen in a crowd is Stealth, medium.</dd></div>
+            </dl>
+          </div>
+          <footer class="cf-acts">
+            <button class="btn primary">Roll Stealth <span class="kbd">Enter</span></button>
+            <button class="btn small">Ask once more</button>
+            <button class="btn ghost small">Back out <span class="kbd">Esc</span></button>
+          </footer>
+        </article>
+      </div>
+    </div>
+  </main>
+</div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="s-stall" viewBox="0 0 24 24"><path d="M4 10 6 5h12l2 5M5 10v9h14v-9M4 10h16"/></symbol>
+  <symbol id="s-notice" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="13" rx="1"/><path d="M8 8h8M8 11h8M8 14h5M12 17v4"/></symbol>
+  <symbol id="s-scales" viewBox="0 0 24 24"><path d="M12 4v16M6 20h12M5 8h14M5 8l-3 6h6zM19 8l-3 6h6z"/></symbol>
+  <symbol id="s-well" viewBox="0 0 24 24"><path d="M6 21v-8h12v8M4 13h16M8 13V8l4-3 4 3v5"/></symbol>
+  <symbol id="s-flame" viewBox="0 0 24 24"><path d="M12 21c4 0 6-3 6-6 0-4-4-5-3-10-4 2-5 5-5 7-1-1-2-2-2-4-2 2-3 4-3 7 0 3 3 6 7 6z"/></symbol>
+  <symbol id="s-book" viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/></symbol>
+  <symbol id="s-door" viewBox="0 0 24 24"><path d="M6 21V4h10v17M4 21h16"/></symbol>
+  <symbol id="s-bell" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></symbol>
+</defs></svg>
+
+<script src="desk.js"></script>
+<script>
+// The plate: a town skyline in ink and wash, drawn from a fixed seed. It stands in for the engine's computed skyline.
+function drawSkyline(svg) {
+  const R = Desk.rng(11), ink = '#2B2218';
+  const roofs = ['#B9745A', '#8F9AA3', '#C8AE6C', '#A9644D', '#9AA38F'], walls = ['#EADFC6', '#E2D3B4', '#D9C7A3'];
+  const pick = (list) => list[Math.floor(R() * list.length)];
+  let s = `<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C6D5D8"/><stop offset="1" stop-color="#EFE6D0"/></linearGradient>
+    <filter id="wob" x="-2%" y="-6%" width="104%" height="112%"><feTurbulence type="fractalNoise" baseFrequency="0.03" numOctaves="2" seed="4"/><feDisplacementMap in="SourceGraphic" scale="3"/></filter></defs>
+    <rect width="900" height="300" fill="url(#sky)"/>
+    <path d="M0 150C120 105 210 135 310 118S520 84 640 122 820 104 900 134V300H0Z" fill="#C3CFB2" stroke="${ink}" stroke-opacity=".3"/>
+    <path d="M0 180C150 148 260 172 380 156S640 138 900 170V300H0Z" fill="#D2D6B3" stroke="${ink}" stroke-opacity=".3"/>
+    <g filter="url(#wob)" stroke="${ink}" stroke-width="1.3" stroke-linejoin="round">`;
+  const base = 226;
+  let x = -14;
+  while (x < 910) {
+    const w = 30 + R() * 30, wall = 22 + R() * 26, roof = 14 + R() * 20, top = base - wall;
+    if (x > 648 && x < 700) {
+      s += `<path d="M${x} ${base}V${top + 8}l6 -4v${wall - 4}M${x + 20} ${base}V${top + 2}l5 6M${x + 6} ${top + 14}l22 -6" fill="none" stroke-width="2"/>
+        <path d="M${x + 14} ${top - 6}c-8 -14 8 -18 2 -32s10 -16 4 -30" fill="none" stroke-opacity=".35" stroke-width="5" stroke-linecap="round"/>`;
+      x += 46;
+      continue;
+    }
+    s += `<rect x="${x}" y="${top}" width="${w}" height="${wall}" fill="${pick(walls)}"/>`;
+    s += R() < 0.6
+      ? `<path d="M${x - 3} ${top}L${x + w / 2} ${top - roof}L${x + w + 3} ${top}Z" fill="${pick(roofs)}"/>`
+      : `<path d="M${x - 3} ${top}L${x + 5} ${top - roof * 0.8}H${x + w - 5}L${x + w + 3} ${top}Z" fill="${pick(roofs)}"/>`;
+    if (R() < 0.5) s += `<rect x="${x + w * 0.62}" y="${top - roof * 0.75}" width="5" height="${roof * 0.5}" fill="#CDB9A0"/>`;
+    for (let i = 0; i < 2; i++) if (R() < 0.75) s += `<rect x="${x + 6 + i * (w - 18)}" y="${top + 6}" width="5" height="7" fill="#4A3C2A" stroke="none"/>`;
+    x += w - 2;
+  }
+  // The temple's spire, the weighhouse and the Charter Hall with its clock.
+  s += `<rect x="232" y="118" width="24" height="108" fill="#E2D3B4"/><path d="M228 118L244 52L260 118Z" fill="#8F9AA3"/><path d="M244 52v-14M239 44h10" fill="none"/>
+    <rect x="352" y="176" width="86" height="50" fill="#D9C7A3"/><path d="M344 176L366 146H424L446 176Z" fill="#A9644D"/><path d="M438 160h26v4M462 164v22" fill="none" stroke-width="1.6"/>
+    <rect x="506" y="140" width="98" height="86" fill="#EADFC6"/><path d="M500 140l12 0 0 -12 12 0 0 -12 12 0 0 -12 38 0 0 12 12 0 0 12 12 0 0 12 12 0Z" fill="#B9745A"/>
+    <rect x="544" y="58" width="22" height="46" fill="#E2D3B4"/><path d="M540 58L555 30L570 58Z" fill="#8F9AA3"/><circle cx="555" cy="78" r="7" fill="#FBF8F2"/><path d="M555 78v-5M555 78h4" fill="none"/>
+    <path d="M520 226v-30a12 12 0 0 1 24 0v30M560 226v-30a12 12 0 0 1 24 0v30" fill="#4A3C2A" fill-opacity=".55"/>`;
+  // The town wall with its gate, and the market's awnings in front.
+  s += `<rect x="-5" y="${base}" width="910" height="30" fill="#D5CAB1"/>`;
+  for (let c = 0; c < 900; c += 22) s += `<rect x="${c}" y="${base - 7}" width="12" height="8" fill="#D5CAB1"/>`;
+  s += `<rect x="96" y="178" width="58" height="78" fill="#CFC3A8"/><path d="M92 178h66l-6 -12h-54Z" fill="#8F9AA3"/><path d="M110 256v-34a15 15 0 0 1 30 0v34Z" fill="#4A3C2A" fill-opacity=".7"/>
+    <path d="M125 166v-30M125 136l22 7 -22 7" fill="#0B5FA5" fill-opacity=".55"/>`;
+  const cloth = ['#B9745A', '#C8AE6C', '#7F97A6', '#9AA38F'];
+  for (let i = 0; i < 11; i++) {
+    const ax = 20 + i * 82 + R() * 18, ay = 262 + R() * 8, aw = 52 + R() * 14, col = pick(cloth);
+    s += `<path d="M${ax} ${ay}L${ax + 8} ${ay - 16}H${ax + aw - 8}L${ax + aw} ${ay}Z" fill="${col}"/><path d="M${ax + aw * 0.33} ${ay}l3 -16M${ax + aw * 0.66} ${ay}l-3 -16" fill="none" stroke-opacity=".5"/>
+      <path d="M${ax + 4} ${ay}v30M${ax + aw - 4} ${ay}v30" fill="none"/>`;
+  }
+  s += '</g><g stroke="#2B2218" stroke-opacity=".16" stroke-width="1">';
+  for (let i = 0; i < 70; i++) { const rx = R() * 900, ry = R() * 240; s += `<path d="M${rx} ${ry}l-5 16"/>`; }
+  svg.innerHTML = s + '</g>';
+}
+
+Desk.shell({ tab: 'scene', where: 'Westmarch · Market Square', sub: 'Market day, mid-morning', mode: 'In a place' });
+drawSkyline(document.getElementById('skyline'));
+addEventListener('resize', () => Desk.set('layout', Desk.state.layout));
+Desk.bar({
+  page: 'scene',
+  groups: [
+    { label: 'Layout', key: 'layout', options: [['wide', 'Chosen · ribbons, open when wide'], ['open', 'Not chosen · drawer always open']] },
+    { label: 'State', key: 'state', options: [['arrive', 'Arrive'], ['talk', 'Talk'], ['ruling', 'A ruling'], ['plain', 'No model']] },
+  ],
+  onChange(state) {
+    // The chosen rule (owner, 12-10): ribbons in a place, and the drawer open by itself from about 1,600 pixels wide.
+    document.body.dataset.drawer = state.layout === 'wide' && !matchMedia('(min-width: 1600px)').matches ? 'ribbons' : 'open';
+    document.getElementById('hollin').classList.toggle('on', state.state === 'talk');
+    document.getElementById('say').placeholder = state.state === 'talk' ? 'Say something to Hollin… it is read as one of the moves' : 'Do or say anything…';
+    const health = document.getElementById('health');
+    health.innerHTML = state.state === 'plain' ? '<i class="live off"></i><b>Engine text</b>' : '<i class="live"></i><b>Voice: local model</b>';
+    const count = document.getElementById('bellCount');
+    count.hidden = state.state !== 'ruling';
+    count.textContent = '1';
+    document.getElementById('modeLabel').textContent = state.state === 'talk' ? 'In a place · talking' : 'In a place';
+    document.querySelectorAll('.stream').forEach((stream) => { stream.scrollTop = stream.scrollHeight; });
+  },
+});
+</script>
+</body>
+</html>
