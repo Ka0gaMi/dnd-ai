@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The map: one map, one zoom</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="desk.css">
+<style>
+/* The Map tab. The map is ink and wash on a light ground in both themes; panels float over its margins. */
+.mapwrap { flex: 1; min-height: 0; position: relative; background: var(--paper); overflow: hidden; }
+#map { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+body[data-layout="page"] #map { left: 0; top: 150px; width: 100%; height: calc(100% - 150px); }
+.float { position: absolute; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: var(--shadow); }
+.zoomc { left: 12px; top: 12px; padding: 0.45rem 0.55rem; display: grid; gap: 0.4rem; }
+.trail { display: flex; align-items: center; gap: 0.3rem; font-size: 0.84rem; }
+.trail button { border: 0; background: none; padding: 0.05rem 0.25rem; border-radius: 6px; color: var(--ink-2); }
+.trail button[aria-current="true"] { color: var(--ink); font-weight: 600; background: var(--accent-bg); }
+.trail i { color: var(--ink-3); font-style: normal; }
+.stops { display: flex; }
+.stops button { border: 1px solid var(--line-strong); background: var(--surface); padding: 0.18rem 0.55rem; font-size: 0.78rem; margin-left: -1px; }
+.stops button:first-child { border-radius: 8px 0 0 8px; margin-left: 0; }
+.stops button:last-child { border-radius: 0 8px 8px 0; }
+.stops button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); position: relative; }
+.stops button.later { color: var(--ink-3); border-style: dashed; }
+
+.legend { left: 12px; top: 96px; width: 232px; padding: 0.55rem 0.65rem 0.65rem; display: grid; gap: 0.45rem; }
+.lens { display: grid; gap: 2px; }
+.lens button { display: flex; align-items: center; gap: 0.5rem; border: 1px solid transparent; background: none; border-radius: 8px; padding: 0.2rem 0.45rem; text-align: left; font-size: 0.88rem; }
+.lens button:hover { border-color: var(--line); }
+.lens button[aria-pressed="true"] { background: var(--accent-bg); border-color: var(--accent); font-weight: 600; }
+.lens button .ico { width: 16px; height: 16px; color: var(--accent); }
+.key { display: grid; gap: 0.25rem; padding-top: 0.45rem; border-top: 1px solid var(--line); font-size: 0.8rem; color: var(--ink-2); }
+.key span { display: grid; grid-template-columns: 18px 1fr; gap: 0.45rem; align-items: center; }
+.key i { width: 18px; height: 12px; border-radius: 3px; border: 1px solid rgb(43 34 24 / 45%); }
+.key i.line { height: 0; border: 0; border-top: 2px solid #2B2218; border-radius: 0; }
+.key i.dash { height: 0; border: 0; border-top: 2px dashed #8A5A2B; border-radius: 0; }
+body[data-layout="page"] .legend { right: 12px; width: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.8rem; padding: 0.4rem 0.6rem; }
+body[data-layout="page"] .lens { display: flex; flex-wrap: wrap; }
+body[data-layout="page"] .key { display: flex; flex-wrap: wrap; gap: 0.2rem 0.9rem; padding: 0; border: 0; flex-basis: 100%; }
+.tools { left: 12px; bottom: 12px; display: flex; gap: 0.3rem; padding: 0.3rem; }
+.tools button { border: 1px solid transparent; background: none; border-radius: 8px; padding: 0.2rem 0.55rem; font-size: 0.82rem; display: inline-flex; gap: 0.35rem; align-items: center; }
+.tools button[aria-pressed="true"] { background: var(--accent-bg); border-color: var(--accent); }
+.words { left: 372px; bottom: 12px; width: 340px; max-height: 46%; overflow: auto; padding: 0.7rem 0.85rem; display: grid; gap: 0.35rem; font-size: 0.88rem; }
+.words ul { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.15rem; }
+.placecard { right: 12px; top: 12px; width: 336px; max-height: calc(100% - 24px); overflow: auto; }
+
+/* A place's page, as the map's floating card and as the drawer's Codex page. */
+.ppage { display: grid; gap: 0.6rem; padding: 0.8rem 0.9rem 0.9rem; }
+.ppage h2 { font-size: 1.3rem; line-height: 1.15; }
+.ptabs { display: flex; gap: 0.2rem; border-bottom: 1px solid var(--line); }
+.ptabs button { border: 0; background: none; padding: 0.25rem 0.5rem; font-size: 0.86rem; border-bottom: 2px solid var(--accent); font-weight: 600; }
+.ppage .src { font-size: 0.8rem; color: var(--ink-3); }
+.facts { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 0.15rem 0.7rem; font-size: 0.86rem; }
+.facts dt { color: var(--ink-3); }
+.facts dd { margin: 0; }
+.route { display: grid; gap: 0.2rem; padding: 0.55rem 0.65rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; width: 100%; }
+.route.on { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.route b { font-weight: 600; }
+.route small { color: var(--ink-2); font-size: 0.8rem; }
+.route .row { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.acts { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+.dbody .ppage { padding: 0; }
+</style>
+</head>
+<body>
+<div class="app">
+  <main class="stage">
+    <div class="view">
+      <div class="mapwrap">
+        <svg id="map" preserveAspectRatio="xMidYMid meet" role="img" aria-label="The known world, in ink and wash"></svg>
+
+        <div class="float zoomc" aria-label="Where the view is">
+          <div class="trail" id="trail"></div>
+          <div class="stops" id="stops" role="group" aria-label="Zoom"></div>
+        </div>
+
+        <div class="float legend" aria-label="Lenses">
+          <span class="eyebrow">Lenses</span>
+          <div class="lens" id="lens"></div>
+          <div class="key" id="key"></div>
+        </div>
+
+        <div class="float words" id="words" data-when="words:on"></div>
+        <div class="float tools">
+          <button data-set="grid" aria-pressed="false">Hex grid</button>
+          <button data-set="words" aria-pressed="false">The map in words</button>
+          <button>Your marks <span class="chip num">1</span></button>
+        </div>
+
+        <aside class="float placecard" data-when="layout:full place:saltmere" id="placeCard"></aside>
+      </div>
+      <div class="dock" aria-label="The dock">
+        <p class="dock-empty"><svg class="ico" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>Nothing is waiting for you. Cards queue here and never cover the map.</p>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="desk.js"></script>
+<script src="world.js"></script>
+<script>
+const world = World.make(17);
+const days = Math.ceil((world.journey.length - 1) / 4);
+const placePage = `
+  <div class="ppage">
+    <div><span class="eyebrow">A place · city of the Salt League</span>
+      <h2 class="h-display">Saltmere</h2>
+      <p class="muted">You have not been here.</p></div>
+    <div class="ptabs"><button>Overview</button></div>
+    <p class="prose" style="font-size:1rem">A port on the Salt Coast, where the League was sworn. Your people say its harbour chain is older than its walls.</p>
+    <dl class="facts"><dt>Known for</dt><dd>Salt and salt fish</dd><dt>Heard</dt><dd>“They are hiring guards for the salt carts.” <span class="faint">Hollin, 9 days ago</span></dd></dl>
+    <p class="src">From a chart made in 1006, 25 years old, and from talk in Westmarch. Other pages open as you learn more.</p>
+    <span class="eyebrow">Go there</span>
+    <button class="route on"><b>By the Mill Road</b><small>${days} days on foot · two toll bars, about 6 sp</small>
+      <span class="row"><span class="chip warn">Goblin sign near the ford, seen 9 days ago</span></span></button>
+    <button class="route"><b>By the old drove road over the Hartsdown</b><small>Not on your map. You have only Hollin's word that it is passable.</small>
+      <span class="row"><span class="chip">Hearsay</span></span></button>
+    <div class="acts"><button class="btn primary">Travel</button><button class="btn">Skip to arrival</button><button class="btn ghost">Pin</button></div>
+  </div>`;
+
+Desk.shell({ tab: 'map', where: 'Westmarch · Market Square', sub: 'Looking at the map', mode: 'The map', drawerTab: 'Codex', drawerBody: placePage });
+document.getElementById('placeCard').innerHTML = placePage;
+
+const LENSES = [
+  ['land', 'layers', 'The land', [['#DDD9A9', 'Open land'], ['#B4C595', 'Forest'], ['#D8C89E', 'Hills and mountains'], ['#C1D0BC', 'Fen'], ['faint', 'Only the outline is known']]],
+  ['realms', 'flag', 'Realms', world.capitals.slice().sort((a, b) => (b.realm === world.homeRealm) - (a.realm === world.homeRealm) || b.know - a.know).map((cap) => [world.realmInk[cap.realm], world.realmName[cap.realm] + (cap.realm === world.homeRealm ? ', your realm' : cap.know > 0 ? '' : ', by name only')])],
+  ['age', 'hourglass', 'How old your knowledge is', [['#2F6B3B', 'Seen this season'], ['#C8961E', 'Common knowledge, years old'], ['#8A5A2B', 'From a chart, 25 years old'], ['faint', 'Not known']]],
+  ['danger', 'eye', 'Danger', [['#A3302A', 'Known: goblin sign, seen 9 days ago'], ['#E5B9B4', 'Rumoured'], ['faint', 'Nothing known, which is not the same as safe']]],
+  ['roads', 'road', 'Roads and trade', [['line', 'Highway'], ['dash', 'Lane'], ['#4F86A0', 'River']]],
+];
+const STOPS = [['world', 'World'], ['realm', 'Realm'], ['county', 'County'], ['', 'Hex'], ['', 'Town'], ['', 'Floor']];
+document.getElementById('lens').innerHTML = LENSES.map(([id, ico, label]) => `<button data-lens="${id}" aria-pressed="false">${Desk.icon(ico)}${label}</button>`).join('');
+document.getElementById('stops').innerHTML = STOPS.map(([id, label]) => id
+  ? `<button data-zoom="${id}" aria-pressed="false">${label}</button>` : `<button class="later" title="Not drawn in this mockup">${label}</button>`).join('');
+
+// The map in words: the same knowledge as a list, for a screen reader, the phone, and to show what the Narrator is told.
+const homeHex = world.hexes[world.home.hex];
+const bearing = (hex) => ['east', 'south-east', 'south', 'south-west', 'west', 'north-west', 'north', 'north-east'][Math.round(Math.atan2(hex.y - homeHex.y, hex.x - homeHex.x) / (Math.PI / 4) + 8) % 8];
+document.getElementById('words').innerHTML = '<span class="eyebrow">The map in words</span><p>Westmarch is a market town of Caldmark.</p><ul>' +
+  world.settlements.filter((s) => s !== world.home && s.know > 0 && s.kind !== 'village').sort((a, b) => world.dist(world.hexes[a.hex], homeHex) - world.dist(world.hexes[b.hex], homeHex)).slice(0, 7).map((s) => {
+    const far = world.dist(world.hexes[s.hex], homeHex), time = far <= 2 ? 'half a day' : Math.ceil(far / 4) === 1 ? 'a day' : Math.ceil(far / 4) + ' days';
+    return `<li><b>${s.name}</b>, a ${s.kind} of ${world.realmName[s.realm]}: ${time} ${bearing(world.hexes[s.hex])}${world.hexes[s.hex].chart ? ' (from a chart, 25 years old)' : ''}.</li>`;
+  }).join('') + '</ul><p class="faint">Two places are known by rumour only.</p>';
+
+document.querySelector('.mapwrap').addEventListener('click', (event) => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  if (button.dataset.lens) Desk.set('lens', button.dataset.lens);
+  if (button.dataset.zoom) Desk.set('zoom', button.dataset.zoom);
+  if (button.dataset.set) Desk.set(button.dataset.set, Desk.state[button.dataset.set] === 'on' ? 'off' : 'on');
+});
+
+// In the first layout the map runs under the floating panels, so the view is shifted to keep the chosen journey in the clear.
+function boxFor(state) {
+  const box = World.viewOf(world, state.zoom);
+  if (state.layout !== 'full') return box;
+  const rect = document.querySelector('.mapwrap').getBoundingClientRect();
+  const scale = Math.min(rect.width / box[2], rect.height / box[3]), wide = rect.width / scale, high = rect.height / scale;
+  const left = 250, right = state.place === 'saltmere' ? 350 : 0, clear = left + (rect.width - left - right) / 2;
+  const end = world.hexes[world.chartCity.hex];
+  const focus = state.place === 'saltmere' && state.zoom === 'world' ? (homeHex.x + end.x) / 2 : box[0] + box[2] / 2;
+  return [focus - clear / scale, box[1] + box[3] / 2 - high / 2, wide, high];
+}
+addEventListener('resize', () => Desk.set('zoom', Desk.state.zoom));
+
+Desk.bar({
+  page: 'map',
+  groups: [
+    { label: 'Layout', key: 'layout', options: [['full', 'Chosen · the map fills the stage'], ['page', 'Not chosen · the map beside its page']] },
+    { label: 'Place', key: 'place', options: [['saltmere', 'Saltmere chosen'], ['none', 'Nothing chosen']] },
+    { label: 'Lens', key: 'lens', options: LENSES.map(([id, , label]) => [id, label]), hidden: true },
+    { label: 'Zoom', key: 'zoom', options: [['world', 'World'], ['realm', 'Realm'], ['county', 'County']], hidden: true },
+    { label: 'Grid', key: 'grid', options: [['off', 'Off'], ['on', 'On']], hidden: true },
+    { label: 'Words', key: 'words', options: [['off', 'Off'], ['on', 'On']], hidden: true },
+  ],
+  onChange(state) {
+    document.body.dataset.drawer = state.layout === 'page' && state.place === 'saltmere' ? 'open' : 'ribbons';
+    World.render(document.getElementById('map'), world, { lens: state.lens, view: state.zoom, box: boxFor(state), grid: state.grid === 'on', journey: state.place === 'saltmere' });
+    document.querySelectorAll('[data-lens]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lens === state.lens)));
+    document.querySelectorAll('[data-zoom]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.zoom === state.zoom)));
+    document.querySelectorAll('[data-set]').forEach((b) => b.setAttribute('aria-pressed', String(state[b.dataset.set] === 'on')));
+    const lens = LENSES.find(([id]) => id === state.lens);
+    document.getElementById('key').innerHTML = lens[3].map(([colour, label]) =>
+      `<span><i class="${colour === 'line' || colour === 'dash' ? colour : ''}" style="${colour === 'faint' ? 'background:none;border-style:dashed' : colour[0] === '#' ? 'background:' + colour : ''}"></i>${label}</span>`).join('');
+    const levels = [['world', 'The known world'], ['realm', 'Caldmark'], ['county', 'Westmarch county']];
+    const depth = levels.findIndex(([id]) => id === state.zoom);
+    document.getElementById('trail').innerHTML = levels.slice(0, depth + 1).map(([id, label], i) =>
+      `${i ? '<i>›</i>' : ''}<button data-zoom="${id}" aria-current="${i === depth}">${label}</button>`).join('');
+  },
+});
+</script>
+</body>
+</html>
