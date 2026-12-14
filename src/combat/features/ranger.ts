@@ -1,7 +1,7 @@
 // The Ranger features as engine mechanics; registry.ts files this array in FEATURES.
 import type { FeatureHandler } from './types.js';
-import { resourceMax, mod, heavyArmor, signed, epicBoon } from './shared.js';
-import { fightingStylePassive, defensiveTactic } from './registry.js';
+import { resourceMax, mod, signed, epicBoon } from './shared.js';
+import { defensiveTactic } from './registry.js';
 
 // --- Ranger -------------------------------------------------------------------
 
@@ -17,26 +17,18 @@ export const RANGER: FeatureHandler[] = [
       per: 'long',
       max: (sheet) => resourceMax(sheet, 'favored_enemies'),
     },
-    passive: (sheet) => ({
-      note: `Favored Enemy: Hunter's Mark is always prepared, and ${resourceMax(
-        sheet,
-        'favored_enemies',
-      )} castings a long rest cost no slot - cast it with use_action {spell: "Hunter's Mark", target_id}.`,
-    }),
   },
   {
     index: 'ranger-fighting-style',
     name: 'Fighting Style',
     class: 'ranger',
     level: 2,
-    passive: (sheet) => fightingStylePassive(sheet),
   },
   {
     index: 'ranger-deft-explorer',
     name: 'Deft Explorer',
     class: 'ranger',
     level: 2,
-    passive: () => ({ note: 'Deft Explorer: the chosen skill already carries Expertise on the sheet.' }),
   },
   {
     index: 'hunter-hunters-lore',
@@ -98,24 +90,12 @@ export const RANGER: FeatureHandler[] = [
     name: 'Roving',
     class: 'ranger',
     level: 6,
-    passive: (sheet) =>
-      heavyArmor(sheet)
-        ? null
-        : {
-            note: 'Roving: +10 ft out of heavy armour, and a Climb Speed and a Swim Speed equal to your Speed; those movement modes arrive with R9.',
-          },
   },
   {
     index: 'hunter-defensive-tactics',
     name: 'Defensive Tactics',
     class: 'ranger',
     level: 7,
-    passive: (sheet) => ({
-      note:
-        defensiveTactic(sheet) === 'Multiattack Defense'
-          ? 'Defensive Tactics (Multiattack Defense): when a creature hits you with an attack roll, it has Disadvantage on all other attack rolls against you this turn.'
-          : 'Defensive Tactics (Escape the Horde): Opportunity Attacks have Disadvantage against you.',
-    }),
     againstMe: (ask) => {
       if (defensiveTactic(ask.sheet) === 'Multiattack Defense') {
         return ask.attacker && (ask.actor.flags.multiattack_defense_from ?? []).includes(ask.attacker.id)
@@ -132,7 +112,6 @@ export const RANGER: FeatureHandler[] = [
     name: 'Expertise',
     class: 'ranger',
     level: 9,
-    passive: () => ({ note: 'Expertise: the chosen skills already carry double the proficiency bonus on the sheet.' }),
   },
   {
     index: 'ranger-tireless',
@@ -163,9 +142,6 @@ export const RANGER: FeatureHandler[] = [
     class: 'ranger',
     level: 11,
     // Applied where Hunter's Mark rides on the hit: attack {prey_target_id} names the second creature.
-    passive: () => ({
-      note: "Superior Hunter's Prey: once on each of your turns, the extra damage of your Hunter's Mark also lands on a second creature within 30 ft of the marked one - name it with attack {prey_target_id}.",
-    }),
   },
   {
     index: 'ranger-relentless-hunter',
@@ -173,7 +149,6 @@ export const RANGER: FeatureHandler[] = [
     class: 'ranger',
     level: 13,
     // Applied at the concentration check: damage never breaks your hold on Hunter's Mark.
-    passive: () => ({ note: "Relentless Hunter: taking damage cannot break your Concentration on Hunter's Mark." }),
   },
   {
     index: 'ranger-natures-veil',
@@ -239,7 +214,7 @@ export const RANGER: FeatureHandler[] = [
     name: 'Feral Senses',
     class: 'ranger',
     level: 18,
-    dm_applied: 'Blindsight is a sense, and what a creature can see or not see arrives with the vision rules of R7.',
+    dm_applied: 'Blindsight is a sense, and what a creature can see or not see arrives with light and vision (A12).',
   },
   epicBoon('ranger'),
   {
@@ -248,6 +223,5 @@ export const RANGER: FeatureHandler[] = [
     class: 'ranger',
     level: 20,
     // Applied where Hunter's Mark rides on the hit: its die is a d10.
-    passive: () => ({ note: "Foe Slayer: the extra damage of your Hunter's Mark is a d10." }),
   },
 ];

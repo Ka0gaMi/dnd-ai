@@ -23,7 +23,7 @@ import {
   undoLastCombatAction,
   useAction,
 } from '../src/combat/engine.js';
-import { CUNNING_STRIKE_DM_APPLIED, FEATURES } from '../src/combat/features.js';
+import { CUNNING_STRIKE_DM_APPLIED, DEVIOUS_STRIKES, FEATURES } from '../src/combat/features.js';
 import type { BattleMap } from '../src/combat/map.js';
 import { pushToken } from '../src/combat/movement.js';
 import { legalActions } from '../src/combat/actions.js';
@@ -449,9 +449,8 @@ describe('Daze (Devious Strikes)', () => {
 
   it('is no longer a DM-applied Cunning Strike effect', () => {
     expect(CUNNING_STRIKE_DM_APPLIED).toEqual({});
-    const note = FEATURES['rogue-devious-strikes']!.passive!({ features: [], abilities: {}, proficiency_bonus: 5 } as never)!.note!;
-    expect(note).not.toMatch(/left to you/);
-    expect(note).toMatch(/daze[^]*CON save/);
+    expect(FEATURES['rogue-devious-strikes']!.dm_applied).toBeUndefined();
+    expect(DEVIOUS_STRIKES).toEqual(['daze', 'knock_out', 'obscure']);
   });
 });
 

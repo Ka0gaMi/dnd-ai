@@ -15,7 +15,7 @@ import {
 } from '../src/core/character.js';
 import { legalActions } from '../src/combat/actions.js';
 import { advanceTurn, attack, endEncounter, startEncounter, useAction } from '../src/combat/engine.js';
-import { classFeatures, critRangeOf, FEATURES, relentlessRageDc, resourceState } from '../src/combat/features.js';
+import { classFeatures, critRangeOf, EPIC_BOONS, FEATURES, relentlessRageDc, resourceState } from '../src/combat/features.js';
 import { attacksPerAction, combatSheet } from '../src/combat/sheet.js';
 import { getBattleState, listCombatants, type Combatant } from '../src/combat/state.js';
 import type { BattleMap } from '../src/combat/map.js';
@@ -1434,10 +1434,9 @@ describe('the Epic Boons of level 19', () => {
   });
 
   it('names both halves of Boon of Fate it leaves to the DM', () => {
-    const id = hero('fighter', 19, { boon: 'Boon of Fate' });
-    const note = FEATURES['fighter-epic-boon']!.passive!(combatSheet(db, id))!.note!;
-    expect(note).toMatch(/lending it to another creature within 60 ft/);
-    expect(note).toMatch(/subtracting the 2d4 from a successful D20 Test an enemy made/);
+    const entry = EPIC_BOONS['Boon of Fate']! as { applied: string };
+    expect(entry.applied).toMatch(/lending it to another creature within 60 ft/);
+    expect(entry.applied).toMatch(/subtracting the 2d4 from a successful D20 Test an enemy made/);
   });
 
   it('puts 2d4 on a D20 Test that would fail (Boon of Fate)', async () => {

@@ -3,7 +3,7 @@ import { distanceBetween } from '../grid.js';
 import type { CombatSheet } from '../sheet.js';
 import type { FeatureHandler } from './types.js';
 import { mod, featureDc, INCAPACITATING, TEN_MINUTES_ROUNDS, openSlotsAt, epicBoon } from './shared.js';
-import { auraFt, leftOf, hasFeature, fightingStylePassive } from './registry.js';
+import { leftOf, hasFeature } from './registry.js';
 
 // --- Paladin ------------------------------------------------------------------
 
@@ -68,7 +68,6 @@ export const PALADIN: FeatureHandler[] = [
     name: 'Fighting Style',
     class: 'paladin',
     level: 2,
-    passive: (sheet) => fightingStylePassive(sheet),
   },
   {
     index: 'paladin-paladins-smite',
@@ -126,7 +125,6 @@ export const PALADIN: FeatureHandler[] = [
     name: 'Oath of Devotion Spells',
     class: 'paladin',
     level: 3,
-    passive: () => ({ note: 'Oath of Devotion Spells: the oath spells are always prepared, and sit on the spell list already.' }),
   },
   {
     index: 'devotion-sacred-weapon',
@@ -136,12 +134,6 @@ export const PALADIN: FeatureHandler[] = [
     // Taken on an attack of the Attack action with attack {sacred_weapon: true}; sacred_radiant turns a hit with it Radiant.
     dm_applied:
       "Sacred Weapon's +CHA and its Radiant damage are applied; the light is yours: Bright Light in a 20 ft radius and Dim Light 20 ft beyond. The blessing also ends if the Paladin stops carrying the weapon, which the engine does not notice.",
-    passive: (sheet) => ({
-      note: `Sacred Weapon: attack {sacred_weapon: true} on an attack of your Attack action spends a Channel Divinity and adds +${Math.max(
-        1,
-        mod(sheet, 'cha'),
-      )} to attack rolls with that melee weapon for 10 minutes; attack {sacred_radiant: true} makes a hit with it deal Radiant damage, and it sheds bright light in a 20 ft radius.`,
-    }),
     beforeAttack: (ask) => {
       const blessed = ask.actor.flags.sacred_weapon;
       if (!blessed || !ask.melee) return [];
@@ -163,9 +155,6 @@ export const PALADIN: FeatureHandler[] = [
     name: 'Aura of Protection',
     class: 'paladin',
     level: 6,
-    passive: (sheet) => ({
-      note: `Aura of Protection: you and every ally within ${auraFt(sheet)} ft add +${Math.max(1, mod(sheet, 'cha'))} to their saving throws.`,
-    }),
   },
   {
     index: 'devotion-aura-of-devotion',
@@ -178,7 +167,6 @@ export const PALADIN: FeatureHandler[] = [
         ? null
         : {
             condition_immunities: ['charmed'],
-            note: 'Aura of Devotion: immune to Charmed inside your Aura of Protection.',
           },
   },
   {
@@ -249,7 +237,6 @@ export const PALADIN: FeatureHandler[] = [
         ? null
         : {
             condition_immunities: ['frightened'],
-            note: 'Aura of Courage: immune to Frightened inside your Aura of Protection.',
           },
   },
   {
@@ -276,9 +263,6 @@ export const PALADIN: FeatureHandler[] = [
     class: 'paladin',
     level: 14,
     // Applied by Lay On Hands: option "blinded", "charmed", "deafened", "frightened", "paralyzed" or "stunned".
-    passive: () => ({
-      note: `Restoring Touch: 5 points of the Lay On Hands pool lift one of ${RESTORING_TOUCH.join(', ')} - use_action {action_name: "lay_on_hands_frightened", target_id} and its like.`,
-    }),
   },
   {
     index: 'devotion-smite-of-protection',
@@ -286,11 +270,6 @@ export const PALADIN: FeatureHandler[] = [
     class: 'paladin',
     level: 15,
     // Applied where Divine Smite is cast: the aura gives Half Cover until the start of your next turn.
-    passive: (sheet) => ({
-      note: `Smite of Protection: casting Divine Smite gives you and your allies Half Cover inside your ${auraFt(
-        sheet,
-      )} ft aura until the start of your next turn.`,
-    }),
   },
   {
     index: 'paladin-aura-expansion',
@@ -298,7 +277,6 @@ export const PALADIN: FeatureHandler[] = [
     class: 'paladin',
     level: 18,
     // Applied by the aura helpers: every aura of this Paladin's reaches 30 ft instead of 10.
-    passive: () => ({ note: 'Aura Expansion: your Aura of Protection, and everything riding on it, is a 30 ft Emanation.' }),
   },
   epicBoon('paladin'),
   {

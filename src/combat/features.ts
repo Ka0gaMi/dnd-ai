@@ -128,6 +128,7 @@ export {
   heldBoon,
   hasBoon,
   irresistibleOffense,
+  EPIC_BOONS,
 } from './features/shared.js';
 export { RESTORING_TOUCH } from './features/paladin.js';
 export {

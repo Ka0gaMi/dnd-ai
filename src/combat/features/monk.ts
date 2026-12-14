@@ -4,9 +4,6 @@ import {
   resourceMax,
   mod,
   featureDc,
-  wearingArmor,
-  holdingShield,
-  monkStance,
   isMonkWeapon,
   isUnarmedStrike,
   MINUTE_ROUNDS,
@@ -23,22 +20,12 @@ export const MONK: FeatureHandler[] = [
     name: 'Martial Arts',
     class: 'monk',
     level: 1,
-    passive: (sheet) =>
-      monkStance(sheet)
-        ? {
-            note: `Martial Arts: Unarmed Strikes and Monk weapons roll 1d${resourceMax(sheet, 'martial_arts_die')} and may use Dexterity, and one Unarmed Strike is a Bonus Action.`,
-          }
-        : { note: 'Martial Arts is off: it needs no armour, no Shield and only Monk weapons in hand.' },
   },
   {
     index: 'monk-unarmored-defense',
     name: 'Unarmored Defense',
     class: 'monk',
     level: 1,
-    passive: (sheet) =>
-      wearingArmor(sheet) || holdingShield(sheet)
-        ? null
-        : { note: `Unarmored Defense: 10 + DEX + WIS (+${mod(sheet, 'wis')} from WIS) with no armour and no Shield.` },
   },
   {
     index: 'monk-monks-focus',
@@ -114,11 +101,6 @@ export const MONK: FeatureHandler[] = [
     name: 'Unarmored Movement',
     class: 'monk',
     level: 2,
-    passive: (sheet) => {
-      const bonus = resourceMax(sheet, 'unarmored_movement');
-      if (bonus <= 0 || wearingArmor(sheet) || holdingShield(sheet)) return null;
-      return { note: `Unarmored Movement: +${bonus} ft with no armour and no Shield.` };
-    },
   },
   {
     index: 'monk-uncanny-metabolism',
@@ -244,7 +226,7 @@ export const MONK: FeatureHandler[] = [
     name: 'Slow Fall',
     class: 'monk',
     level: 4,
-    dm_applied: 'Falling damage arrives with R9; there is nothing yet for the reaction to reduce.',
+    dm_applied: 'Falling damage arrives with height and movement (A13); there is nothing yet for the reaction to reduce.',
   },
   {
     index: 'monk-stunning-strike',
@@ -324,7 +306,7 @@ export const MONK: FeatureHandler[] = [
     name: 'Acrobatic Movement',
     class: 'monk',
     level: 9,
-    dm_applied: 'Running up walls and across water needs the movement modes R9 brings.',
+    dm_applied: 'Running up walls and across water needs the movement modes that height and movement (A13) brings.',
   },
   {
     index: 'monk-heightened-focus',
@@ -385,7 +367,6 @@ export const MONK: FeatureHandler[] = [
     class: 'monk',
     level: 13,
     // Applied by Deflect Attacks: the damage type no longer has to be bludgeoning, piercing or slashing.
-    passive: () => ({ note: 'Deflect Energy: Deflect Attacks works against damage of any type.' }),
   },
   {
     index: 'monk-disciplined-survivor',
@@ -410,7 +391,6 @@ export const MONK: FeatureHandler[] = [
       },
       text: `${ask.actor.name} steadies themselves: the next saving throw they fail is rerolled for 1 Focus Point (Disciplined Survivor).`,
     }),
-    passive: () => ({ note: 'Disciplined Survivor: proficiency in every saving throw, already on the sheet.' }),
   },
   {
     index: 'monk-perfect-focus',
@@ -539,10 +519,5 @@ export const MONK: FeatureHandler[] = [
     name: 'Body and Mind',
     class: 'monk',
     level: 20,
-    passive: (sheet) => ({
-      note: `Body and Mind: Dexterity ${sheet.abilities.dex?.score ?? 10} and Wisdom ${
-        sheet.abilities.wis?.score ?? 10
-      }, each raised 4 by the feature itself when level 20 arrived.`,
-    }),
   },
 ];

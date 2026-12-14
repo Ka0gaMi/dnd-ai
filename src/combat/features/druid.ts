@@ -44,15 +44,6 @@ export const DRUID: FeatureHandler[] = [
       const bonus = Math.max(1, mod(ask.sheet, 'wis'));
       return { bonus, note: `Primal Order (Magician): +${bonus}` };
     },
-    passive: (sheet) =>
-      chose(sheet, 'Primal Order', 'Warden')
-        ? { note: 'Primal Order (Warden): Martial weapons and Medium armour training, both already on the sheet.' }
-        : {
-            note: `Primal Order (Magician): +${Math.max(
-              1,
-              mod(sheet, 'wis'),
-            )} on Intelligence (Arcana) and Intelligence (Nature) checks. The extra Druid cantrip has no column in the level table, so it is yours to hand over.`,
-          },
   },
   {
     index: 'druid-wild-shape',
@@ -106,23 +97,12 @@ export const DRUID: FeatureHandler[] = [
         ],
       };
     },
-    passive: (sheet) => {
-      const limits = beastFormLimits(sheet.level);
-      return {
-        note: `Wild Shape: ${limits.known} known Beast forms of CR ${limits.max_cr} or lower${
-          limits.fly ? ', a Fly Speed allowed' : ', none with a Fly Speed'
-        }; the form lasts ${Math.max(1, Math.floor(sheet.level / 2))} hours or until you drop it.`,
-      };
-    },
   },
   {
     index: 'druid-wild-companion',
     name: 'Wild Companion',
     class: 'druid',
     level: 2,
-    passive: () => ({
-      note: 'Wild Companion: as a Magic action, cast Find Familiar without Material components for a use of Wild Shape - use_action {spell: "Find Familiar", free_cast: "wild_companion", option: "Owl"}.',
-    }),
   },
   {
     index: 'druid-wild-resurgence',
@@ -233,13 +213,6 @@ export const DRUID: FeatureHandler[] = [
     name: 'Circle of the Land Spells',
     class: 'druid',
     level: 3,
-    passive: (sheet) => ({
-      note: `Circle of the Land Spells: the spells of the land chosen at the last long rest${
-        chosenOptions(sheet, 'Circle of the Land Spells').length
-          ? ` (${chosenOptions(sheet, 'Circle of the Land Spells').join(', ')})`
-          : ''
-      } are always prepared.`,
-    }),
   },
   {
     index: 'land-lands-aid',
@@ -298,11 +271,6 @@ export const DRUID: FeatureHandler[] = [
     class: 'druid',
     level: 6,
     resource: { key: 'natural_recovery', label: 'Natural Recovery', per: 'long', max: () => 1 },
-    passive: (sheet) => ({
-      note: `Natural Recovery: once per long rest, cast one prepared Circle spell of level 1+ with no slot - use_action {spell, free_cast: "natural_recovery"} - and a short rest recovers slots adding up to ${Math.ceil(
-        sheet.level / 2,
-      )} levels, none of them level 6+, with rest {natural_recovery: true}.`,
-    }),
   },
   {
     index: 'druid-improved-elemental-fury',
@@ -322,10 +290,6 @@ export const DRUID: FeatureHandler[] = [
         },
       ];
     },
-    passive: (sheet) =>
-      chose(sheet, 'Elemental Fury', 'Potent Spellcasting')
-        ? { note: 'Improved Elemental Fury: your Druid cantrips of 10 ft range or more reach 300 ft further.' }
-        : { note: 'Improved Elemental Fury: Primal Strike deals 2d8.' },
   },
   {
     index: 'druid-beast-spells',
@@ -333,9 +297,6 @@ export const DRUID: FeatureHandler[] = [
     class: 'druid',
     level: 18,
     // Applied where a Beast form refuses a casting: it no longer does.
-    passive: () => ({
-      note: 'Beast Spells: you cast spells in a Wild Shape form, except any whose Material component has a cost or is consumed.',
-    }),
   },
   epicBoon('druid'),
   {
@@ -394,11 +355,6 @@ export const DRUID: FeatureHandler[] = [
       return {
         condition_immunities: ['poisoned'],
         ...(resistance ? { resistances: [resistance] } : {}),
-        note: `Nature's Ward: immune to the Poisoned condition${
-          resistance
-            ? `, and Resistance to ${resistance} from your ${land} land`
-            : '; the Resistance follows the land chosen at the last long rest, which is yours to apply until one is recorded'
-        }.`,
       };
     },
   },

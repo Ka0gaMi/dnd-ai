@@ -874,7 +874,7 @@ const INVOCATION_MECHANICS: Array<{ name: string; text: string; mechanics?: Invo
   { name: 'Agonizing Blast', text: 'Add your Charisma modifier to the damage of one Warlock cantrip.' },
   { name: 'Armor of Shadows', text: 'You always have Mage Armor prepared and cast it on yourself without a slot.', mechanics: { free_spell: 'Mage Armor' } },
   { name: 'Ascendant Step', text: 'You always have Levitate prepared and cast it on yourself without a slot.', mechanics: { free_spell: 'Levitate' } },
-  { name: 'Devil’s Sight', text: 'You see normally in Dim Light and Darkness within 120 feet.', mechanics: { dm_applied: 'Seeing in Dim Light and Darkness needs the light and vision rules R7 brings.' } },
+  { name: 'Devil’s Sight', text: 'You see normally in Dim Light and Darkness within 120 feet.', mechanics: { dm_applied: 'Seeing in Dim Light and Darkness needs the rules that light and vision (A12) brings.' } },
   { name: 'Devouring Blade', text: 'Your Thirsting Blade attack gains one extra attack.', mechanics: { extra_attacks: 2 } },
   { name: 'Eldritch Mind', text: 'Advantage on Constitution saves to maintain Concentration.' },
   { name: 'Eldritch Smite', text: 'Spend a Pact Magic slot on a pact-weapon hit for Force damage and a knock-prone.' },
@@ -893,12 +893,12 @@ const INVOCATION_MECHANICS: Array<{ name: string; text: string; mechanics?: Invo
   { name: 'Otherworldly Leap', text: 'You always have Jump prepared and cast it on yourself without a slot.', mechanics: { free_spell: 'Jump' } },
   { name: 'Pact of the Blade', text: 'Summon a pact weapon as a Bonus Action and use Charisma for its attacks.' },
   { name: 'Pact of the Chain', text: 'You learn Find Familiar and cast it as a Magic action without a slot - use_action {spell: "Find Familiar", free_cast: "pact_of_the_chain", option: "Owl"}.' },
-  { name: 'Pact of the Tome', text: 'A Book of Shadows gives you three cantrips and two level 1 rituals from any list.', mechanics: { dm_applied: 'The three cantrips and two rituals of the Book of Shadows come from any list: add them with learn_spell.' } },
+  { name: 'Pact of the Tome', text: 'A Book of Shadows gives you three cantrips and two level 1 rituals from any list.', mechanics: { dm_applied: 'The three cantrips and two rituals of the Book of Shadows come from any list: add them with spells {op: learn}.' } },
   { name: 'Repelling Blast', text: 'One damaging Warlock cantrip pushes a Large or smaller creature 10 feet away.' },
   { name: 'Thirsting Blade', text: 'You attack twice with your pact weapon as part of the Attack action.', mechanics: { extra_attacks: 1 } },
   { name: 'Visions of Distant Realms', text: 'You always have Arcane Eye prepared and cast it without a slot.', mechanics: { free_spell: 'Arcane Eye' } },
   { name: 'Whispers of the Grave', text: 'You always have Speak with Dead prepared and cast it without a slot.', mechanics: { free_spell: 'Speak with Dead' } },
-  { name: 'Witch Sight', text: 'You see the true form of a shapechanger or a concealed creature within 30 feet.', mechanics: { dm_applied: 'Seeing through a disguise or a concealment needs the vision rules R7 brings.' } },
+  { name: 'Witch Sight', text: 'You see the true form of a shapechanger or a concealed creature within 30 feet.', mechanics: { dm_applied: 'Seeing through a disguise or a concealment needs the rules that light and vision (A12) brings.' } },
 ];
 
 /** Apostrophes and markdown emphasis differ between the two files; the bare letters do not. */

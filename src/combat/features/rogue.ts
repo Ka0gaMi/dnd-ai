@@ -1,6 +1,6 @@
 // The Rogue features as engine mechanics; registry.ts files this array in FEATURES.
 import type { FeatureHandler } from './types.js';
-import { featureDc, epicBoon } from './shared.js';
+import { epicBoon } from './shared.js';
 import { sneakAttackRiders } from './registry.js';
 
 // --- Rogue --------------------------------------------------------------------
@@ -11,7 +11,6 @@ export const ROGUE: FeatureHandler[] = [
     name: 'Expertise',
     class: 'rogue',
     level: 1,
-    passive: () => ({ note: 'Expertise: the chosen skills already carry double the proficiency bonus on the sheet.' }),
   },
   {
     index: 'rogue-sneak-attack',
@@ -99,7 +98,7 @@ export const ROGUE: FeatureHandler[] = [
     name: 'Second-Story Work',
     class: 'rogue',
     level: 3,
-    dm_applied: 'A Climb Speed and jumping off Dexterity need the movement modes R9 brings.',
+    dm_applied: 'A Climb Speed and jumping off Dexterity need the movement modes that height and movement (A13) brings.',
   },
   {
     index: 'rogue-cunning-strike',
@@ -154,9 +153,6 @@ export const ROGUE: FeatureHandler[] = [
     class: 'rogue',
     level: 9,
     // Applied by Sneak Attack and at the turn edge: a Stealth Attack keeps the Hide until the turn's cover test.
-    passive: () => ({
-      note: 'Supreme Sneak: attack {cunning_strike: ["stealth_attack"]} costs 1d6 while you are hidden, and that hit does not end the Hide; you are seen at the end of the turn unless every enemy finds you behind Three-Quarters or Total Cover.',
-    }),
   },
   {
     index: 'rogue-improved-cunning-strike',
@@ -164,16 +160,12 @@ export const ROGUE: FeatureHandler[] = [
     class: 'rogue',
     level: 11,
     // Applied by Sneak Attack: two Cunning Strike effects may ride on the same hit.
-    passive: () => ({ note: 'Improved Cunning Strike: two Cunning Strike effects on one Sneak Attack, each at its own die cost.' }),
   },
   {
     index: 'thief-use-magic-device',
     name: 'Use Magic Device',
     class: 'rogue',
     level: 13,
-    passive: () => ({
-      note: 'Use Magic Device: four attunement slots, which the sheet already counts. The 1d6 that saves an item\'s charges and the Spell Scrolls you can read off any level are yours: the engine has no charge roll or scroll casting of its own.',
-    }),
   },
   {
     index: 'rogue-devious-strikes',
@@ -181,12 +173,6 @@ export const ROGUE: FeatureHandler[] = [
     class: 'rogue',
     level: 14,
     // Applied by Sneak Attack: Daze, Knock Out and Obscure join the Cunning Strike options.
-    passive: (sheet) => ({
-      note: `Devious Strikes: attack {cunning_strike: ["daze"]} costs 2d6 for a CON save or, on its next turn, only one of moving, taking an action or taking a Bonus Action; ["obscure"] costs 3d6 for a DEX save or Blinded until the end of its next turn, ["knock_out"] 6d6 for a CON save or Unconscious for a minute. DC ${featureDc(
-        sheet,
-        'dex',
-      )}.`,
-    }),
   },
   {
     index: 'rogue-slippery-mind',
@@ -194,7 +180,6 @@ export const ROGUE: FeatureHandler[] = [
     class: 'rogue',
     level: 15,
     // Applied on the sheet: the Wisdom and Charisma saving throw proficiencies are already on it.
-    passive: () => ({ note: 'Slippery Mind: proficiency in Wisdom and Charisma saving throws, already on the sheet.' }),
   },
   {
     index: 'thief-thiefs-reflexes',
@@ -210,7 +195,6 @@ export const ROGUE: FeatureHandler[] = [
     class: 'rogue',
     level: 18,
     // Applied where the attack roll is put together: no Advantage against you unless you are Incapacitated.
-    passive: () => ({ note: 'Elusive: no attack roll against you has Advantage while you are not Incapacitated.' }),
   },
   epicBoon('rogue'),
   {

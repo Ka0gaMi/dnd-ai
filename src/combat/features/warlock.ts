@@ -1,8 +1,7 @@
 // The Warlock features as engine mechanics; registry.ts files this array in FEATURES.
-import { findInvocation } from '../../srd/data.js';
 import type { CombatSheet } from '../sheet.js';
 import type { AttackAsk, HitRider, SpellInfo, FeatureHandler } from './types.js';
-import { mod, chosenOptions, heldInvocations, hasInvocation, spellDc, onClassList, epicBoon } from './shared.js';
+import { mod, chosenOptions, hasInvocation, spellDc, onClassList, epicBoon } from './shared.js';
 import { leftOf, hasFeature } from './registry.js';
 
 // --- Warlock ------------------------------------------------------------------
@@ -31,9 +30,6 @@ export const WARLOCK: FeatureHandler[] = [
     name: 'Pact Magic',
     class: 'warlock',
     level: 1,
-    passive: (sheet) => ({
-      note: `Pact Magic: every slot is level ${pactSlotLevel(sheet)}, and a short rest gives them all back.`,
-    }),
   },
   {
     index: 'warlock-eldritch-invocations',
@@ -159,18 +155,6 @@ export const WARLOCK: FeatureHandler[] = [
       }
       return out;
     },
-    passive: (sheet) => {
-      const held = heldInvocations(sheet);
-      if (held.length === 0) return null;
-      const handed = held
-        .map((name) => ({ name, why: findInvocation(name)?.mechanics?.dm_applied }))
-        .filter((entry): entry is { name: string; why: string } => entry.why !== undefined);
-      return {
-        note: `Eldritch Invocations: ${held.join(', ')}.${
-          handed.length ? ` Left to you: ${handed.map((entry) => `${entry.name} - ${entry.why}`).join(' ')}` : ''
-        }`,
-      };
-    },
   },
   {
     index: 'warlock-magical-cunning',
@@ -205,14 +189,13 @@ export const WARLOCK: FeatureHandler[] = [
     class: 'warlock',
     level: 9,
     dm_applied:
-      'Contact Other Plane takes 1 minute to cast, which R8 covers; the free casting and the automatic save are yours to narrate until then.',
+      'Contact Other Plane takes 1 minute to cast, which the spell path (A8b) and spells in the world (SP1) cover; the free casting and the automatic save are yours to narrate until then.',
   },
   {
     index: 'fiend-patron-fiend-spells',
     name: 'Fiend Spells',
     class: 'warlock',
     level: 3,
-    passive: () => ({ note: 'Fiend Spells: the patron spells are always prepared, and sit on the spell list already.' }),
   },
   {
     index: 'fiend-patron-dark-ones-blessing',
@@ -291,9 +274,6 @@ export const WARLOCK: FeatureHandler[] = [
         },
       ];
     },
-    passive: () => ({
-      note: 'Hurl Through Hell: attack {hurl_through_hell: true} on a hit, once per turn and once per long rest - or a Pact Magic slot to buy the use back.',
-    }),
   },
   {
     index: 'fiend-patron-fiendish-resilience',
@@ -304,9 +284,6 @@ export const WARLOCK: FeatureHandler[] = [
       const type = chosenOptions(sheet, 'Fiendish Resilience')[0]?.toLowerCase();
       return {
         ...(type ? { resistances: [type] } : {}),
-        note: type
-          ? `Fiendish Resilience: Resistance to ${type} until you choose another on a rest.`
-          : 'Fiendish Resilience: choose a damage type other than Force on a short or long rest - rest {fiendish_resilience: "fire"} - and you resist it until you choose another.',
       };
     },
   },
@@ -322,11 +299,6 @@ export const WARLOCK: FeatureHandler[] = [
         per: 'long' as const,
         max: 1,
       })),
-    passive: (sheet) => ({
-      note: `Mystic Arcanum: one Warlock spell of each of levels ${mysticArcanumLevels(sheet.level).join(
-        ', ',
-      )} cast once a long rest with no slot - use_action {spell, free_cast: "mystic_arcanum"}.`,
-    }),
   },
   epicBoon('warlock'),
   {

@@ -1,7 +1,7 @@
 // The Fighter features as engine mechanics; registry.ts files this array in FEATURES.
 import type { FeatureHandler } from './types.js';
 import { mod, epicBoon } from './shared.js';
-import { hasFeature, fightingStylePassive } from './registry.js';
+import { hasFeature } from './registry.js';
 
 // --- Fighter ------------------------------------------------------------------
 
@@ -11,7 +11,6 @@ export const FIGHTER: FeatureHandler[] = [
     name: 'Fighting Style',
     class: 'fighter',
     level: 1,
-    passive: (sheet) => fightingStylePassive(sheet),
   },
   {
     index: 'fighter-second-wind',
@@ -140,7 +139,6 @@ export const FIGHTER: FeatureHandler[] = [
     name: 'Additional Fighting Style',
     class: 'fighter',
     level: 7,
-    passive: (sheet) => fightingStylePassive(sheet),
   },
   {
     index: 'fighter-indomitable',
@@ -198,7 +196,6 @@ export const FIGHTER: FeatureHandler[] = [
     class: 'fighter',
     level: 11,
     // Applied on the sheet: the level table's extra_attacks is what the Attack action counts.
-    passive: () => ({ note: 'Two Extra Attacks: the Attack action swings three times.' }),
   },
   {
     index: 'fighter-studied-attacks',
@@ -242,12 +239,6 @@ export const FIGHTER: FeatureHandler[] = [
         text: `${ask.actor.name} rallies: ${back} hit points back while Bloodied (Survivor).`,
       };
     },
-    passive: (sheet) => ({
-      note: `Survivor: Advantage on Death Saving Throws, an 18 or better on one counting as a 20, and 5 + ${mod(
-        sheet,
-        'con',
-      )} hit points at the start of each of your turns while you are Bloodied and still standing.`,
-    }),
   },
   epicBoon('fighter'),
   {
@@ -256,6 +247,5 @@ export const FIGHTER: FeatureHandler[] = [
     class: 'fighter',
     level: 20,
     // Applied on the sheet: the level table's extra_attacks is what the Attack action counts.
-    passive: () => ({ note: 'Three Extra Attacks: the Attack action swings four times.' }),
   },
 ];

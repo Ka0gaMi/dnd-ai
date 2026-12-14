@@ -13,7 +13,6 @@ import type {
   SpellInfo,
   FeatureOutcome,
   ResolveAsk,
-  FeaturePassive,
   FeatureHandler,
 } from './types.js';
 
@@ -179,13 +178,13 @@ export const openSlotsAt = (sheet: CombatSheet, level: number): number => {
 // --- the Epic Boon feats, which every class takes at level 19 ------------------
 
 /** What each Epic Boon of the bundled data does here, and what is left to the DM until its package. */
-const EPIC_BOONS: Record<string, { applied: string } | { dm_applied: string }> = {
+export const EPIC_BOONS: Record<string, { applied: string } | { dm_applied: string }> = {
   'Boon of Combat Prowess': {
     applied:
       'Peerless Aim: a miss becomes a hit instead - ask for it on the swing with attack {peerless_aim: true}, once until the start of your next turn.',
   },
   'Boon of Dimensional Travel': {
-    dm_applied: 'Blink Steps teleports you 30 ft after an Attack or Magic action, and teleportation arrives with the movement modes of R9.',
+    dm_applied: 'Blink Steps teleports you 30 ft after an Attack or Magic action, and teleportation arrives with height and movement (A13).',
   },
   'Boon of Fate': {
     applied:
@@ -197,9 +196,9 @@ const EPIC_BOONS: Record<string, { applied: string } | { dm_applied: string }> =
   },
   'Boon of Spell Recall': { applied: 'Free Casting: a level 1-4 slot is rolled for and sometimes not expended at all.' },
   'Boon of the Night Spirit': {
-    dm_applied: 'Merging with the shadows and resisting damage in them both turn on light levels, which R7 brings.',
+    dm_applied: 'Merging with the shadows and resisting damage in them both turn on light levels, which light and vision (A12) brings.',
   },
-  'Boon of Truesight': { dm_applied: 'Truesight is a sense, and the vision rules arrive with R7.' },
+  'Boon of Truesight': { dm_applied: 'Truesight is a sense, and the vision rules arrive with light and vision (A12).' },
 };
 
 /** The Epic Boon this character took, if the SRD knows it. */
@@ -213,16 +212,6 @@ export function irresistibleOffense(sheet: CombatSheet): { ability: Ability; sco
   if (!hasFeat(sheet, 'Boon of Irresistible Offense')) return null;
   const picked = (chosenOptions(sheet, 'Boon of Irresistible Offense')[0] ?? 'str').toLowerCase() as Ability;
   return { ability: picked, score: sheet.abilities[picked]?.score ?? 10 };
-}
-
-/** What the Epic Boon row says on the sheet: what it took, and what the engine does with it. */
-function epicBoonPassive(sheet: CombatSheet): FeaturePassive {
-  const boon = heldBoon(sheet);
-  if (!boon) {
-    return { note: 'Epic Boon: the feat taken at level 19 is on the sheet; a boon outside the bundled SRD data is yours to apply.' };
-  }
-  const entry = EPIC_BOONS[boon]!;
-  return { note: `${boon}: ${'applied' in entry ? entry.applied : `left to you - ${entry.dm_applied}`}` };
 }
 
 /** The actions an Epic Boon puts in front of the DM: Boon of Fate's 2d4, and nothing else. */
@@ -277,5 +266,4 @@ export const epicBoon = (classIndex: string): FeatureHandler => ({
   action: (sheet) => boonActions(sheet),
   resolve: (ask) => boonResolve(ask),
   onInitiative: (ask) => boonInitiative(ask),
-  passive: (sheet) => epicBoonPassive(sheet),
 });

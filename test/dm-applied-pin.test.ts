@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CUNNING_STRIKE_DM_APPLIED, FEATURES } from '../src/combat/features.js';
-import type { CombatSheet } from '../src/combat/sheet.js';
+import { CUNNING_STRIKE_DM_APPLIED, EPIC_BOONS, FEATURES } from '../src/combat/features.js';
 import { feats, invocations } from '../src/srd/data.js';
 
 // Derived from the code, not scraped. The A2b (class features) and A8c (items) waves of the master plan shrink this list.
@@ -35,11 +34,8 @@ const PINNED: string[] = [
 function derive(): string[] {
   const out: string[] = [];
   for (const handler of Object.values(FEATURES)) if (handler.dm_applied) out.push(`feature: ${handler.index}`);
-  // Epic Boons live in a private table; the epic-boon handler's passive note says "left to you" for the unapplied ones.
-  const epicBoon = FEATURES['fighter-epic-boon']!;
   for (const feat of feats().filter((f) => f.name.startsWith('Boon of'))) {
-    const sheet = { class_index: 'fighter', features: [{ name: feat.name, source: 'feat' }] } as unknown as CombatSheet;
-    if (epicBoon.passive?.(sheet)?.note?.includes('left to you - ')) out.push(`epic boon: ${feat.name}`);
+    if (EPIC_BOONS[feat.name] && 'dm_applied' in EPIC_BOONS[feat.name]!) out.push(`epic boon: ${feat.name}`);
   }
   for (const entry of invocations()) if (entry.mechanics?.dm_applied) out.push(`invocation: ${entry.name}`);
   for (const option of Object.keys(CUNNING_STRIKE_DM_APPLIED)) out.push(`cunning strike: ${option}`);
