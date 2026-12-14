@@ -115,9 +115,12 @@ level already taken and not just the twentieth, because the maximum is derived f
 Some features are a choice the player makes at level-up and the engine then reads: the **Fighting
 Style** feat (only the four the SRD carries - Archery, Defense, Great Weapon Fighting, Two Weapon
 Fighting; anything else is homebrew through `propose {op: feature}`), the Hunter's **Hunter's Prey**
-(Colossus Slayer or Horde Breaker), **Divine Order**, **Primal Order**, **Blessed Strikes**,
-**Elemental Fury**, **Scholar** and **Elemental Affinity**. All come back from `level_up_options`
-under `feature_choices`. Cunning Strike is not one of these: a Rogue picks its effect on each swing,
+(Colossus Slayer or Horde Breaker) and **Defensive Tactics** at 7 (Escape the Horde or Multiattack
+Defense), **Primal Knowledge** (one more Barbarian skill at 3), **Divine Order**, **Primal Order**,
+**Blessed Strikes**, **Elemental Fury**, **Scholar** and **Elemental Affinity**. All come back from
+`level_up_options` under `feature_choices`. **Lessons of the First Ones** is the exception: the level
+that takes the invocation names its Origin feat in `choices.invocation_feat` (its picks in
+`choices.invocation_feat_choices`), and Skilled is applied when none is named. Cunning Strike is not one of these: a Rogue picks its effect on each swing,
 as a flag on `attack`, and a Sorcerer names its Metamagic on each casting the same way.
 
 **A rest is where some of them are spent.** `rest {kind: "short"}` takes `arcane_recovery`,

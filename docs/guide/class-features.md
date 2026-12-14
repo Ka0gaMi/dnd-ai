@@ -15,20 +15,20 @@ what is left when there is none: `rage`, `second_wind`, `action_surge`, `cunning
 `cunning_action_disengage`, `cunning_action_hide`, `steady_aim`, `fast_hands`, `uncanny_dodge`,
 `flurry_of_blows`, `patient_defense`, `step_of_the_wind`, `deflect_attacks`, `deflect_redirect`,
 `uncanny_metabolism`, `wholeness_of_body`, `lay_on_hands` (with `amount`, or `option: "poison"`),
-`divine_sense`, `abjure_foes`, `hunters_lore`, `tireless`, `bardic_inspiration` (with `target_id`),
-`font_of_inspiration` (with `slot_level`), `cutting_words`, `divine_spark_heal` /
+`divine_sense`, `abjure_foes` (with `target_ids`), `hunters_lore`, `tireless`, `bardic_inspiration`
+(with `target_id`), `font_of_inspiration` (with `slot_level`), `cutting_words`, `divine_spark_heal` /
 `divine_spark_radiant` / `divine_spark_necrotic` (with `target_id`), `turn_undead`, `preserve_life`,
 `wild_shape` (with `option` naming the Beast), `wild_shape_revert`, `wild_resurgence_shape` (with
 `slot_level`), `wild_resurgence_slot`, `lands_aid` (with `point`), `innate_sorcery`,
 `font_of_magic_to_points` / `font_of_magic_to_slot` (with `slot_level`), `dark_ones_own_luck`,
-`pact_weapon` (with `option` naming the weapon). From level 11: `intimidating_presence`,
-`fleet_step` (or `fleet_step_focus`), `persistent_rage_regain`, `natures_veil`, `superior_hunters_defense`, `superior_defense`, `quivering_palm`
-(with `target_id`, to end the vibrations), `holy_nimbus`, `natures_sanctuary` (with `point`),
+`pact_weapon` (with `option` naming the weapon), `magical_cunning` (no fight running). From level 11:
+`intimidating_presence`, `fleet_step` (or `fleet_step_focus`), `persistent_rage_regain`, `natures_veil`,
+`superior_hunters_defense`, `superior_defense`, `quivering_palm` (with `target_id`, to end the
+vibrations), `holy_nimbus`, `natures_sanctuary` (with `point`),
 `natures_magician` (with `amount`), `lay_on_hands_blinded` and its five siblings (Restoring Touch),
-and the five stances (topic `stances-and-epic-boons`). An id a character has no feature for is
-refused and the reply names the ones it does have; so is any other id-shaped `action_name` the engine
-does not know, rather than spending the Action on nothing. Anything the engine has no feature for is
-named in words, with its own dice and DC.
+and the six stances (topic `stances-and-epic-boons`). An id the character has no feature for is
+refused, naming the ones it has; so is an unknown id-shaped `action_name`, spending nothing. Anything
+the engine has no feature for is named in words, with its own dice and DC.
 
 ## Feature action details
 
@@ -51,40 +51,90 @@ will cost.
 
 **Steady Aim** needs a Rogue who has not moved yet this turn, and the engine refuses it once they have.
 Movement paid for by a Dash or a Tactical Shift counts the same as any other; being pushed or dragged
-does not, because that is not the Rogue moving.
+does not, because that is not the Rogue moving. Its Advantage is spent by the next attack roll of that
+turn, and the Rogue's Speed is 0 until the turn ends: `move_token` is refused, Dash or not.
+
+**Superior Defense** is taken only first thing on the Monk's own turn; after a move, an action, a
+Bonus Action or an attack roll, or out of turn, it is refused.
 
 **Action Surge** buys one more action, the Magic action excepted: the surged action gets a full Attack
 (Extra Attack included) or any other action, but the engine refuses a spell cast with it.
 
 ## Attack flags
 
-**Features the player chooses per swing** are flags on `attack`: `reckless` (Barbarian, Advantage on
-Strength attacks until your next turn and Advantage on attacks against you), `brutal_strike`
-(`"forceful"`, `"hamstring"`, and `"staggering"` or `"sundering"` from level 13, bought by giving that
-Advantage up; an array of two different effects from level 17, when the dice become 2d10),
-`sneak_attack: false` to keep the turn's one Sneak Attack back, `cunning_strike` (`["poison"]`,
-`["trip"]`, `["withdraw"]` at one Sneak Attack die each, and `["daze"]` at two, `["obscure"]` at three
-and `["knock_out"]` at six from level 14 - two effects at once from level 11, and at least one die has
-to be left to deal damage with; **Daze is yours to enforce**, because the SRD has no Dazed condition:
-the reply states the CON save and the limit it puts on the creature's next turn, and nothing lands on
-the creature), `stunning_strike`, `flurry` (one of the Unarmed Strikes the bonus
-action bought), `empowered_strike` (Force damage), `mastery_property` (Tactical Master),
-`sacred_weapon` (Paladin, on an attack of the Attack action), `quivering_palm` (Monk 17, 4 Focus
-Points on an Unarmed Strike), `hurl_through_hell` (Warlock 14, once a turn), `prey_target_id`
-(Ranger 11, the second creature the Hunter's Mark damage jumps to), `peerless_aim` (Boon of Combat
-Prowess, turn this miss into a hit). Everything unconditional
-applies itself and is reported under `features` in the reply: Rage Damage, Sneak Attack, Frenzy,
-Colossus Slayer, Hunter's Mark. Narrate what the reply says; never add the damage yourself.
+**Features the player chooses per swing** are flags on `attack`, checked before the roll; a refused
+flag costs nothing. `reckless` (Barbarian) is decided on the first attack roll of their own turn and
+refused after it or out of turn unless already running: Advantage on Strength attacks, and on attacks
+against them, until their next turn. `brutal_strike` (Barbarian 9, with Reckless Attack: `"forceful"`,
+`"hamstring"`, and `"staggering"` or `"sundering"` from level 13; an array of two different effects
+from 17, when the dice become 2d10) is once a turn, on their own turn, on a Strength attack; it forgoes
+every Advantage on that roll and is refused when anything gives the roll Disadvantage. `sneak_attack:
+false` keeps the turn's one Sneak Attack back. `cunning_strike` pays in Sneak Attack dice, one left to
+deal damage: `["poison"]`, `["trip"]`, `["withdraw"]` and `["stealth_attack"]` (Thief 9, only while
+hidden: the hit does not end the Hide, and the end of the turn tests cover as Hide does) at one die
+each, `["daze"]` at two, `["obscure"]` at three and `["knock_out"]` at six from level 14, two at once
+from level 11. Daze's failed CON save puts a turn limit on the creature's next turn (topic
+`opportunity-attacks-and-turn-limits`). The Monk, Fighter, Paladin, Warlock and Ranger flags are in
+topic `more-attack-flags`. Everything unconditional applies itself and is reported under `features` in
+the reply: Rage Damage, Sneak Attack, Frenzy, Colossus Slayer, Hunter's Mark. Narrate what the reply
+says; never add the damage yourself.
+
+## More attack flags
+
+**Monk:** `stunning_strike` (a successful save still halves the target's Speed and gives the next
+attack roll against it Advantage, until the start of the Monk's next turn), `flurry` (one of the
+Unarmed Strikes the Bonus Action bought) with `open_hand: "addle" | "push" | "topple"` (Open Hand
+Technique on a hit: Addle bars the target's opportunity attacks until the start of its next turn, Push
+is a STR save or 15 ft away, Topple a DEX save or Prone), `empowered_strike` (Force damage),
+`quivering_palm` (Monk 17, 4 Focus Points on an Unarmed Strike).
+
+**Fighter:** `mastery_property` (Tactical Master: Push, Sap or Slow, only on a weapon whose own mastery
+the Fighter can use), `peerless_aim` (Boon of Combat Prowess, turn this miss into a hit).
+
+**Paladin:** `sacred_weapon` (on a melee swing of the Attack action) blesses the weapon, and
+`sacred_radiant` makes a hit with the blessed weapon deal Radiant damage instead of its own type.
+
+**Warlock:** `lifedrinker` (once a turn on a pact-weapon hit: its `type` is `"necrotic"`, the
+default, `"psychic"` or `"radiant"`; its other field, which the attack tool names, spends a Hit Point
+Die to regain that die's roll + CON, refused with none left), `hurl_through_hell` (Warlock 14, once a
+turn).
+
+**Ranger:** `prey_target_id` (Ranger 11, the second creature the Hunter's Mark damage jumps to).
+
+## Opportunity attacks and turn limits
+
+**The engine knows an opportunity attack.** When `move_token` pauses at the edge of a creature's
+reach, that creature is recorded, and its `attack {out_of_turn: true}` on the mover is logged as an
+opportunity attack. The record goes when the mover moves on or at the next turn boundary; any other
+out-of-turn attack is an ordinary reaction.
+
+**No opportunity attacks:** a Staggering Blow target until the start of the Barbarian's next turn, an
+Addled one until the start of its own. The move does not pause for it and its attack is refused, at
+no cost. **Movement that provokes none** - Forceful Blow's follow-up, Withdraw, Tactical Shift, and
+Remarkable Athlete's half Speed after a Critical Hit - goes into one budget that `move_token` spends
+first and that ends with the turn.
+
+**Defensive Tactics** (Hunter 7) is chosen at level-up, `feature_options: {"Defensive Tactics":
+["Escape the Horde"]}` or `["Multiattack Defense"]`; Escape the Horde when none is stored. Escape the
+Horde gives a recognised opportunity attack on the Ranger Disadvantage; Multiattack Defense gives a
+creature that hit them Disadvantage on its other attack rolls against them that turn.
+
+**A turn limit** holds a creature to one of move, action or Bonus Action on its turn: Daze's failed
+save for its next turn, Abjure Foes for each turn it lasts. Once it does one, the engine refuses the
+other two and `legal_actions` drops them; standing up from Prone is the move, and forced movement and
+reactions are untouched.
 
 ## Rage and Wild Shape
 
-**Rage** is a bonus action that lasts until the end of the Barbarian's next turn and extends itself
-whenever they attack, force a save, or spend a bonus action on it again (`use_action "rage"` while
-raging extends rather than spends). Entering it ends whatever the Barbarian was concentrating on, with a
-line in the log. While it runs: Resistance to bludgeoning, piercing and slashing, Rage Damage on
-Strength attacks, Advantage on Strength checks and saves, and no spells and no Concentration - the
-engine refuses an SRD spell, a custom spell and any `concentration: true` action outright. It ends on the turn it was not extended, when
-they are Incapacitated, or after ten minutes, with a line in the log.
+**Rage** is a Bonus Action that lasts until the end of the Barbarian's next turn. Only on their own
+turn is it extended: by an attack roll against an enemy, a save forced on an enemy, or the Bonus Action
+again (`use_action "rage"` while raging spends no use). Entering it ends their Concentration, and with
+Mindless Rage ends Charmed and Frightened. While it runs: Resistance to bludgeoning, piercing and
+slashing, Rage Damage on Strength attacks, Advantage on Strength checks and saves, and no spells and no
+Concentration (the engine refuses them). Primal Knowledge makes a raging Acrobatics, Intimidation,
+Perception, Stealth or Survival check with Strength when that is the better chance (its extra
+Barbarian skill is a level 3 pick). Rage ends on a turn it was not extended, on Incapacitation or
+after ten minutes, with a line in the log.
 
 **Wild Shape** puts the Beast's game statistics on the Druid: `use_action {action_name: "wild_shape",
 option: "Wolf"}` swaps in the creature's Armor Class, Speed, senses and attacks, hands out temporary
@@ -125,8 +175,9 @@ it. Subtracting the die from a damage roll or an ability check instead is yours 
 
 **Sacred Weapon** is not an action of its own: it rides on the Attack action as
 `attack {sacred_weapon: true}` on one of that action's melee swings. It spends a Channel Divinity before
-the roll and blesses that weapon for 10 minutes - Charisma (minimum +1) on its attack rolls, Radiant
-damage at will, bright light in a 20 ft radius - and the fight log names it on every attack it helps.
+the roll and blesses that weapon for 10 minutes: Charisma (minimum +1) on its attack rolls, and a hit
+with it deals Radiant damage when the swing passes `sacred_radiant: true` (that swing or a later one).
+The fight log names it on every attack it helps. Its light is yours to describe (topic `left-to-you`).
 
 **Divine Smite** is a spell that follows a melee hit. The hit's log says it is
 ready and names the target's id; inside the same turn,
@@ -149,9 +200,10 @@ level (d6, d8 at 5, d10 at 10) - `use_action {action_name: "bardic_inspiration",
 die is held on **that creature's** sheet until it is rolled. Because a tool call cannot stop halfway
 through a roll to ask, the die is **declared before** the roll it might save: `attack {inspiration:
 true}` in a fight and `roll {bardic_inspiration: true, dc}` outside one. The engine rolls the die only
-when the test would otherwise fail, and spends it only when it turns the failure into a success, so a
-hopeful declaration never throws the die away. An attack the die could not save says so under
-Offers, to remind you it is still there.
+when the test would otherwise fail. On an attack it is spent only when it turns the miss into a hit,
+and a miss it could not save keeps it and says so under Offers. On `roll` it is spent once rolled,
+even when the check still fails, unless the roller has Peerless Skill; with no `dc` it is added and
+spent outright.
 
 **Channel Divinity** is the Cleric's two effects on one resource: `divine_spark_heal`,
 `divine_spark_radiant` or `divine_spark_necrotic` at a creature within 30 ft (1d8 + WIS, another d8 at
@@ -162,6 +214,11 @@ Sear Undead adds WIS d8 Radiant to each of them from level 5. Turn Undead is ref
 nothing, when there is no Undead in range. **Preserve Life** pours five times the Cleric's level into
 the Bloodied within 30 ft, the Cleric included and whichever side they are on, and never past half
 their hit points; name one with `target_id` to pour it all into them.
+
+**Abjure Foes** (Paladin 9) spends a Channel Divinity on `target_ids`: up to the Charisma modifier
+(minimum one) creatures the Paladin can see within 60 ft. Each that fails a WIS save is Frightened for
+a minute or until it takes damage, and under a turn limit on each of its turns (topic
+`opportunity-attacks-and-turn-limits`).
 
 ## Metamagic and Overchannel
 
@@ -214,13 +271,20 @@ applies itself.
 **Eldritch Invocations** apply themselves off the sheet: Agonizing Blast and Repelling Blast on a
 Warlock cantrip, Pact of the Blade's Charisma on a Melee weapon, Thirsting Blade's second attack,
 Eldritch Smite as `attack {eldritch_smite: true}` (a Pact Magic slot for 1d8 Force per slot level plus
-one, and Prone), Lifedrinker's 1d6, Eldritch Mind's Advantage on Concentration saves, and the ones
-that simply cast a spell with no slot (Armor of Shadows, Fiendish Vigor and the rest, which need
-nothing but the spell's own name). Gift of the Depths counts its free Water Breathing: one per long
-rest, and the next comes out of a Pact Magic slot. The ones the engine leaves alone say so in the
-sheet's `class_features` note. The level each invocation may first be taken at is read from the
-bundled SRD text, so Agonizing Blast, Devil's Sight, Eldritch Spear, Fiendish Vigor, Lessons of the
-First Ones, Mask of Many Faces, Misty Visions, Otherworldly Leap and Repelling Blast are Level 2+.
+one, and Prone), Lifedrinker's 1d6 (`attack {lifedrinker}`, topic `more-attack-flags`), Eldritch Mind's
+Advantage on Concentration saves, and the ones that simply cast a spell with no slot (Armor of Shadows,
+Fiendish Vigor and the rest, which need nothing but the spell's own name). Gift of the Depths counts
+its free Water Breathing: one per long rest, and the next comes out of a Pact Magic slot. The ones the
+engine leaves alone say so in the sheet's `class_features` note. The level each invocation may first be
+taken at is read from the bundled SRD text, so Agonizing Blast, Devil's Sight, Eldritch Spear, Fiendish
+Vigor, Lessons of the First Ones, Mask of Many Faces, Misty Visions, Otherworldly Leap and Repelling
+Blast are Level 2+. Lessons of the First Ones grants its Origin feat at level-up: `level_up {choices:
+{invocation_feat, invocation_feat_choices}}`, the picks shaped as `feat_choices`, and Skilled when no
+feat is named.
+
+**Magical Cunning** is `use_action {actor_id, action_name: "magical_cunning"}` with no fight running
+(`actor_id` the character id; a fight refuses it at no cost). Once a long rest, it gives back half the
+Pact Magic slots, rounded up, never more than were spent; Eldritch Master makes it every slot.
 
 ## Timing windows
 
@@ -253,11 +317,12 @@ the server rolls them or the player clicks the card.
 blow: a tool call cannot stop halfway through a roll to ask. `use_action {action_name: "indomitable"}`
 (Fighter 9, reroll a failed save with your level on it), `"disciplined_survivor"` (Monk 14, the same
 for 1 Focus Point), `"peerless_skill"` (College of Lore 14, a Bardic Inspiration die on a failed
-ability check or attack roll), `"stroke_of_luck"` (Rogue 20, a failed D20 Test becomes a 20) and
-`"boon_of_fate"` (2d4 on one of your own). None of them costs an action, and **the use is spent only
-when the stance fires** - on the next roll of that kind that fails - so a declaration that is never
-needed costs nothing. Peerless Skill goes further and keeps the die when the roll fails even with it
-on. The roll's own `notes` say what happened.
+ability check or attack roll), `"stroke_of_luck"` (Rogue 20, a failed D20 Test becomes a 20),
+`"boon_of_fate"` (2d4 on one of your own) and `"tactical_mind"` (Fighter 2, 1d10 on a failed ability
+check for a use of Second Wind; outside a fight, `roll {tactical_mind: true, dc}` on the check). None
+costs an action, and **the use is spent only when the stance fires** - on the next roll of that kind
+that fails - so a declaration never needed costs nothing. Peerless Skill and Tactical Mind keep the use
+when the roll fails even with the die on. The roll's own `notes` say what happened.
 
 **A declared stance shows in `class_features`** as `active: true` with its `stance_mode`, on every
 turn until the roll it was bought for comes: `get_battle_state` tells you an Indomitable or a Boon of
@@ -270,18 +335,17 @@ already spent is refused), Boon of Irresistible Offense makes your
 bludgeoning, piercing and slashing damage ignore Resistance and adds the raised score on a natural 20,
 Boon of Spell Recall sometimes leaves a level 1-4 slot unspent, and Boon of Fate is the stance above -
 lending its 2d4 to another creature within 60 ft, and subtracting it from a successful D20 Test an
-enemy made, are both yours to call.
-Boon of Dimensional Travel, Boon of the Night Spirit and Boon of Truesight wait for the teleport,
-light and vision packages, and say so on the sheet.
+enemy made, are both yours to call. The other three boons are in topic `left-to-you`.
 
 ## Passives and Fighting Styles
 
 **Passives are already in the numbers.** Unarmored Defense (Barbarian and Monk), the Defense and
-Archery Fighting Styles, Fast Movement, Unarmored Movement, Roving and Martial Arts show in the
-sheet's `ac_breakdown`, `speed_reason` and the attack lines - do not add them again. Improved Critical
-widens the critical range to 19; Danger Sense, Feral Instinct and Remarkable Athlete move the d20 and
-say so in `notes`; Aura of Protection adds the Paladin's Charisma to every save inside 10 ft; Evasion
-and Reliable Talent apply where the roll is made.
+Archery Fighting Styles, Fast Movement, Unarmored Movement, Roving and Martial Arts show in the sheet's
+`ac_breakdown`, `speed_reason` and the attack lines - do not add them again. Improved Critical widens
+the critical range to 19; Danger Sense, Feral Instinct and Remarkable Athlete move the d20 and say so
+in `notes` (Remarkable Athlete's move after a Critical Hit is in topic
+`opportunity-attacks-and-turn-limits`); Aura of Protection adds the Paladin's Charisma to every save
+inside 10 ft; Evasion and Reliable Talent apply where the roll is made.
 
 **The level 20 capstones that are pure numbers** are on the sheet already: Primal Champion's +4 to
 Strength and Constitution, Body and Mind's +4 to Dexterity and Wisdom (both to a maximum of 25), the
@@ -297,21 +361,20 @@ player wants one, write it as homebrew with `propose {op: feature}`.
 
 ## Left to you
 
-**Left to you, and why.** Tactical Mind and Countercharm (no reroll seam on a resolved roll),
-Primal Knowledge (an out-of-combat check), Second-Story Work, Slow Fall, Acrobatic Movement and
-Roving's climb and swim speeds (movement modes are not built), Supreme Sneak, Devil's Sight and Witch
-Sight (vision and cover), Defensive Tactics (the engine does not know an attack is an opportunity
-attack), Faithful Steed and Investment of the Chain Master (summoning), Thieves' Cant and Druidic,
-Ritual Adept (ritual casting arrives with R8), Magical Cunning (a 1-minute rite, which has no seam in
-or out of a fight: give back half the Pact Magic slots yourself, once per long rest), Contact Patron
-(Contact Other Plane takes a minute to cast), Pact of the Tome (its cantrips and rituals are added
-with `spells {op: learn}`), Gift of the Protectors, Hunter's Prey's Horde Breaker (its second attack is
-another `attack` call, which the reply asks you for), and Open Hand Technique's Addle, Push and
-Topple, which the reply names on every Flurry hit for you to apply. Nature's Ward names the Poisoned
-immunity itself and leaves the land's Resistance to you until a land is recorded on the sheet. From
-level 11: Thief's Reflexes (two turns in the first round needs a second slot in the initiative order -
-take the second turn with `out_of_turn` calls at initiative minus 10), Feral Senses (Blindsight),
-Dragon Wings (flight), Dragon Companion (Summon Dragon needs a summoning model) and Eldritch Master
-(it rides on Magical Cunning, a rite between fights). Nature's Sanctuary spends the use of Wild Shape
-and describes the grove; the Half Cover and the borrowed Resistance inside it are yours to apply,
-because the engine keeps no standing zone on the map.
+**Left to you, and why.** Countercharm (no reroll seam on a save already resolved). Sacred Weapon's
+light (Bright Light 20 ft, Dim Light 20 ft beyond) and its end when the Paladin stops carrying the
+weapon. Movement modes are not built: Second-Story Work, Slow Fall (nor falling damage), Acrobatic
+Movement, Dragon Wings, Roving's climb and swim speeds, and Boon of Dimensional Travel's teleport.
+Light and vision are not built: Devil's Sight, Witch Sight, Feral Senses (Blindsight), Boon of the
+Night Spirit and Boon of Truesight. Summoning is not built: Faithful Steed, Dragon Companion and
+Investment of the Chain Master. Narrated, never rolled: Thieves' Cant, Druidic and Gaze of Two Minds.
+Ritual Adept (ritual casting is not built), Contact Patron (Contact Other Plane takes a minute to
+cast: the free casting and the automatic save are yours to narrate), Pact of the Tome (add its
+cantrips and rituals with `spells {op: learn}`), Gift of the Protectors (no seam on the blow that
+would drop a creature to 0, and the names in the Book of Shadows are yours), Thief's Reflexes (two
+turns in the first round needs a second slot in the initiative order - take the second turn with
+`out_of_turn` calls at initiative minus 10), and Hunter's Prey's Horde Breaker (its second attack is
+another `attack` call, which the reply asks you for). Nature's Ward names the Poisoned immunity itself
+and leaves the land's Resistance to you until a land is recorded on the sheet. Nature's Sanctuary
+spends the use of Wild Shape and describes the grove; the Half Cover and the borrowed Resistance inside
+it are yours to apply, because the engine keeps no standing zone on the map.
