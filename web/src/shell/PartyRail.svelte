@@ -3,6 +3,8 @@
 
   export interface RailMember {
     key: string;
+    /** The character's id, where the snapshot carries one; a companion's opens its sheet. */
+    id: number | null;
     name: string | null;
     you: boolean;
     portrait: string | null;
@@ -18,6 +20,7 @@
     if (pc) {
       members.push({
         key: 'pc',
+        id: pc.id ?? null,
         name: pc.name ?? null,
         you: true,
         portrait: pc.portrait_path ?? null,
@@ -29,6 +32,7 @@
     for (const member of companions) {
       members.push({
         key: `companion-${member.id}`,
+        id: member.id,
         name: member.name,
         you: false,
         portrait: member.portrait_path ?? null,
@@ -38,6 +42,12 @@
       });
     }
     return members;
+  }
+
+  /** The rail's errand for a member: the player character's own sheet in the drawer, a companion's sheet by its id. */
+  export function openMember(member: RailMember, open: { own: () => void; companion: (id: number) => void }): void {
+    if (member.you) open.own();
+    else if (member.id !== null) open.companion(member.id);
   }
 </script>
 
@@ -51,8 +61,8 @@
   }: {
     pc: Pc | null;
     companions: PartyMember[];
-    /** A member was chosen: the desk opens the drawer on the Sheet. */
-    onselect: () => void;
+    /** A member was chosen: the desk opens that member's sheet. */
+    onselect: (member: RailMember) => void;
   } = $props();
 
   const words = strings.desk.rail;
@@ -67,7 +77,7 @@
   {#each members as member (member.key)}
     {@const name = member.name ?? words.noName}
     {@const fill = percent(member)}
-    <button type="button" class="member" class:you={member.you} aria-label={words.open(name)} title={name} onclick={onselect}>
+    <button type="button" class="member" class:you={member.you} aria-label={words.open(name)} title={name} onclick={() => onselect(member)}>
       {#if member.portrait}
         <img class="face" src={member.portrait} alt="" width="36" height="36" />
       {:else}

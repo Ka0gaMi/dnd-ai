@@ -8,7 +8,19 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import CardFrame from './CardFrame.svelte';
-  import { dockTakesEnter, keySource, orderCards, type DockCard } from './dock';
+  import {
+    dockTakesEnter,
+    enterGuarded,
+    heldCard,
+    keySource,
+    modalOpen,
+    orderCards,
+    releaseActionFocus,
+    revealFocus,
+    shellKeyIgnored,
+    CARD_PRIORITY,
+    type DockCard,
+  } from './dock';
   import { strings } from './strings';
 
   let {
@@ -27,8 +39,24 @@
 
   let root: HTMLElement | undefined = $state();
 
-  const ordered = $derived(orderCards(cards));
+  const ordered = $derived(orderCards(cards, CARD_PRIORITY, heldCard(cards)));
   const first = $derived(ordered[0] ?? null);
+
+  /** The front card's key and when it came to the front; Enter waits out the guard after a change. */
+  let frontKey: string | null = null;
+  let frontSince = 0;
+
+  $effect(() => {
+    const key = first?.key ?? null;
+    if (key === frontKey) return;
+    frontKey = key;
+    frontSince = performance.now();
+    // The card arrived by itself: an action of it must not already hold the keyboard.
+    const active = document.activeElement;
+    if (root && active instanceof HTMLElement && root.contains(active)) {
+      releaseActionFocus(active, root.querySelector<HTMLElement>('[data-dock-first] .cardf'));
+    }
+  });
 
   /** The first card's first action, or null when it has none or it is not available now. */
   function firstAction(): HTMLElement | null {
@@ -37,19 +65,27 @@
     return action;
   }
 
-  /** The bell's errand: the first card into view, and the keyboard on its first action or on the card itself. */
+  /** The bell's errand: the first card into view, and the keyboard on a roll's first action or on the card itself. */
   export function reveal(): void {
     const target = root?.querySelector<HTMLElement>('[data-dock-first]');
-    if (!target) return;
+    if (!target || !first) return;
+    // The player asked for this card, so Enter on it is not guarded.
+    frontSince = Number.NEGATIVE_INFINITY;
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     target.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
-    (firstAction() ?? target.querySelector<HTMLElement>('.cardf'))?.focus({ preventScroll: true });
+    revealFocus(first.enter, firstAction(), target.querySelector<HTMLElement>('.cardf'))?.focus({ preventScroll: true });
   }
 
   /** The one Enter handler for every card: it presses the first card's first action, and nothing else. */
   function onkeydown(event: KeyboardEvent): void {
-    if (!first) return;
+    if (!first || event.key !== 'Enter') return;
     const target = event.target instanceof HTMLElement ? event.target : null;
+    if (shellKeyIgnored({ repeat: event.repeat, source: keySource(target), modalOpen: modalOpen(document) })) return;
+    if (!event.isComposing && enterGuarded(performance.now() - frontSince)) {
+      // Inside the dock a guarded Enter must not click a focused action natively either.
+      if (target && root?.contains(target)) event.preventDefault();
+      return;
+    }
     const press = {
       key: event.key,
       modified: event.ctrlKey || event.altKey || event.metaKey || event.shiftKey,

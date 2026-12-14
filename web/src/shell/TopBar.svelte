@@ -8,6 +8,11 @@
       place: snapshot?.current_scene?.location_name ?? snapshot?.previous_scene?.location_name ?? null,
     };
   }
+
+  /** After a delete: `ondeleted` where the window gives one (it replaces the deleted story's entry), else the plain switch. */
+  export function afterDelete(handlers: { ondeleted?: () => void; onswitch: () => void }): void {
+    (handlers.ondeleted ?? handlers.onswitch)();
+  }
 </script>
 
 <script lang="ts">
@@ -29,6 +34,7 @@
     onbell = () => undefined,
     onsettings,
     onswitch,
+    ondeleted,
     onnew,
   }: {
     snapshot: Snapshot | null;
@@ -42,6 +48,8 @@
     onbell?: () => void;
     onsettings: () => void;
     onswitch: () => void;
+    /** The open story was deleted; without it the menu falls back to `onswitch`. */
+    ondeleted?: () => void;
     onnew: () => void;
   } = $props();
 
@@ -88,7 +96,7 @@
       await deleteCampaign(campaignId);
       confirming = false;
       menuOpen = false;
-      onswitch();
+      afterDelete({ ondeleted, onswitch });
     } catch (problem) {
       deleteError = problem instanceof Error ? problem.message : String(problem);
     }

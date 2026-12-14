@@ -1,7 +1,30 @@
+<script module lang="ts">
+  import { keySource, shellKeyIgnored, type KeyTarget } from './dock';
+  import { STAGE_TABS, type StageTab } from './router';
+
+  /** A key press as the stage's tab keys weigh it. */
+  export interface TabKey {
+    key: string;
+    /** Ctrl, Alt or Meta was held. */
+    modified: boolean;
+    repeat: boolean;
+    target: KeyTarget | null;
+    modalOpen: boolean;
+  }
+
+  /** The stage tab a key picks (1 to 3), or null: never from a form field or editable text, on repeat, or behind a modal dialog. */
+  export function tabForKey(press: TabKey): StageTab | null {
+    if (press.target?.tagName.toUpperCase() === 'INPUT' || press.modified) return null;
+    if (shellKeyIgnored({ repeat: press.repeat, source: keySource(press.target), modalOpen: press.modalOpen })) return null;
+    return STAGE_TABS[Number(press.key) - 1] ?? null;
+  }
+</script>
+
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import Trail from './Trail.svelte';
-  import { buildHash, stageRoute, STAGE_TABS, type Crumb, type Route, type StageTab } from './router';
+  import { modalOpen } from './dock';
+  import { buildHash, stageRoute, type Crumb, type Route } from './router';
   import { strings } from './strings';
 
   let {
@@ -34,12 +57,15 @@
     onnavigate(route);
   }
 
-  /** Proposed in the window note (§3.3), not yet confirmed: keys 1 to 3 pick a stage tab. */
+  /** Keys 1 to 3 pick a stage tab (owner, 2026-12-14). */
   function tabKeys(event: KeyboardEvent): void {
-    const target = event.target;
-    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return;
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
-    const picked = STAGE_TABS[Number(event.key) - 1];
+    const picked = tabForKey({
+      key: event.key,
+      modified: event.metaKey || event.ctrlKey || event.altKey,
+      repeat: event.repeat,
+      target: event.target instanceof HTMLElement ? event.target : null,
+      modalOpen: modalOpen(document),
+    });
     if (picked) onnavigate(stageRoute(campaignId, picked));
   }
 </script>

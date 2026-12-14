@@ -5,7 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import type { Snapshot } from '../src/lib/types';
-import PartyRail, { railMembers } from '../src/shell/PartyRail.svelte';
+import { closeCompanionSheet, companionSheet, openCompanionSheet } from '../src/lib/companionSheet.svelte';
+import type { KeyTarget } from '../src/shell/dock';
+import PartyRail, { openMember, railMembers } from '../src/shell/PartyRail.svelte';
+import { tabForKey, type TabKey } from '../src/shell/Stage.svelte';
 import TopBar from '../src/shell/TopBar.svelte';
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
@@ -100,5 +103,47 @@ describe('the party rail', () => {
 
   it('is empty before there is a party', () => {
     expect(railMembers(null, [])).toEqual([]);
+  });
+
+  it("opens a companion's own sheet from its button, and the player character's in the drawer", () => {
+    const [you, borin] = railMembers(snapshot().pc, snapshot().companions ?? []);
+    let drawer = 0;
+    const open = { own: () => void (drawer += 1), companion: openCompanionSheet };
+    closeCompanionSheet();
+    openMember(borin!, open);
+    expect(companionSheet.id).toBe(2);
+    expect(drawer).toBe(0);
+    closeCompanionSheet();
+    openMember(you!, open);
+    expect(drawer).toBe(1);
+    expect(companionSheet.id).toBeNull();
+  });
+});
+
+describe('the stage tab keys', () => {
+  const target = (tagName: string, editable = false): KeyTarget => ({
+    tagName,
+    isContentEditable: editable,
+    hasAttribute: () => false,
+    getAttribute: () => null,
+  });
+  const key = (extra: Partial<TabKey> = {}) => tabForKey({ key: '2', modified: false, repeat: false, target: target('BODY'), modalOpen: false, ...extra });
+
+  it('picks a tab with 1 to 3 and nothing with another key', () => {
+    expect(key({ key: '1' })).toBe('scene');
+    expect(key()).toBe('map');
+    expect(key({ key: '3' })).toBe('chronicle');
+    expect(key({ key: '4' })).toBeNull();
+    expect(key({ key: 'a' })).toBeNull();
+  });
+
+  it('does nothing behind an open modal dialog, from editable text, on repeat, from a form field or with a modifier', () => {
+    expect(key({ modalOpen: true })).toBeNull();
+    expect(key({ target: target('DIV', true) })).toBeNull();
+    expect(key({ repeat: true })).toBeNull();
+    expect(key({ target: target('INPUT') })).toBeNull();
+    expect(key({ target: target('TEXTAREA') })).toBeNull();
+    expect(key({ target: target('SELECT') })).toBeNull();
+    expect(key({ modified: true })).toBeNull();
   });
 });

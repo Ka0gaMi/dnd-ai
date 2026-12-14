@@ -24,6 +24,7 @@
   import { getCampaigns, getGlossary, getPortraitStatus, getRolls } from './lib/api';
   import { connectLive } from './lib/connection';
   import { decisionTitle } from './lib/decisions.svelte';
+  import { openCompanionSheet } from './lib/companionSheet.svelte';
   import { autoPickId, watchCampaigns } from './lib/picker';
   import {
     creatureName,
@@ -37,14 +38,15 @@
   import Chronicle from './shell/Chronicle.svelte';
   import Desk from './shell/Desk.svelte';
   import Dock from './shell/Dock.svelte';
-  import type { DockCard } from './shell/dock';
+  import { cardWorking, type DockCard } from './shell/dock';
   import Drawer from './shell/Drawer.svelte';
   import { chooseDrawerOpen, chooseDrawerTab, drawerOpen } from './shell/drawer';
   import PageView from './shell/PageView.svelte';
-  import PartyRail from './shell/PartyRail.svelte';
+  import PartyRail, { openMember } from './shell/PartyRail.svelte';
   import { prefs, type DrawerTab } from './shell/prefs';
   import {
     buildHash,
+    campaignMissing,
     createRouter,
     routeCampaign,
     SHELF,
@@ -105,8 +107,26 @@
   const crumbs = $derived(trail(route, store.snapshot?.campaign.name ?? null, campaignId));
   /** Every card waiting for an answer, from the two stores that hold them; the dock puts them in order. */
   const dockCards = $derived<DockCard[]>([
-    ...store.prompts.queue.map((row) => ({ kind: 'roll', key: `roll:${row.id}`, seq: row.id, label: strings.roll.heading, what: row.purpose, enter: true })),
-    ...store.decisions.queue.map((row) => ({ kind: 'decision', key: `decision:${row.id}`, seq: row.id, label: strings.decision.kind, what: decisionTitle(row), enter: false })),
+    ...store.prompts.queue.map((row) => ({
+      kind: 'roll',
+      key: `roll:${row.id}`,
+      seq: row.id,
+      label: strings.roll.heading,
+      what: row.purpose,
+      enter: true,
+      // The dice editor is open on it.
+      working: store.prompts.current?.id === row.id && cardWorking(store.prompts.phase),
+    })),
+    ...store.decisions.queue.map((row) => ({
+      kind: 'decision',
+      key: `decision:${row.id}`,
+      seq: row.id,
+      label: strings.decision.kind,
+      what: decisionTitle(row),
+      enter: false,
+      // The Edit form is open on it, its answer in flight included; an answered decision is finished and holds nothing.
+      working: store.decisions.current?.id === row.id && cardWorking(store.decisions.phase),
+    })),
   ]);
   let dockView: Dock | undefined = $state();
 
@@ -222,6 +242,22 @@
     return connectLive(store, id);
   });
 
+  /** A route naming a campaign the shelf does not hold, on first load or later (Back to a deleted story), lands on the shelf by replace. */
+  $effect(() => {
+    const id = campaignId;
+    if (id === null || inGallery) return;
+    let live = true;
+    getCampaigns()
+      .then((list) => {
+        const held = list.filter((campaign) => !campaign.deleted_at).map((campaign) => campaign.id);
+        if (live && campaignMissing(router.current, held)) router.replace(SHELF);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  });
+
   $effect(() => {
     const name = store.snapshot?.campaign.name;
     document.title = name ? strings.shell.windowTitle(name) : strings.shell.appName;
@@ -302,6 +338,7 @@
         onbell={() => dockView?.reveal()}
         onsettings={toggleSettings}
         onswitch={() => router.go(SHELF)}
+        ondeleted={() => router.replace(SHELF)}
         onnew={() => router.go({ name: 'new' })}
       />
     {/snippet}
@@ -309,7 +346,7 @@
       <PartyRail
         pc={store.snapshot?.pc ?? null}
         companions={store.snapshot?.companions ?? []}
-        onselect={() => reveal('sheet')}
+        onselect={(member) => openMember(member, { own: () => reveal('sheet'), companion: openCompanionSheet })}
       />
     {/snippet}
     {#snippet stage()}
