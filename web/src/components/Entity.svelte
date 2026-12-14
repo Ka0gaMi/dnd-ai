@@ -11,6 +11,7 @@
   import type { TimelineEntry } from '../lib/timeline';
   import { relationHelpKey } from '../lib/rulesHelp';
   import type { EntityView, TreeNode, VoiceCard } from '../lib/types';
+  import { strings } from '../shell/strings';
 
   let {
     campaignId,
@@ -130,7 +131,7 @@
     {/if}
 
     {#if entity.hidden_notes && showSecrets}
-      <h4 class="label">The DM's notes <span class="chip warn">[secret]</span></h4>
+      <h4 class="label">{strings.entity.hiddenNotes} <span class="chip warn">[secret]</span></h4>
       <p class="prose secret">{entity.hidden_notes}</p>
     {/if}
 

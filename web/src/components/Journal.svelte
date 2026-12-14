@@ -2,6 +2,7 @@
   import Help from './Help.svelte';
   import { addJournalEntry, getJournal } from '../lib/api';
   import type { Chapter, JournalEntry, StoryArc } from '../lib/types';
+  import { strings } from '../shell/strings';
 
   let {
     campaignId,
@@ -78,12 +79,12 @@
   <textarea
     bind:value={text}
     rows="2"
-    placeholder="Your own note — the DM never writes here"
+    placeholder={strings.journal.placeholder}
     aria-label="New journal entry"
   ></textarea>
   <div class="actions">
     <button type="submit" disabled={saving || text.trim() === ''}>Add entry</button>
-    <span class="muted note">Yours to keep; the DM can read it.</span>
+    <span class="muted note">{strings.journal.note}</span>
   </div>
   {#if problem}<span class="chip bad">{problem}</span>{/if}
 </form>

@@ -1,7 +1,20 @@
+import { battle } from './battle';
+import { campaigns } from './campaigns';
+import { character } from './character';
+import { decision } from './decision';
+import { entity } from './entity';
+import { journal } from './journal';
+import { levelUp } from './levelUp';
+import { newStory } from './newStory';
+import { playProfile } from './playProfile';
+import { region } from './region';
+import { roll } from './roll';
+import { settings } from './settings';
 import { shell } from './shell';
+import { story } from './story';
 
 /** The English table: one entry per area, each from its own file. */
-export const en = { shell };
+export const en = { shell, battle, campaigns, character, decision, entity, journal, levelUp, newStory, playProfile, region, roll, settings, story };
 
 /** The shape every language's table must match, so a second table is checked key for key. */
 export type Strings = typeof en;

@@ -13,6 +13,7 @@
   } from '../lib/decisions.svelte';
   import { clauseStatusChip, mechanicsWords, spellEffectWords, spellHeader, type ClauseStatus } from '../lib/progression';
   import { secondsLeft } from '../lib/rollprompt.svelte';
+  import { strings } from '../shell/strings';
 
   let {
     decisions,
@@ -203,7 +204,7 @@
     {/if}
 
     {#if decisions.timedOut && decisions.phase !== 'answered'}
-      <p class="muted note">The DM stopped waiting and moved on. Your answer still counts.</p>
+      <p class="muted note">{strings.decision.timedOut}</p>
     {/if}
     {#if decisions.note}<p class="muted note">{decisions.note}</p>{/if}
     {#if decisions.error}<p class="chip bad">{decisions.error}</p>{/if}

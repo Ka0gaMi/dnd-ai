@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getPlayProfile } from '../lib/api';
   import { engineSummary, exemplarQuotes, tagBars, type PlayProfile } from '../lib/progression';
+  import { strings } from '../shell/strings';
 
   let {
     campaignId,
@@ -39,7 +40,7 @@
   </h2>
   {#if open}
     {#if bars.length === 0 && quotes.length === 0 && tallies.length === 0}
-      <p class="empty">The DM has not noted anything yet.</p>
+      <p class="empty">{strings.playProfile.empty}</p>
     {:else}
       {#if bars.length > 0}
         <ul class="tags">

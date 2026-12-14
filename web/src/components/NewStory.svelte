@@ -17,6 +17,7 @@
     type DmWork,
     type StepId,
   } from '../lib/wizard';
+  import { strings } from '../shell/strings';
 
   let {
     onclose,
@@ -124,7 +125,7 @@
       }}
     >
       <label class="label" for="story-name">What is this story called? (optional)</label>
-      <p class="prose muted">Leave it empty and the DM names it once it knows what the story is.</p>
+      <p class="prose muted">{strings.newStory.nameHint}</p>
       <input id="story-name" type="text" bind:value={draft.name} autocomplete="off" />
 
       <span class="label shape-title">Shape</span>
@@ -148,7 +149,7 @@
       <div class="nav">
         <button type="submit">Next</button>
         <button type="button" onclick={skipAhead} disabled={creating}>
-          Skip ahead — let the DM do the rest
+          {strings.newStory.skipAhead}
         </button>
       </div>
     </form>
@@ -180,7 +181,7 @@
   {:else if step === 'premise'}
     <div class="step">
       <label class="label" for="story-premise">Premise (optional)</label>
-      <p class="prose muted">Leave empty and the DM invents it from the name and setting.</p>
+      <p class="prose muted">{strings.newStory.premiseHint}</p>
       <textarea id="story-premise" rows="5" bind:value={draft.premise}></textarea>
       <div class="nav">
         <button type="button" onclick={() => go('tone')}>Back</button>
@@ -192,7 +193,7 @@
   {:else if step === 'region' && created}
     <div class="step">
       <p class="prose muted">
-        Where does it happen? Generate a region map, upload one, or skip and let the DM invent places as you go.
+        {strings.newStory.regionHint}
       </p>
       <RegionPanel campaignId={created.id} />
       <div class="nav">
@@ -202,7 +203,7 @@
   {:else if step === 'character' && created}
     <div class="step">
       <p class="prose muted">
-        <strong>{created.name}</strong> exists. Now the person you play — or leave it to the DM.
+        <strong>{created.name}</strong> {strings.newStory.characterIntro}
       </p>
       <WizardCharacter
         campaignId={created.id}
@@ -230,7 +231,7 @@
         {:else if made?.character_draft}
           <p class="prose muted">Your character so far: {draftLine(made.character_draft)}</p>
         {:else}
-          <p class="prose muted">No character yet — the DM will build one with you in chat.</p>
+          <p class="prose muted">{strings.newStory.noCharacter}</p>
         {/if}
         {#if chosen.length > 0}
           <p class="prose muted">Chosen for you: {chosen.join('; ')}</p>
@@ -239,7 +240,7 @@
           <p class="prose muted">{todo}</p>
         {/if}
         <p class="prose">
-          In a new chat, ask the DM to continue {story.name}.
+          {strings.newStory.continueInChat(story.name)}
         </p>
       </div>
       <div class="nav">
