@@ -184,10 +184,10 @@
   {@render fold(FOLD_STEPS.campaignName, measuring, nameFull, nothing)}
   <span class="where" title={scene.title ?? undefined}>
     {#if scene.place}
-      <b class="place">{scene.place}</b>
+      <b class="place" title={scene.place}>{scene.place}</b>
       {#if scene.title}{@render fold(FOLD_STEPS.sceneName, measuring, sceneFull, nothing)}{/if}
     {:else if scene.title}
-      <b class="place">{scene.title}</b>
+      <b class="place" title={scene.title}>{scene.title}</b>
     {:else}
       <span class="empty">{words.noScene}</span>
     {/if}
@@ -225,7 +225,9 @@
 
 <header class="top" aria-label={words.label} bind:this={bar}>
   <div class="row">{@render items(false)}</div>
-  <div class="row measure" aria-hidden="true" inert bind:this={measure}>{@render items(true)}</div>
+  <div class="measure-box" aria-hidden="true">
+    <div class="row measure" inert bind:this={measure}>{@render items(true)}</div>
+  </div>
 
   {#if menuOpen}
     <div class="menu" bind:this={menu}>
@@ -294,6 +296,15 @@
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;
+  }
+
+  /* Clips the hidden copy to the bar, so its full width never scrolls whatever holds the bar. */
+  .measure-box {
+    position: absolute;
+    inset: 0;
+    overflow: clip;
+    visibility: hidden;
+    pointer-events: none;
   }
 
   /* The hidden copy every width is read from: never shrinks, never seen, never reached. */

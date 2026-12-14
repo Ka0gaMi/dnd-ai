@@ -20,6 +20,7 @@ export const desk = {
     campaign: 'Campaign',
     newStory: 'New story',
     settings: 'Settings',
+    gallery: 'Gallery',
     page: {
       place: 'Place',
       person: 'Person',

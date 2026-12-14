@@ -85,6 +85,7 @@ describe('the router: addresses', () => {
     ['#/c/12/page/person/8', { name: 'page', campaign: 12, kind: 'person', id: 8 }],
     ['#/c/12/page/organisation/9', { name: 'page', campaign: 12, kind: 'organisation', id: 9 }],
     ['#/settings', { name: 'settings' }],
+    ['#/gallery', { name: 'gallery' }],
   ];
 
   it.each(table)('parses %s and builds it back', (hash, route) => {
@@ -97,7 +98,7 @@ describe('the router: addresses', () => {
     expect(parseHash('#')).toEqual(SHELF);
   });
 
-  it.each(['#/nowhere', '#/c/abc/scene', '#/c/0/scene', '#/c/12/house', '#/c/12/page/dragon/3', '#/c/12/page/place/x', 'c/12/scene', '#/gallery'])(
+  it.each(['#/nowhere', '#/c/abc/scene', '#/c/0/scene', '#/c/12/house', '#/c/12/page/dragon/3', '#/c/12/page/place/x', 'c/12/scene', '#/gallery/x'])(
     'falls back to the shelf for the unknown address %s',
     (hash) => {
       expect(parseHash(hash)).toBeNull();
@@ -111,6 +112,7 @@ describe('the router: addresses', () => {
     expect(startRoute('', '', 4)).toEqual(stageRoute(4, 'scene'));
     expect(startRoute('#/c/3/map', '?campaign=12', 4)).toEqual(stageRoute(3, 'map'));
     expect(startRoute('', '?campaign=nope', null)).toEqual(SHELF);
+    expect(startRoute('#/gallery', '', 4)).toEqual({ name: 'gallery' });
   });
 
   it('names a codex kind as a page kind', () => {
@@ -125,6 +127,7 @@ describe('the router: addresses', () => {
     expect(scene.map((c) => c.route)).toEqual([SHELF, stageRoute(12), null]);
     expect(trail({ name: 'page', campaign: 12, kind: 'person', id: 3 }, 'X').map((c) => c.label)).toEqual(['Campaigns', 'X', 'Person']);
     expect(trail({ name: 'settings' }, 'X', 12).map((c) => c.label)).toEqual(['Campaigns', 'X', 'Settings']);
+    expect(trail({ name: 'gallery' }, 'X', 12).map((c) => c.label)).toEqual(['Campaigns', 'Gallery']);
   });
 });
 

@@ -67,7 +67,7 @@
   {#each members as member (member.key)}
     {@const name = member.name ?? words.noName}
     {@const fill = percent(member)}
-    <button type="button" class="member" class:you={member.you} aria-label={words.open(name)} onclick={onselect}>
+    <button type="button" class="member" class:you={member.you} aria-label={words.open(name)} title={name} onclick={onselect}>
       {#if member.portrait}
         <img class="face" src={member.portrait} alt="" width="36" height="36" />
       {:else}
@@ -160,10 +160,14 @@
     min-width: 0;
   }
 
+  /* A long name wraps to a second line before it is cut; the button's title and label carry it whole. */
   .who b {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 
   .you-word {

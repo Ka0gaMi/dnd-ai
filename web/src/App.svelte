@@ -44,6 +44,7 @@
   import PartyRail from './shell/PartyRail.svelte';
   import { prefs, type DrawerTab } from './shell/prefs';
   import {
+    buildHash,
     createRouter,
     routeCampaign,
     SHELF,
@@ -79,6 +80,11 @@
   let drawerPeek = $state(false);
 
   const router = createRouter(window, start, (next) => {
+    // Leaving the gallery reloads the window, so no fixture answer stays in a module's cache.
+    if (route.name === 'gallery' && next.name !== 'gallery') {
+      location.reload();
+      return;
+    }
     route = next;
     applyRoute(next);
   });
@@ -89,6 +95,8 @@
   /** The open chapter tags the rows the "this chapter" filters work on. */
   const chapterId = $derived(store.snapshot?.story?.chapter?.id ?? null);
   const onShelf = $derived(route.name === 'shelf');
+  /** The gallery is a building tool on fixtures: while it is open the window opens no connection and asks the server nothing. */
+  const inGallery = $derived(route.name === 'gallery');
   const isDrawerOpen = $derived(drawerPeek || drawerOpen(drawerChoice, innerWidth));
   /** The Map tab and a fight showing its battle take the stage's full width. */
   const wide = $derived(
@@ -180,6 +188,13 @@
     router.back(campaignId === null ? SHELF : stageRoute(campaignId));
   }
 
+  /** The settings page's link to the gallery; a modified click still opens it elsewhere. */
+  function followGallery(event: MouseEvent): void {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    router.go({ name: 'gallery' });
+  }
+
   function toggleSettings(): void {
     if (route.name === 'settings') router.back(campaignId === null ? SHELF : stageRoute(campaignId));
     else router.go({ name: 'settings' });
@@ -189,6 +204,7 @@
 
   $effect(() => {
     const id = campaignId;
+    if (inGallery) return;
     if (id === null) {
       prefs.write('campaign', null);
       // While the wizard is up it owns the screen: no polling, no auto-pick behind it.
@@ -212,6 +228,7 @@
   });
 
   $effect(() => {
+    if (inGallery) return;
     getPortraitStatus()
       .then((status) => (portraitsEnabled = status.enabled))
       .catch(() => (portraitsEnabled = false));
@@ -221,7 +238,7 @@
   $effect(() => {
     const id = campaignId;
     void portraitVersion();
-    if (id === null) return;
+    if (id === null || inGallery) return;
     for (const combatant of battle?.combatants ?? []) {
       if (combatant.character_id === null && combatant.portrait_path === null) {
         wantCreaturePortrait(id, creatureName(combatant.name));
@@ -257,7 +274,11 @@
   {/if}
 {/snippet}
 
-{#if route.name === 'new'}
+{#if route.name === 'gallery'}
+  {#await import('./gallery/Gallery.svelte') then gallery}
+    <gallery.default onleave={() => router.back(SHELF)} />
+  {/await}
+{:else if route.name === 'new'}
   <Trail {crumbs} onnavigate={(next) => router.go(next)} />
   <NewStory onclose={closeWizard} onopen={(id) => router.replace(stageRoute(id))} />
 {:else if campaignId === null}
@@ -323,6 +344,10 @@
               if (settings.show_secrets !== spoilers) store.resubscribe?.();
             }}
           />
+          <p class="gallery-link">
+            <a href={buildHash({ name: 'gallery' })} onclick={(event) => followGallery(event)}>{strings.gallery.open}</a>
+            <span>{strings.gallery.openNote}</span>
+          </p>
         {:else}
           {@render scene()}
         {/if}
@@ -402,18 +427,21 @@
   </Desk>
 {/if}
 
-<LevelUp
-  characterId={store.snapshot?.pc?.id ?? null}
-  version={store.progressionVersion}
-  onapplied={() => store.resubscribe?.()}
-/>
-<CompanionSheet
-  snapshot={store.snapshot}
-  portraitsOff={!portraitsEnabled}
-  encumbranceOff={store.settings.encumbrance === 'off'}
-  xpMode={store.settings.xp_mode}
-/>
-<Lightbox />
+<!-- The gallery mounts its own three, on fixtures; two of each would open twice. -->
+{#if !inGallery}
+  <LevelUp
+    characterId={store.snapshot?.pc?.id ?? null}
+    version={store.progressionVersion}
+    onapplied={() => store.resubscribe?.()}
+  />
+  <CompanionSheet
+    snapshot={store.snapshot}
+    portraitsOff={!portraitsEnabled}
+    encumbranceOff={store.settings.encumbrance === 'off'}
+    xpMode={store.settings.xp_mode}
+  />
+  <Lightbox />
+{/if}
 
 <style>
   .pane {
@@ -424,6 +452,18 @@
 
   .pane[hidden] {
     display: none;
+  }
+
+  .gallery-link {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    margin: 1.5rem 0 0;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--line);
+    color: var(--ink-2);
+    font-family: var(--font-ui);
+    font-size: 0.85rem;
   }
 
   .fight {
