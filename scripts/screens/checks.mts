@@ -7,7 +7,7 @@ export const MIN_CONTRAST = 4.5;
 /** Sub-pixel layout rounding: a box this much too small is not a finding. */
 export const TOLERANCE_PX = 1;
 
-export type Check = 'console' | 'blank' | 'sideways-scroll' | 'cut-off' | 'contrast' | 'bar-overflow' | 'runner';
+export type Check = 'console' | 'blank' | 'sideways-scroll' | 'cut-off' | 'contrast' | 'overflow' | 'bar-overflow' | 'runner';
 
 export interface Rgba {
   r: number;
@@ -121,6 +121,49 @@ export const scrollsSideways = (scrollWidth: number, clientWidth: number): boole
 /** A button's text is cut off: its content is wider than the box, and no title gives a way to read it whole. */
 export const cutOff = (contentWidth: number, boxWidth: number, readable: boolean): boolean =>
   !readable && contentWidth > boxWidth + TOLERANCE_PX;
+
+export interface Rect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** True when `inner` pokes out of `outer` sideways (or, with `vertical`, also above or below) by more than the tolerance. */
+export function pokesOut(inner: Rect, outer: Rect, vertical = false): boolean {
+  const x = inner.left < outer.left - TOLERANCE_PX || inner.right > outer.right + TOLERANCE_PX;
+  const y = vertical && (inner.top < outer.top - TOLERANCE_PX || inner.bottom > outer.bottom + TOLERANCE_PX);
+  return x || y;
+}
+
+/** A run of HTML text and the boxes around it, as the probe measured them; depth counts ancestors up from the text's own element (0). */
+export interface TextBoxes {
+  text: Rect;
+  /** The nearest box with a visible border or its own background. */
+  box: { rect: Rect; depth: number } | null;
+  /** The nearest box that clips the text sideways (its padding box), whether it scrolls, and whether it or the text carries a title. */
+  clip: { rect: Rect; depth: number; scrolls: boolean; titled: boolean } | null;
+}
+
+export type OverflowVerdict = 'inside' | 'spill' | 'clipped' | 'readable-title' | 'readable-scroll';
+
+/**
+ * Whether HTML text spills out of its box (drawn past a border or background) or is clipped sideways with no way to read it
+ * whole; a title on the text or the clipping box, or a clipping box the reader can scroll, is such a way.
+ */
+export function textOverflow(m: TextBoxes): OverflowVerdict {
+  const spills = m.box !== null && pokesOut(m.text, m.box.rect);
+  const clipped = m.clip !== null && pokesOut(m.text, m.clip.rect);
+  // The nearer of the two decides: a spill shows before any outer clip, and an inner clip hides any outer spill.
+  if (spills && (!clipped || m.box!.depth < m.clip!.depth)) return 'spill';
+  if (!clipped) return 'inside';
+  if (m.clip!.scrolls) return 'readable-scroll';
+  if (m.clip!.titled) return 'readable-title';
+  return 'clipped';
+}
+
+/** An SVG label cut by the edge of the svg viewport that clips it, on either axis. */
+export const svgLabelCut = (text: Rect, viewport: Rect): boolean => pokesOut(text, viewport, true);
 
 /** What the probe reads off the top bar at one window width. */
 export interface BarMeasure {
