@@ -20,3 +20,4 @@ __pycache__/
 
 # Published playtest reports (scripts/playtest/publish.mts)
 playtest-reports/
+visual-changelog/

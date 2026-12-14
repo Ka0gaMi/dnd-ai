@@ -17,7 +17,8 @@
     "srd:fetch": "node scripts/fetch-srd.mjs",
     "srd:fetch:rules": "python scripts/fetch-srd-pdf.py",
     "srd:fetch:equipment": "python scripts/fetch-srd-equipment.py",
-    "backup": "node scripts/backup-now.mjs"
+    "backup": "node scripts/backup-now.mjs",
+    "screens": "tsx scripts/screens/run.mts"
   },
   "dependencies": {
     "@dice-roller/rpg-dice-roller": "^5.5.1",
