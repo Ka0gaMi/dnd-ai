@@ -15,8 +15,8 @@ export const newStory = {
   chatPathHint: 'You are asked what you want to play, and the sheet fills in as you answer. Nothing to do here.',
   lineageHint: (species: string) =>
     fill('Which kind of {species} you are. Leave it and it is picked with you in the chat.', { species }),
-  chooseForMe: 'Choose for me',
+  chooseForMe: 'Decide it in the chat',
   featHint: 'The free feat your background grants still has a choice or two in it. Leave them open if you like.',
-  saveDraft: 'Save this and finish it in the chat',
+  saveDraft: 'Save this; the chat finishes it',
   skipToChat: 'Skip and do it in the chat',
 };

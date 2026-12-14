@@ -9,6 +9,7 @@ import {
   findingKey,
   ignorableConsole,
   lowContrast,
+  measuredNothing,
   parseColor,
   scrollsSideways,
   stable,
@@ -168,6 +169,22 @@ describe('screens: text overflowing its box', () => {
     expect(svgLabelCut(rect(10, 120, 50, 60), viewport)).toBe(false);
     expect(svgLabelCut(rect(250, 340, 50, 60), viewport)).toBe(true);
     expect(svgLabelCut(rect(10, 120, 195, 210), viewport)).toBe(true);
+  });
+});
+
+describe('screens: a measurement that measured nothing', () => {
+  it('names each check that rated or placed no text, so a probe that matched nothing fails the gate', () => {
+    expect(measuredNothing({ contrast: 120, overflow: 340 })).toEqual([]);
+    expect(measuredNothing({ contrast: 0, overflow: 340 })).toEqual(['measured nothing: the contrast check rated no text']);
+    expect(measuredNothing({ contrast: 5, overflow: 0 })).toEqual(['measured nothing: the overflow check placed no text']);
+    expect(measuredNothing({ contrast: 0, overflow: 0 })).toHaveLength(2);
+  });
+
+  it('is a runner finding the baseline does not hold, so the gate fails', () => {
+    const findings: Finding[] = measuredNothing({ contrast: 0, overflow: 9 }).map((what) => ({ where: 'scene', check: 'runner', what, seen: '1280x720 dark' }));
+    const verdict = compareWithBaseline(findings, []);
+    expect(verdict.passed).toBe(false);
+    expect(verdict.fresh.map((g) => g.what)).toEqual(['measured nothing: the contrast check rated no text']);
   });
 });
 

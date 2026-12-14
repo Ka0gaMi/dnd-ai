@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import appSource from '../src/App.svelte?raw';
+import { afterDelete } from '../src/shell/TopBar.svelte';
 import { chooseDrawerOpen, chooseDrawerTab } from '../src/shell/drawer';
 import { createPrefs, type PrefStorage } from '../src/shell/prefs';
 import {
   buildHash,
+  campaignMissing,
   createRouter,
   pageKindOf,
   parseHash,
@@ -15,8 +18,8 @@ import {
 } from '../src/shell/router';
 
 /** A browser's history over hash addresses: push, replace, Back and Forward, firing popstate as a browser does. */
-function fakeBrowser(start = '/', search = '') {
-  const entries: Array<{ hash: string; state: unknown }> = [{ hash: start === '/' ? '' : start, state: null }];
+function fakeBrowser(start = '/', search = '', state: unknown = null) {
+  const entries: Array<{ hash: string; state: unknown }> = [{ hash: start === '/' ? '' : start, state }];
   let index = 0;
   const listeners = new Map<string, Set<() => void>>();
   const fire = (type: string): void => listeners.get(type)?.forEach((listener) => listener());
@@ -59,6 +62,18 @@ function fakeBrowser(start = '/', search = '') {
     location,
     get length() {
       return entries.length;
+    },
+    get index() {
+      return index;
+    },
+    /** The player types an address: a new entry with no state, as a browser makes it. */
+    type(hash: string) {
+      entries.splice(index + 1);
+      entries.push({ hash, state: null });
+      index += 1;
+      location.hash = hash;
+      fire('popstate');
+      fire('hashchange');
     },
     forward() {
       if (index === entries.length - 1) return;
@@ -175,6 +190,72 @@ describe('the router: history', () => {
     router.go({ name: 'settings' });
     router.back(SHELF);
     expect(router.current).toEqual(stageRoute(5));
+  });
+
+  it('keeps the depth its entry carried across a reload, so an in-app Back still goes back', () => {
+    // The window pushed two entries, then reloaded on the second: its entry still says depth 2.
+    const browser = fakeBrowser('#/settings', '', { dndDepth: 2 });
+    const router = createRouter(browser.env, { name: 'settings' }, () => undefined);
+    expect(browser.env.history.state).toEqual({ dndDepth: 2 });
+    let wentBack = false;
+    const back = browser.env.history.back.bind(browser.env.history);
+    browser.env.history.back = () => {
+      wentBack = true;
+      back();
+    };
+    router.back(SHELF);
+    expect(wentBack).toBe(true);
+  });
+
+  it('keeps the campaign on show when the address is mistyped, and puts its address back', () => {
+    const browser = fakeBrowser();
+    const heard: Route[] = [];
+    const router = createRouter(browser.env, stageRoute(1, 'map'), (route) => heard.push(route));
+    browser.type('#/c/1/scen');
+    expect(router.current).toEqual(stageRoute(1, 'map'));
+    expect(browser.location.hash).toBe('#/c/1/map');
+    expect(heard).toEqual([]);
+    // A well-formed address still moves.
+    browser.type('#/c/1/chronicle');
+    expect(router.current).toEqual(stageRoute(1, 'chronicle'));
+  });
+
+  it('lands on the shelf by replace for a campaign the shelf does not hold, so Back cannot return to it', () => {
+    expect(campaignMissing(stageRoute(7), [1, 2])).toBe(true);
+    expect(campaignMissing({ name: 'page', campaign: 7, kind: 'place', id: 3 }, [7])).toBe(false);
+    expect(campaignMissing(SHELF, [])).toBe(false);
+    expect(campaignMissing({ name: 'settings' }, [])).toBe(false);
+
+    const browser = fakeBrowser();
+    const router = createRouter(browser.env, SHELF, () => undefined);
+    router.go(stageRoute(7));
+    if (campaignMissing(router.current, [1, 2])) router.replace(SHELF);
+    expect(router.current).toEqual(SHELF);
+    expect(browser.location.hash).toBe('#/');
+    expect(browser.length).toBe(2);
+    browser.env.history.back();
+    browser.forward();
+    expect(router.current).toEqual(SHELF);
+  });
+
+  it('replaces the deleted story\'s entry with the shelf, adding none', () => {
+    const browser = fakeBrowser();
+    const router = createRouter(browser.env, SHELF, () => undefined);
+    router.go(stageRoute(5));
+    expect([browser.length, browser.index]).toEqual([2, 1]);
+    afterDelete({ ondeleted: () => router.replace(SHELF), onswitch: () => router.go(SHELF) });
+    expect([browser.length, browser.index]).toEqual([2, 1]);
+    expect(router.current).toEqual(SHELF);
+    expect(browser.location.hash).toBe('#/');
+    expect(appSource).toContain('ondeleted={() => router.replace(SHELF)}');
+  });
+
+  it('falls back to the plain switch after a delete where no ondeleted is given, as the gallery\'s bar does', () => {
+    const browser = fakeBrowser();
+    const router = createRouter(browser.env, stageRoute(5), () => undefined);
+    afterDelete({ onswitch: () => router.go(SHELF) });
+    expect([browser.length, browser.index]).toEqual([2, 1]);
+    expect(router.current).toEqual(SHELF);
   });
 
   it('pushes nothing when the drawer changes tab or opens and folds', () => {

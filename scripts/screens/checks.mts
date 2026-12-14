@@ -187,6 +187,20 @@ export function barOverflow(m: BarMeasure): string[] {
   return found;
 }
 
+/** What one measurement measured: text the contrast check rated, and text the overflow check placed in its box. */
+export interface MeasuredCounts {
+  contrast: number;
+  overflow: number;
+}
+
+/** The checks that measured no text in one measurement: a probe that matched nothing must fail the gate, not pass it quietly. */
+export function measuredNothing(counts: MeasuredCounts): string[] {
+  const empty: string[] = [];
+  if (counts.contrast <= 0) empty.push('measured nothing: the contrast check rated no text');
+  if (counts.overflow <= 0) empty.push('measured nothing: the overflow check placed no text');
+  return empty;
+}
+
 /** A console message that is noise, not a fault: the browser asking for a favicon the app does not ship. */
 export function ignorableConsole(text: string, url: string): boolean {
   return /\/favicon\.ico(?:$|\?)/.test(url) && /404|not found/i.test(text);

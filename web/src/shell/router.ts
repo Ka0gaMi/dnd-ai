@@ -117,6 +117,12 @@ export function trail(route: Route, campaignName: string | null, settingsCampaig
   }
 }
 
+/** The route names a campaign the shelf does not hold (`held` lists the live ones), so the window shows the shelf instead. */
+export function campaignMissing(route: Route, held: readonly number[]): boolean {
+  const id = routeCampaign(route);
+  return id !== null && !held.includes(id);
+}
+
 /** The slice of `window` the router needs; tests hand in a fake. */
 export interface RouterEnv {
   location: { hash: string; search: string; pathname: string };
@@ -144,16 +150,24 @@ export interface Router {
 /** A hash router over the browser's own history; `onchange` hears every move, Back and Forward included. */
 export function createRouter(env: RouterEnv, start: Route, onchange: (route: Route) => void): Router {
   let current = start;
-  /** How many entries this window pushed below the current one; each entry carries its own in its state. */
-  let depth = 0;
+  const storedDepth = (): number => {
+    const stored = (env.history.state as { dndDepth?: unknown } | null)?.dndDepth;
+    return typeof stored === 'number' ? stored : 0;
+  };
+  /** How many entries this window pushed below the current one; each entry carries its own, so a reload keeps it. */
+  let depth = storedDepth();
   const entry = (): { dndDepth: number } => ({ dndDepth: depth });
   // The start route replaces the address, dropping ?campaign= so a later visit to it reloads.
   env.history.replaceState(entry(), '', `${env.location.pathname}${buildHash(start)}`);
 
   const listen = (): void => {
-    const next = parseHash(env.location.hash) ?? SHELF;
-    const stored = (env.history.state as { dndDepth?: unknown } | null)?.dndDepth;
-    depth = typeof stored === 'number' ? stored : 0;
+    const next = parseHash(env.location.hash);
+    depth = storedDepth();
+    // A mistyped address keeps the route on show and puts its address back.
+    if (next === null) {
+      env.history.replaceState(entry(), '', buildHash(current));
+      return;
+    }
     if (buildHash(next) === buildHash(current)) return;
     current = next;
     onchange(next);

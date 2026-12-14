@@ -15,6 +15,7 @@ import {
   cutOff,
   ignorableConsole,
   lowContrast,
+  measuredNothing,
   scrollsSideways,
   stable,
   svgLabelCut,
@@ -137,6 +138,7 @@ function judge(screen: Screen, m: Measure, seen: string): Finding[] {
     if (!cutOff(b.content, b.box, b.readable)) continue;
     out.push({ where: at(b.entry), check: 'cut-off', what: `${region(b.region)}${b.label} "${stable(b.text, 40)}"`, seen, detail: `${b.content}px of text in ${b.box}px` });
   }
+  let rated = 0;
   for (const t of m.texts) {
     const result = textContrast(t.color, t.layers);
     if ('skipped' in result) {
@@ -144,6 +146,7 @@ function judge(screen: Screen, m: Measure, seen: string): Finding[] {
       continue;
     }
     skips.checked += 1;
+    rated += 1;
     if (!lowContrast(result.ratio)) continue;
     out.push({ where: at(t.entry), check: 'contrast', what: `${region(t.region)}${t.label}`, seen, detail: `"${stable(t.text, 40)}" at ${result.ratio.toFixed(2)}:1` });
   }
@@ -161,6 +164,9 @@ function judge(screen: Screen, m: Measure, seen: string): Finding[] {
     if (cut) out.push({ where: at(t.entry), check: 'overflow', what: `${region(t.region)}${t.label}`, seen, detail: `svg label cut: "${t.text.slice(0, 40)}"` });
   }
   overflowCounts['in-button'] += m.overflow.inButton;
+  for (const what of measuredNothing({ contrast: rated, overflow: m.overflow.html.length + m.overflow.svg.length })) {
+    out.push({ where: screen.name, check: 'runner', what, seen });
+  }
   skips.svg += m.skipped.svg;
   skips.disabled += m.skipped.disabled;
   return out;
@@ -300,7 +306,12 @@ async function main(): Promise<number> {
     if (browser) await Promise.race([browser.close(), sleep(10_000)]);
     if (server) await server.close();
     db.close();
-    rmSync(temp, { recursive: true, force: true });
+    // Best-effort: a folder Windows still holds open must not stop the report or change the verdict.
+    try {
+      rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (error) {
+      say(`screens: could not delete ${temp} (${error instanceof Error ? error.message : String(error)})`);
+    }
   }
 
   const baseline = JSON.parse(readFileSync(BASELINE, 'utf8')) as BaselineEntry[];

@@ -8,12 +8,21 @@ import Dock from '../src/shell/Dock.svelte';
 import {
   CARD_PRIORITY,
   capActions,
+  cardWorking,
   dockTakesEnter,
+  ENTER_GUARD_MS,
+  enterGuarded,
+  heldCard,
   keySource,
   MAX_ACTIONS,
+  modalOpen,
   orderCards,
+  releaseActionFocus,
+  revealFocus,
+  shellKeyIgnored,
   type DockCard,
   type EnterPress,
+  type FocusTarget,
   type KeyTarget,
 } from '../src/shell/dock';
 import { NEVER_FOLD } from '../src/shell/fold';
@@ -39,6 +48,105 @@ describe('the dock order', () => {
     const cards = [card('mystery', 1), card('decision', 5)];
     expect(orderCards(cards).map((c) => c.key)).toEqual(['decision:5', 'mystery:1']);
     expect(cards.map((c) => c.key)).toEqual(['mystery:1', 'decision:5']);
+  });
+});
+
+describe('a card the player is working in', () => {
+  /** The dock's order as the desk draws it: the card being worked in holds the front. */
+  const dockOrder = (cards: DockCard[]): string[] => orderCards(cards, CARD_PRIORITY, heldCard(cards)).map((c) => c.key);
+
+  it('keeps the front when a roll arrives during a decision\'s Edit form, and the roll waits behind it', () => {
+    const editing = { ...card('decision', 1), working: true };
+    expect(dockOrder([editing, card('roll', 7)])).toEqual(['decision:1', 'roll:7']);
+    expect(heldCard([editing, card('roll', 7)])).toBe('decision:1');
+  });
+
+  it('gives the front back to the roll once the edit is finished or cancelled', () => {
+    expect(heldCard([card('decision', 1), card('roll', 7)])).toBeNull();
+    expect(dockOrder([{ ...card('decision', 1), working: false }, card('roll', 7)])).toEqual(['roll:7', 'decision:1']);
+  });
+
+  it('counts only the editing phase as working: an answered decision is finished, so a waiting roll takes the front', () => {
+    expect(cardWorking('editing')).toBe(true);
+    for (const phase of ['asking', 'answered', 'waiting', 'preview', 'resolved']) expect(cardWorking(phase), phase).toBe(false);
+    const answered = { ...card('decision', 1), working: cardWorking('answered') };
+    expect(dockOrder([answered, card('roll', 7)])).toEqual(['roll:7', 'decision:1']);
+    const editing = { ...card('decision', 1), working: cardWorking('editing') };
+    expect(dockOrder([editing, card('roll', 7)])).toEqual(['decision:1', 'roll:7']);
+  });
+
+  it('keeps a roll in its dice editor at the front too, and the rest in priority order behind it', () => {
+    const rolling = { ...card('roll', 9), working: true };
+    expect(dockOrder([card('roll', 4), card('decision', 2), rolling])).toEqual(['roll:9', 'roll:4', 'decision:2']);
+  });
+
+  it('leaves the order alone for a held key that is not in the queue', () => {
+    expect(orderCards([card('decision', 1), card('roll', 3)], CARD_PRIORITY, 'roll:99').map((c) => c.key)).toEqual(['roll:3', 'decision:1']);
+  });
+});
+
+describe('Enter after a new card comes to the front', () => {
+  it(`is ignored for ${ENTER_GUARD_MS} ms after the front changes, and works after`, () => {
+    expect(ENTER_GUARD_MS).toBe(500);
+    expect(enterGuarded(0)).toBe(true);
+    expect(enterGuarded(499)).toBe(true);
+    expect(enterGuarded(500)).toBe(false);
+    expect(enterGuarded(2000)).toBe(false);
+    // The bell's errand lifts the guard by dating the front to long ago.
+    expect(enterGuarded(Number.POSITIVE_INFINITY)).toBe(false);
+  });
+
+  /** A stand-in for a focusable element, inside the front card's actions or not. */
+  const focusable = (inActions: boolean) => {
+    const calls: string[] = [];
+    const node: FocusTarget & { calls: string[] } = {
+      calls,
+      focus: () => void calls.push('focus'),
+      blur: () => void calls.push('blur'),
+      closest: (selector) => (inActions && selector.includes('data-slot="actions"') ? {} : null),
+    };
+    return node;
+  };
+
+  it('takes the keyboard off an action of a card that arrived by itself, onto the card', () => {
+    const button = focusable(true);
+    const article = focusable(false);
+    expect(releaseActionFocus(button, article)).toBe(true);
+    expect(article.calls).toEqual(['focus']);
+    expect(button.calls).toEqual([]);
+  });
+
+  it('blurs the action where the card has no frame to hold the keyboard', () => {
+    const button = focusable(true);
+    expect(releaseActionFocus(button, null)).toBe(true);
+    expect(button.calls).toEqual(['blur']);
+  });
+
+  it('leaves the keyboard alone anywhere else', () => {
+    const elsewhere = focusable(false);
+    const article = focusable(false);
+    expect(releaseActionFocus(elsewhere, article)).toBe(false);
+    expect(releaseActionFocus(null, article)).toBe(false);
+    expect(article.calls).toEqual([]);
+  });
+});
+
+describe('the bell then Enter', () => {
+  it('leaves the keyboard on a decision\'s card, never its Accept, so Enter does nothing', () => {
+    const accept = 'Accept';
+    const article = 'ARTICLE';
+    const decision = card('decision', 1);
+    expect(revealFocus(decision.enter, accept, article)).toBe(article);
+    expect(press(el('ARTICLE'), { cardTakesEnter: decision.enter })).toBe(false);
+  });
+
+  it('puts the keyboard on a roll\'s Roll, so Enter rolls it (natively, the dock does not press it twice)', () => {
+    const roll = card('roll', 2);
+    expect(revealFocus(roll.enter, 'Roll', 'ARTICLE')).toBe('Roll');
+    expect(press(el('BUTTON'), { cardTakesEnter: roll.enter })).toBe(false);
+    // With the action unavailable it falls back to the card, where the dock presses Enter for it.
+    expect(revealFocus(roll.enter, null, 'ARTICLE')).toBe('ARTICLE');
+    expect(press(el('ARTICLE'), { cardTakesEnter: roll.enter })).toBe(true);
   });
 });
 
@@ -86,6 +194,20 @@ describe('Enter belongs to the dock', () => {
     const decisionFirst = firstOf([card('decision', 1)]);
     expect(press(el('BODY'), { cardTakesEnter: decisionFirst.enter })).toBe(false);
     expect(press(el('ARTICLE'), { cardTakesEnter: false })).toBe(false);
+  });
+
+  it('is left alone on repeat, from editable text, and behind an open modal dialog', () => {
+    const key = (extra: { repeat?: boolean; target?: KeyTarget | null; modal?: boolean } = {}): boolean =>
+      shellKeyIgnored({ repeat: extra.repeat ?? false, source: keySource(extra.target ?? el('BODY')), modalOpen: extra.modal ?? false });
+    expect(key()).toBe(false);
+    expect(key({ repeat: true })).toBe(true);
+    expect(key({ target: el('DIV', { editable: true }) })).toBe(true);
+    expect(key({ target: el('TEXTAREA') })).toBe(true);
+    expect(key({ modal: true })).toBe(true);
+    const page = (open: boolean) => ({ querySelector: (selector: string) => (open && selector === 'dialog[open]' ? {} : null) });
+    expect(modalOpen(page(true))).toBe(true);
+    expect(modalOpen(page(false))).toBe(false);
+    expect(modalOpen(null)).toBe(false);
   });
 
   it('sorts what had the keyboard', () => {
