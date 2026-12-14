@@ -161,17 +161,16 @@ describe('the sheet notes beside the runtime', () => {
     expect(note).toMatch(/failed save/i);
   });
 
-  it("hands Remarkable Athlete's post-critical move to the DM without dropping the Advantage", () => {
+  it("applies Remarkable Athlete's post-critical move without dropping the Advantage", () => {
     const id = hero('fighter', 3, 'Champion');
     const sheet = combatSheet(db, id);
     const handler = FEATURES['champion-remarkable-athlete']!;
 
-    // The move is left to the DM, and the sheet says so.
-    expect(handler.dm_applied).toBeTruthy();
-    expect(handler.dm_applied).toMatch(/Critical Hit/i);
-    expect(handler.dm_applied).toMatch(/move/i);
+    // A2b-2: the engine applies the move now (test/a2b2-hit-riders.test.ts), so nothing is left to the DM.
+    expect(handler.dm_applied).toBeUndefined();
+    expect(handler.onHit).toBeDefined();
     const view = classFeatures(sheet).find((f) => f.index === 'champion-remarkable-athlete')!;
-    expect(view.dm_applied).toBe(handler.dm_applied);
+    expect(view.dm_applied).toBeUndefined();
 
     // The note must not cost the feature the half the engine does apply.
     expect(liveFeatures(sheet).map((held) => held.handler.index)).toContain('champion-remarkable-athlete');

@@ -185,15 +185,56 @@ export const MONK: FeatureHandler[] = [
     name: 'Open Hand Technique',
     class: 'monk',
     level: 3,
+    // Chosen with attack {flurry: true, open_hand}; refused before the roll without both (requireAttackOptions).
     onHit: (ask) => {
+      const chosen = ask.options.open_hand;
       if (!ask.options.flurry) return [];
+      if (!chosen) {
+        return [
+          {
+            kind: 'note',
+            feature: 'Open Hand Technique',
+            note: 'Open Hand Technique: a Flurry hit may Addle, Push or Topple its target; none was named for this one.',
+            dm_note: 'Name it on the swing: attack {flurry: true, open_hand: "addle" | "push" | "topple"}.',
+          },
+        ];
+      }
       const dc = featureDc(ask.sheet, 'wis');
+      if (chosen === 'addle') {
+        return [
+          {
+            kind: 'stance',
+            feature: 'Open Hand Technique',
+            on: 'target',
+            flags: {
+              no_opportunity_attacks: { feature: 'Open Hand Technique (Addle)', until_start_of: ask.target.id },
+              opportunity_against: undefined,
+            },
+            note: `Open Hand Technique (Addle): ${ask.target.name} can't make Opportunity Attacks until the start of its next turn.`,
+          },
+        ];
+      }
+      if (chosen === 'push') {
+        return [
+          {
+            kind: 'save_push',
+            feature: 'Open Hand Technique',
+            ability: 'str',
+            dc,
+            ft: 15,
+            note: `Open Hand Technique (Push): STR save DC ${dc} or pushed 15 ft away.`,
+          },
+        ];
+      }
       return [
         {
-          kind: 'note',
+          kind: 'save',
           feature: 'Open Hand Technique',
-          note: `Open Hand Technique: this Flurry hit may Addle (no Opportunity Attacks until the start of its next turn), Push (STR save DC ${dc} or 15 ft back) or Topple (DEX save DC ${dc} or Prone). Apply the one the player picks.`,
-          dm_note: 'Apply it with use_action.',
+          ability: 'dex',
+          dc,
+          condition: 'prone',
+          ends: 'manual',
+          note: `Open Hand Technique (Topple): DEX save DC ${dc} or Prone.`,
         },
       ];
     },
@@ -225,6 +266,7 @@ export const MONK: FeatureHandler[] = [
           ends: 'start_of_your_next_turn',
           on_success:
             'its Speed is halved until the start of your next turn, and the next attack roll against it before then has Advantage',
+          on_success_flags: { stunning_strike_saved: { by_id: ask.actor.id, advantage: true } },
           note: 'Stunning Strike: 1 Focus Point for a CON save against the Stunned condition.',
         },
         {

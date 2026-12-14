@@ -393,7 +393,10 @@ describe('the Barbarian above level 10', () => {
     await ambush();
     startTurn(pc().id);
     const staggered = await swing(pc().id, foe().id, 'Greataxe', { reckless: true, brutal_strike: 'staggering' });
-    expect(named(staggered, 'Improved Brutal Strike')?.stance).toEqual({ staggered: true });
+    expect(named(staggered, 'Improved Brutal Strike')?.stance).toEqual({
+      staggered: true,
+      no_opportunity_attacks: { feature: 'Staggering Blow', until_start_of: pc().id },
+    });
     expect(byId(foe().id).flags.staggered).toBe(true);
     // Two effects at once are refused until level 17.
     startTurn(pc().id);

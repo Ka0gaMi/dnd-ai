@@ -3755,6 +3755,17 @@ export function spendInspirationDie(db: Db, campaignId: number, characterId?: nu
   return held.mechanics?.max ?? null;
 }
 
+/** Spends one Hit Point Die outside a rest (Lifedrinker); the caller rolls it. Refused when none is left. */
+export function spendHitPointDie(db: Db, input: { campaign_id: number; character_id: number }): { die: string; left: number } {
+  const pc = loadPc(db, input.campaign_id, input.character_id);
+  if (pc.hit_dice.used >= pc.hit_dice.max) {
+    throw new Error(`${pc.name} has no Hit Point Dice left to spend. A short or long rest gives them back; leave the heal off until then.`);
+  }
+  pc.hit_dice.used += 1;
+  savePc(db, pc);
+  return { die: pc.hit_dice.die, left: pc.hit_dice.max - pc.hit_dice.used };
+}
+
 /** 2024: a long rest is spent on weapon drills, swapping the weapons Weapon Mastery covers for others. */
 function swapMasteryWeapons(pc: PcState, wanted: string[]): string[] {
   const feature = pc.features.find((f) => f.mechanics?.mastery_weapons);

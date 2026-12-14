@@ -38,6 +38,7 @@ export const FIGHTER: FeatureHandler[] = [
       ...(hasFeature(ask.sheet, 'fighter-tactical-shift')
         ? {
             movement_ft: Math.floor(ask.actor.speed / 2),
+            movement_no_opportunity_attacks: true,
             notes: ['Tactical Shift: half your Speed without provoking Opportunity Attacks.'],
           }
         : {}),
@@ -92,9 +93,19 @@ export const FIGHTER: FeatureHandler[] = [
     name: 'Remarkable Athlete',
     class: 'fighter',
     level: 3,
-    // The dm_applied line covers only the move; liveFeatures keeps the Advantage below running beside it.
-    dm_applied:
-      'The half-Speed move after a Critical Hit is yours to apply: the engine resolves the hit and the damage but never moves a creature itself, so apply the move by hand, and it provokes no Opportunity Attacks.',
+    // The move after a Critical Hit is paid into the budget that provokes no Opportunity Attacks.
+    onHit: (ask) =>
+      ask.critical
+        ? [
+            {
+              kind: 'move',
+              feature: 'Remarkable Athlete',
+              ft: ask.actor.flags.steadied ? 0 : Math.floor(ask.actor.speed / 2),
+              no_opportunity_attacks: true,
+              note: 'Remarkable Athlete: a Critical Hit, so up to half your Speed without provoking Opportunity Attacks.',
+            },
+          ]
+        : [],
     beforeCheck: (ask) =>
       ask.initiative === true || ask.skill === 'athletics' ? [{ advantage: 'advantage', note: 'Remarkable Athlete' }] : [],
   },

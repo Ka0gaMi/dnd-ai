@@ -170,6 +170,7 @@ import {
   foldNegativeRiders,
   foldPositiveRidersForHalving,
   applyHitRiders,
+  extendRage,
 } from './riders.js';
 
 /** A class feature with an action of its own: Rage, Second Wind, Flurry of Blows, Lay On Hands. */
@@ -290,6 +291,10 @@ async function runFeatureActionCall(
   }
   if (outcome.movement_ft) {
     actor.movement_left += outcome.movement_ft;
+    // Tactical Shift: this movement provokes no Opportunity Attacks, so it goes into that budget too.
+    if (outcome.movement_no_opportunity_attacks) {
+      actor.flags = { ...actor.flags, no_oa_move_ft: (actor.flags.no_oa_move_ft ?? 0) + outcome.movement_ft };
+    }
     saveCombatant(db, actor);
     data.movement_left = actor.movement_left;
   }
@@ -497,6 +502,7 @@ async function runFeatureActionCall(
       tool: 'use_action',
       ...(forced.conditions?.length ? { against: forced.conditions } : {}),
     });
+    extendRage(db, encounter, actor, who);
     log.push(
       logCombat(db, encounter, {
         actor_id: actor.id,
@@ -700,6 +706,7 @@ async function runDeflectRedirect(
   const expr = `2d${resourceMax(sheet, 'martial_arts_die')}${signed(sheetAbilityMod(sheet, 'dex'))}`;
   const log: CombatLogEntry[] = [spendFeatureCost(db, encounter, actor, sheet, cost, 'Deflect Attacks')];
   const save = await rollSave(db, encounter, target, 'dex', dc, { roll: input.roll, tool: 'use_action' });
+  extendRage(db, encounter, actor, target);
   let damage: DamageResult | null = null;
   if (!save.success) {
     const rolled = rollDamage(expr, false);
@@ -1897,6 +1904,7 @@ async function runGenericUseAction(
         ...(plan?.save_disadvantage.has(target.id) ? { advantage: 'disadvantage' as Advantage } : {}),
         ...(ongoing?.kind === 'condition' ? { against: [ongoing.name.toLowerCase()] } : {}),
       });
+      extendRage(db, encounter, actor, target);
       log.push(
         logCombat(db, encounter, {
           actor_id: actor.id,
@@ -2015,6 +2023,7 @@ async function runGenericUseAction(
         advantage: attackContext.advantage,
       };
       spendSapVex(db, actor, target);
+      extendRage(db, encounter, actor, target);
       log.push(
         logCombat(db, encounter, {
           actor_id: actor.id,

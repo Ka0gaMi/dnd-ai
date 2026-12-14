@@ -491,7 +491,13 @@ function ridersOf(entry: Compiled['clauses'][number], feature: SheetFeature, ctx
         riders.push({ kind: 'push', feature: name, ft: what.amount, note: `${note}.` });
         break;
       case 'move_ft':
-        riders.push({ kind: 'move', feature: name, ft: what.amount, note: `${note}.` });
+        riders.push({
+          kind: 'move',
+          feature: name,
+          ft: what.amount,
+          ...(what.no_opportunity_attacks ? { no_opportunity_attacks: true } : {}),
+          note: `${note}.`,
+        });
         break;
       case 'temp_hp': {
         const amount = what.amount ?? flatAmount(ctx.sheet, what.dice ?? 0);
@@ -680,6 +686,8 @@ function outcomeOf(
         break;
       case 'move_ft':
         outcome.movement_ft = what.amount;
+        // Movement that provokes no Opportunity Attacks goes into the same budget the SRD features fill.
+        if (what.no_opportunity_attacks) outcome.movement_no_opportunity_attacks = true;
         applied = true;
         break;
       case 'grant_inspiration':

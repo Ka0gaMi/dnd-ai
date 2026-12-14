@@ -261,6 +261,8 @@ export function d20Context(db: Db, encounter: EncounterRow, roller: Combatant, a
     if (target.flags.dodging && !isIncapacitated(target.conditions) && speedZeroBy(target.conditions).length === 0) {
       add('disadvantage', `${target.name} is dodging`);
     }
+    // Stunning Strike saved against: the next attack roll against it has Advantage, spent by spendSapVex.
+    if (target.flags.stunning_strike_saved?.advantage) add('advantage', `${target.name} shrugged off a Stunning Strike`);
   }
   if (
     ask.kind === 'save' &&

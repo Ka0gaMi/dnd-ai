@@ -24,6 +24,7 @@ import { saveBonus, type SaveResult, rollSave, rollCheck } from './d20.js';
 import { characterOf, dropCondition, mirrorCharacter } from './hp.js';
 import { endEffect, attachEffect } from './effects.js';
 import { footprintSizes, reachOf, pushToken } from './movement.js';
+import { extendRage } from './riders.js';
 
 // --- the standard actions and the Unarmed Strike options ---------------------
 
@@ -182,6 +183,7 @@ async function grappleOrShove(
     roll: input.rolls?.[String(target.id)],
     tool: 'use_action',
   });
+  extendRage(db, encounter, actor, target);
   const log: CombatLogEntry[] = [];
   const data: StandardActionData = { target_id: target.id, dc, save, ...(ruling ? { ruling } : {}) };
 
@@ -279,8 +281,8 @@ export async function standardAction(
 
   switch (id) {
     case 'dash': {
-      // Steady Aim holds the Speed at 0 to the end of the turn, so a Dash after it buys nothing.
-      const gained = actor.flags.steadied ? 0 : actor.speed;
+      // Steady Aim holds the Speed at 0 to the end of the turn, so a Dash after it buys nothing; a saved Stunning Strike halves it.
+      const gained = actor.flags.steadied ? 0 : actor.flags.stunning_strike_saved ? Math.floor(actor.speed / 2) : actor.speed;
       actor.movement_left += gained;
       actor.flags = { ...actor.flags, dashed: true };
       data = { movement_left: actor.movement_left };

@@ -1,5 +1,5 @@
 // Combat engine: hit, miss and damage riders and the reactions that mitigate a hit.
-import { setTempHp as setPcTempHp, useSpellSlot } from '../core/character.js';
+import { setTempHp as setPcTempHp, spendHitPointDie, useSpellSlot } from '../core/character.js';
 import type { Db } from '../db/connection.js';
 import {
   bardicDie,
@@ -16,6 +16,7 @@ import { combatSheet, sheetAbilityMod, type CombatSheet } from './sheet.js';
 import { isIncapacitated } from './conditions.js';
 import { GIANT_ANCESTRY, STORMS_THUNDER_FT } from './species-traits.js';
 import {
+  activeCombatant,
   getCombatant,
   listCombatants,
   listEffects,
@@ -26,11 +27,11 @@ import {
   type EncounterRow,
   type Effect,
 } from './state.js';
-import { partyHp, sheetOf, immuneTo } from './engine-core.js';
+import { partyHp, sheetOf, immuneTo, signed } from './engine-core.js';
 import { spendFeatureCost } from './resources.js';
 import { criticalExpr, rollDamage } from './damage-math.js';
 import { askPlayer, rollSave } from './d20.js';
-import { mirrorCharacter, isDowned, damageCombatant } from './hp.js';
+import { mirrorCharacter, isDowned, damageCombatant, healCombatant } from './hp.js';
 import { afterDamage, type EffectInput, endEffect, attachEffect } from './effects.js';
 import { droppedToZero, afterKill } from './outcome.js';
 import { pushToken } from './movement.js';
@@ -427,7 +428,19 @@ export async function applyHitRiders(
     if (rider.kind === 'save') {
       const immune = immuneTo(db, encounter, target, rider.condition);
       const save = await rollSave(db, encounter, target, rider.ability, rider.dc, { tool: 'attack', against: [rider.condition] });
+      extendRage(db, encounter, attacker, target);
       applied.push({ feature: rider.feature, save, condition: rider.condition, applied: !save.success && !immune });
+      // What a successful save still leaves: Stunning Strike's halved Speed and the Advantage against it.
+      if (save.success && !immune && rider.on_success_flags) {
+        const on = getCombatant(db, encounter.id, target.id);
+        if (rider.on_success_flags.stunning_strike_saved && !on.flags.stunning_strike_saved) {
+          on.movement_left = Math.max(0, on.movement_left - (on.speed - Math.floor(on.speed / 2)));
+        }
+        on.flags = { ...on.flags, ...rider.on_success_flags };
+        saveCombatant(db, on);
+        target.flags = on.flags;
+        target.movement_left = on.movement_left;
+      }
       if (save.success || immune) {
         log.push(
           logCombat(db, encounter, {
@@ -537,8 +550,52 @@ export async function applyHitRiders(
       );
       continue;
     }
+    if (rider.kind === 'save_push') {
+      const save = await rollSave(db, encounter, target, rider.ability, rider.dc, { tool: 'attack' });
+      extendRage(db, encounter, attacker, target);
+      const moved = save.success ? 0 : pushToken(db, encounter, attacker, target, rider.ft);
+      applied.push({ feature: rider.feature, save, applied: !save.success, pushed_ft: moved });
+      const rolled = `${rider.ability.toUpperCase()} save ${save.total} vs DC ${rider.dc}`;
+      log.push(
+        logCombat(db, encounter, {
+          actor_id: attacker.id,
+          target_id: target.id,
+          kind: 'feature_save',
+          payload: { feature: rider.feature, save, applied: !save.success, pushed_ft: moved },
+          text: save.success
+            ? `${target.name} holds its ground against ${rider.feature} (${rolled}).`
+            : `${rider.note} ${target.name} fails (${rolled}) and lands at (${target.x},${target.y}), ${moved} ft away.`,
+        }),
+      );
+      continue;
+    }
+    if (rider.kind === 'hit_die_heal') {
+      if (!attacker.character_id) continue;
+      const spent = spendHitPointDie(db, { campaign_id: encounter.campaign_id, character_id: attacker.character_id });
+      const rolled = rollDamage(`1${spent.die}`, false);
+      const con = sheetAbilityMod(sheet, 'con');
+      const healed = Math.max(1, rolled.total + con);
+      healCombatant(db, encounter, attacker, healed);
+      applied.push({ feature: rider.feature, roll: rolled.total, healed, hit_dice_left: spent.left });
+      log.push(
+        logCombat(db, encounter, {
+          actor_id: attacker.id,
+          target_id: attacker.id,
+          kind: 'heal',
+          payload: { feature: rider.feature, amount: healed, hit_die: spent.die, hit_dice_left: spent.left },
+          text: `${rider.note} ${attacker.name} regains ${healed} HP (${rolled.output} ${signed(con)} CON${
+            rolled.total + con < 1 ? ', at least 1' : ''
+          }; ${spent.left} Hit Point Dice left)${partyHp(attacker, ` - ${attacker.hp_current}/${attacker.hp_max} HP`)}.`,
+        }),
+      );
+      continue;
+    }
     if (rider.kind === 'move') {
       attacker.movement_left += rider.ft;
+      // Forceful Blow, Withdraw and Remarkable Athlete: this much of it provokes no opportunity attacks.
+      if (rider.no_opportunity_attacks && rider.ft > 0) {
+        attacker.flags = { ...attacker.flags, no_oa_move_ft: (attacker.flags.no_oa_move_ft ?? 0) + rider.ft };
+      }
       saveCombatant(db, attacker);
       applied.push({ feature: rider.feature, movement_ft: rider.ft });
       log.push(
@@ -781,12 +838,19 @@ export function cuttingWordsOffers(db: Db, encounter: EncounterRow, attacker: Co
   return out;
 }
 
-/** Rage lasts until the end of your next turn, and attacking or forcing a save pushes that out again. */
-export function extendRage(db: Db, encounter: EncounterRow, actor: Combatant): void {
-  const raging = actor.flags.raging;
+/**
+ * Rage lasts until the end of your next turn: an attack roll against an enemy, or a save forced on one, pushes
+ * that out again, and only on the Barbarian's own turn (owner's ruling, 2026-12-14).
+ */
+export function extendRage(db: Db, encounter: EncounterRow, actor: Combatant, against: Combatant): void {
+  if (!actor.flags.raging || against.team === actor.team) return;
+  if (activeCombatant(listCombatants(db, encounter.id), encounter.turn_index)?.id !== actor.id) return;
+  const fresh = getCombatant(db, encounter.id, actor.id);
+  const raging = fresh.flags.raging;
   if (!raging || raging.extended_round >= encounter.round) return;
-  actor.flags = { ...actor.flags, raging: { ...raging, extended_round: encounter.round } };
-  saveCombatant(db, actor);
+  fresh.flags = { ...fresh.flags, raging: { ...raging, extended_round: encounter.round } };
+  saveCombatant(db, fresh);
+  actor.flags = { ...actor.flags, raging: fresh.flags.raging };
 }
 
 /** Hunter's Mark: the spell rides on every weapon hit its caster lands on the marked creature. */
