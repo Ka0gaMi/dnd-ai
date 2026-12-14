@@ -11,13 +11,13 @@ const ROLL_BUTTON = 'section.prompt .buttons button.go:not([disabled])';
 export const DECISION_ACCEPT = 'section.decision .buttons button.go:not([disabled])';
 
 /** Only the built app renders this once a campaign is open; without web/dist the server answers a bare "Not found". */
-export const APP_SELECTOR = 'main.triptych';
+export const APP_SELECTOR = 'main.stage';
 
 const VIEWPORT = { width: 1400, height: 900 };
-/** Keeps one runaway column from making a giant image. */
+/** Keeps one runaway pane from making a giant image. */
 const MAX_SHOT_HEIGHT = 5000;
-// The wide layout scrolls inside each column rather than the page, so a shot needs the viewport as tall as the tallest column.
-const TALLEST_COLUMN = `Math.ceil(Math.max(0, ...Array.from(document.querySelectorAll('.column'), (c) => c.getBoundingClientRect().top + c.scrollHeight)))`;
+// The desk scrolls inside its rail, stage and drawer rather than the page, so a shot needs the viewport as tall as the tallest of them.
+const TALLEST_COLUMN = `Math.ceil(Math.max(0, ...Array.from(document.querySelectorAll('.scroll'), (c) => c.getBoundingClientRect().top + c.scrollHeight)))`;
 
 export const screenshotName = (n: number, label: string): string =>
   `${String(n).padStart(2, '0')}-${label.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'shot'}.png`;

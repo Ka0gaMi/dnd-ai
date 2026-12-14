@@ -2,6 +2,7 @@ import { battle } from './battle';
 import { campaigns } from './campaigns';
 import { character } from './character';
 import { decision } from './decision';
+import { desk } from './desk';
 import { entity } from './entity';
 import { journal } from './journal';
 import { levelUp } from './levelUp';
@@ -12,9 +13,10 @@ import { roll } from './roll';
 import { settings } from './settings';
 import { shell } from './shell';
 import { story } from './story';
+import { topBar } from './topBar';
 
 /** The English table: one entry per area, each from its own file. */
-export const en = { shell, battle, campaigns, character, decision, entity, journal, levelUp, newStory, playProfile, region, roll, settings, story };
+export const en = { shell, desk, topBar, battle, campaigns, character, decision, entity, journal, levelUp, newStory, playProfile, region, roll, settings, story };
 
 /** The shape every language's table must match, so a second table is checked key for key. */
 export type Strings = typeof en;
