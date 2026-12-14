@@ -475,7 +475,6 @@ export interface FeaturePassive {
   resistances?: string[];
   /** Conditions the feature keeps off its holder. */
   condition_immunities?: string[];
-  note?: string;
 }
 
 export interface FeatureHandler {

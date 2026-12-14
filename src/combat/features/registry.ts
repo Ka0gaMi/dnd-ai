@@ -31,7 +31,6 @@ import {
   type KillAsk,
   type ReactionOffer,
   type FeatureOutcome,
-  type FeaturePassive,
   type FeatureHandler,
   actionsOf,
 } from './types.js';
@@ -41,7 +40,6 @@ import {
   type ResourceState,
   mod,
   featureDc,
-  wearingArmor,
   sneakAttackWeapon,
   AURA_FT,
   INCAPACITATING,
@@ -126,19 +124,6 @@ const hasEngineHook = (handler: FeatureHandler): boolean => Object.values(handle
 /** The held features the engine may act on: everything but the ones that are nothing but a note to the DM. */
 export const liveFeatures = (sheet: CombatSheet): HeldFeature[] =>
   heldFeatures(sheet).filter((held) => !held.handler.dm_applied || hasEngineHook(held.handler));
-
-/** The Fighting Style feat already carries its number on the sheet; this says so where it is read. */
-export function fightingStylePassive(sheet: CombatSheet): FeaturePassive | null {
-  const style = sheet.features.find((f) => f.mechanics?.fighting_style)?.mechanics;
-  if (!style) return null;
-  if (style.ac_bonus && wearingArmor(sheet)) {
-    return { note: `Fighting Style (${style.fighting_style}): +${style.ac_bonus} AC while armoured.` };
-  }
-  if (style.ranged_attack_bonus) {
-    return { note: `Fighting Style (${style.fighting_style}): +${style.ranged_attack_bonus} on ranged weapon attack rolls.` };
-  }
-  return { note: `Fighting Style: ${style.fighting_style}.` };
-}
 
 /** Sneak Attack: once a turn, on a Finesse or ranged hit, with Advantage or an ally crowding the target. */
 export function sneakAttackRiders(ask: HitAsk): HitRider[] {

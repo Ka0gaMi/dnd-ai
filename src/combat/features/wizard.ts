@@ -16,45 +16,31 @@ export const WIZARD: FeatureHandler[] = [
     name: 'Ritual Adept',
     class: 'wizard',
     level: 1,
-    dm_applied: 'Casting a spell as a Ritual is its own casting mode, which R8 brings with the long casting times.',
+    dm_applied: 'Casting a spell as a Ritual is its own casting mode, which the spell path (A8b) brings with the long casting times.',
   },
   {
     index: 'wizard-arcane-recovery',
     name: 'Arcane Recovery',
     class: 'wizard',
     level: 1,
-    passive: (sheet) => ({
-      note: `Arcane Recovery: a short rest recovers slots adding up to ${Math.ceil(
-        sheet.level / 2,
-      )} levels, none of them level 6+, once per long rest - rest {kind: "short", arcane_recovery: true}.`,
-    }),
   },
   {
     index: 'wizard-scholar',
     name: 'Scholar',
     class: 'wizard',
     level: 2,
-    passive: (sheet) => ({
-      note: `Scholar: Expertise in ${chosenOptions(sheet, 'Scholar').join(', ') || 'one field of study'}, already doubled on the sheet.`,
-    }),
   },
   {
     index: 'wizard-memorize-spell',
     name: 'Memorize Spell',
     class: 'wizard',
     level: 5,
-    passive: () => ({
-      note: 'Memorize Spell: a short rest swaps one prepared level 1+ spell for another from the spellbook - rest {kind: "short", memorize_spell: {replace, with}}.',
-    }),
   },
   {
     index: 'evoker-evocation-savant',
     name: 'Evocation Savant',
     class: 'wizard',
     level: 3,
-    passive: () => ({
-      note: 'Evocation Savant: the free Evocation spells go into the spellbook at level-up; copy them with learn_spell.',
-    }),
   },
   {
     index: 'evoker-potent-cantrip',
@@ -104,11 +90,6 @@ export const WIZARD: FeatureHandler[] = [
     name: 'Spell Mastery',
     class: 'wizard',
     level: 18,
-    passive: (sheet) => ({
-      note: `Spell Mastery: ${
-        chosenOptions(sheet, 'Spell Mastery').join(' and ') || 'the level 1 and level 2 spell you chose'
-      } are always prepared and cast at their lowest level for no slot - use_action {spell, free_cast: "spell_mastery"}.`,
-    }),
   },
   epicBoon('wizard'),
   {
@@ -123,11 +104,6 @@ export const WIZARD: FeatureHandler[] = [
         per: 'short' as const,
         max: 1,
       })),
-    passive: (sheet) => ({
-      note: `Signature Spells: ${
-        chosenOptions(sheet, 'Signature Spells').join(' and ') || 'the two level 3 spells you chose'
-      } are always prepared, and each is cast once at level 3 with no slot before a rest - use_action {spell, free_cast: "signature_spell"}.`,
-    }),
   },
   {
     index: 'evoker-overchannel',
@@ -135,9 +111,6 @@ export const WIZARD: FeatureHandler[] = [
     class: 'wizard',
     level: 14,
     resource: { key: 'overchannel', label: 'Overchannel (uses since a long rest)', per: 'long', max: () => OVERCHANNEL_USES },
-    passive: () => ({
-      note: `Overchannel: use_action {spell, slot_level, overchannel: true} on a damaging Wizard spell of slot level 1 to 5 deals maximum damage. The first use each long rest is free; every one after it costs you 2d12 Necrotic damage per slot level, and a d12 more per level each time, which no Resistance or Immunity softens.`,
-    }),
   },
   {
     index: 'evoker-empowered-evocation',

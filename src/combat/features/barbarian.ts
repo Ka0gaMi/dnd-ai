@@ -5,9 +5,7 @@ import type { CombatSheet } from '../sheet.js';
 import type { HitRider, FeatureHandler } from './types.js';
 import {
   resourceMax,
-  mod,
   featureDc,
-  wearingArmor,
   heavyArmor,
   FIVE_FT,
   INCAPACITATING,
@@ -60,9 +58,6 @@ export const BARBARIAN: FeatureHandler[] = [
         ...(notes.length ? { notes } : {}),
       };
     },
-    passive: (sheet) => ({
-      note: `Rage: Resistance to bludgeoning, piercing and slashing while it is running, and +${resourceMax(sheet, 'rage_damage')} damage on Strength attacks.`,
-    }),
     beforeCheck: (ask) =>
       isRaging(ask.actor) && ask.ability === 'str' ? [{ advantage: 'advantage', note: `${ask.actor.name} is raging` }] : [],
     beforeSave: (ask) =>
@@ -87,10 +82,6 @@ export const BARBARIAN: FeatureHandler[] = [
     name: 'Unarmored Defense',
     class: 'barbarian',
     level: 1,
-    passive: (sheet) =>
-      wearingArmor(sheet)
-        ? null
-        : { note: `Unarmored Defense: 10 + DEX + CON (+${mod(sheet, 'con')} from CON) while you wear no armour.` },
   },
   {
     index: 'barbarian-danger-sense',
@@ -150,7 +141,6 @@ export const BARBARIAN: FeatureHandler[] = [
     name: 'Fast Movement',
     class: 'barbarian',
     level: 5,
-    passive: (sheet) => (heavyArmor(sheet) ? null : { note: 'Fast Movement: +10 ft out of heavy armour.' }),
   },
   {
     index: 'berserker-mindless-rage',
@@ -159,7 +149,6 @@ export const BARBARIAN: FeatureHandler[] = [
     level: 6,
     passive: () => ({
       condition_immunities: ['charmed', 'frightened'],
-      note: 'Mindless Rage: immune to Charmed and Frightened while the Rage is running.',
     }),
   },
   {
@@ -248,9 +237,6 @@ export const BARBARIAN: FeatureHandler[] = [
     class: 'barbarian',
     level: 11,
     // Applied where the damage lands: dropping to 0 in a Rage buys a DC 10 CON save to stay up.
-    passive: (sheet) => ({
-      note: `Relentless Rage: dropping to 0 hit points while raging buys a Constitution save - DC 10, and 5 more for each attempt since the last short or long rest, a failed save among them - to stand back up on ${sheet.level * 2} hit points instead.`,
-    }),
   },
   {
     index: 'barbarian-improved-brutal-strike-1',
@@ -258,9 +244,6 @@ export const BARBARIAN: FeatureHandler[] = [
     class: 'barbarian',
     level: 13,
     // Applied by Brutal Strike: Staggering and Sundering join the effects attack {brutal_strike} takes.
-    passive: () => ({
-      note: 'Improved Brutal Strike: attack {brutal_strike: "staggering"} leaves the target with Disadvantage on its next save, and "sundering" puts +5 on the next attack roll another creature makes against it.',
-    }),
   },
   {
     index: 'berserker-intimidating-presence',
@@ -341,9 +324,6 @@ export const BARBARIAN: FeatureHandler[] = [
         text: `${ask.actor.name} takes Persistent Rage: every expended use of Rage comes back.`,
       };
     },
-    passive: () => ({
-      note: 'Persistent Rage: your Rage runs its full ten minutes without being extended and ends only if you fall Unconscious, and once per long rest you may take back every expended Rage - offered when you roll Initiative, with use_action {action_name: "persistent_rage_regain"}, until your first turn of the fight ends.',
-    }),
   },
   {
     index: 'barbarian-improved-brutal-strike-2',
@@ -351,7 +331,6 @@ export const BARBARIAN: FeatureHandler[] = [
     class: 'barbarian',
     level: 17,
     // Applied by Brutal Strike: 2d10, and two effects on one swing.
-    passive: () => ({ note: 'Improved Brutal Strike: Brutal Strike deals 2d10 and carries two different effects at once.' }),
   },
   {
     index: 'barbarian-indomitable-might',
@@ -359,11 +338,6 @@ export const BARBARIAN: FeatureHandler[] = [
     class: 'barbarian',
     level: 18,
     // Applied where the d20 is read: a Strength total below the Strength score is raised to it.
-    passive: (sheet) => ({
-      note: `Indomitable Might: a Strength check or Strength save that totals less than ${
-        sheet.abilities.str?.score ?? 10
-      } counts as ${sheet.abilities.str?.score ?? 10} instead.`,
-    }),
   },
   epicBoon('barbarian'),
   {
@@ -371,11 +345,6 @@ export const BARBARIAN: FeatureHandler[] = [
     name: 'Primal Champion',
     class: 'barbarian',
     level: 20,
-    passive: (sheet) => ({
-      note: `Primal Champion: Strength ${sheet.abilities.str?.score ?? 10} and Constitution ${
-        sheet.abilities.con?.score ?? 10
-      }, each raised 4 by the feature itself when level 20 arrived.`,
-    }),
   },
   {
     index: 'berserker-retaliation',

@@ -1,7 +1,7 @@
 // The Bard features as engine mechanics; registry.ts files this array in FEATURES.
 import { distanceBetween } from '../grid.js';
 import type { FeatureHandler } from './types.js';
-import { resourceRow, chosenOptions, halfProficiency, bardicDie, spentOf, epicBoon } from './shared.js';
+import { resourceRow, halfProficiency, bardicDie, spentOf, epicBoon } from './shared.js';
 import { leftOf } from './registry.js';
 
 // --- Bard ---------------------------------------------------------------------
@@ -58,7 +58,6 @@ export const BARD: FeatureHandler[] = [
     name: 'Expertise',
     class: 'bard',
     level: 2,
-    passive: () => ({ note: 'Expertise: the chosen skills already carry double the proficiency bonus on the sheet.' }),
   },
   {
     index: 'bard-jack-of-all-trades',
@@ -69,11 +68,6 @@ export const BARD: FeatureHandler[] = [
       ask.proficient
         ? null
         : { bonus: halfProficiency(ask.sheet), note: `Jack of All Trades: +${halfProficiency(ask.sheet)}` },
-    passive: (sheet) => ({
-      note: `Jack of All Trades: +${halfProficiency(
-        sheet,
-      )} on every ability check that carries no proficiency bonus, Initiative included.`,
-    }),
   },
   {
     index: 'bard-font-of-inspiration',
@@ -110,27 +104,19 @@ export const BARD: FeatureHandler[] = [
     class: 'bard',
     level: 7,
     dm_applied:
-      'It rerolls a saving throw the engine has already resolved, and there is no reroll seam on a finished save - the same reason Indomitable is left to the DM.',
+      "It rerolls another creature's failed saving throw as a Reaction, and the window that lets one creature answer another's finished roll arrives with the table side of auto-turns (A4b).",
   },
   {
     index: 'bard-magical-secrets',
     name: 'Magical Secrets',
     class: 'bard',
     level: 10,
-    passive: () => ({
-      note: 'Magical Secrets: new prepared spells may be taken from the Cleric, Druid and Wizard lists as well, which level_up offers.',
-    }),
   },
   {
     index: 'lore-bonus-proficiencies',
     name: 'Bonus Proficiencies',
     class: 'bard',
     level: 3,
-    passive: (sheet) => ({
-      note: `Bonus Proficiencies: ${
-        chosenOptions(sheet, 'Bonus Proficiencies').join(', ') || 'three skills'
-      } are already proficient on the sheet.`,
-    }),
   },
   {
     index: 'lore-cutting-words',
@@ -231,19 +217,11 @@ export const BARD: FeatureHandler[] = [
         },
       ];
     },
-    passive: () => ({
-      note: `Words of Creation: ${WORDS_OF_CREATION.join(' and ')} are always prepared, and either may take a second creature within 10 ft of the first (twin_target).`,
-    }),
   },
   {
     index: 'lore-magical-discoveries',
     name: 'Magical Discoveries',
     class: 'bard',
     level: 6,
-    passive: (sheet) => ({
-      note: `Magical Discoveries: ${
-        chosenOptions(sheet, 'Magical Discoveries').join(' and ') || 'two spells from the Cleric, Druid or Wizard list'
-      } are always prepared.`,
-    }),
   },
 ];

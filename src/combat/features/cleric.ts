@@ -34,15 +34,6 @@ export const CLERIC: FeatureHandler[] = [
       const bonus = Math.max(1, mod(ask.sheet, 'wis'));
       return { bonus, note: `Divine Order (Thaumaturge): +${bonus}` };
     },
-    passive: (sheet) =>
-      chose(sheet, 'Divine Order', 'Protector')
-        ? { note: 'Divine Order (Protector): Martial weapons and Heavy armour training, both already on the sheet.' }
-        : {
-            note: `Divine Order (Thaumaturge): +${Math.max(
-              1,
-              mod(sheet, 'wis'),
-            )} on Intelligence (Arcana) and Intelligence (Religion) checks. The extra Cleric cantrip has no column in the level table, so it is yours to hand over.`,
-          },
   },
   {
     index: 'cleric-channel-divinity',
@@ -197,11 +188,6 @@ export const CLERIC: FeatureHandler[] = [
         },
       ];
     },
-    passive: (sheet) => ({
-      note: chose(sheet, 'Blessed Strikes', 'Potent Spellcasting')
-        ? `Blessed Strikes (Potent Spellcasting): +${mod(sheet, 'wis')} damage on every Cleric cantrip.`
-        : 'Blessed Strikes (Divine Strike): 1d8 extra Radiant damage on one weapon hit each turn.',
-    }),
   },
   {
     index: 'cleric-divine-intervention',
@@ -209,9 +195,6 @@ export const CLERIC: FeatureHandler[] = [
     class: 'cleric',
     level: 10,
     resource: { key: 'divine_intervention', label: 'Divine Intervention', per: 'long', max: () => 1 },
-    passive: () => ({
-      note: 'Divine Intervention: once per long rest, cast any Cleric spell of level 5 or lower with no slot and no Material components - use_action {spell, free_cast: "divine_intervention"}.',
-    }),
   },
   {
     index: 'cleric-improved-blessed-strikes',
@@ -235,10 +218,6 @@ export const CLERIC: FeatureHandler[] = [
         },
       ];
     },
-    passive: (sheet) =>
-      chose(sheet, 'Blessed Strikes', 'Potent Spellcasting')
-        ? { note: `Improved Blessed Strikes: a Cleric cantrip that deals damage also grants ${Math.max(0, mod(sheet, 'wis') * 2)} temporary hit points.` }
-        : { note: 'Improved Blessed Strikes: Divine Strike deals 2d8.' },
   },
   epicBoon('cleric'),
   {
@@ -246,16 +225,12 @@ export const CLERIC: FeatureHandler[] = [
     name: 'Greater Divine Intervention',
     class: 'cleric',
     level: 20,
-    passive: () => ({
-      note: 'Greater Divine Intervention: Divine Intervention may call for Wish - use_action {spell: "Wish", free_cast: "divine_intervention"}. It then takes 2d4 long rests to come back, which is yours to count.',
-    }),
   },
   {
     index: 'life-domain-spells',
     name: 'Life Domain Spells',
     class: 'cleric',
     level: 3,
-    passive: () => ({ note: 'Life Domain Spells: the domain spells are always prepared, and sit on the spell list already.' }),
   },
   {
     index: 'life-disciple-of-life',
@@ -319,9 +294,6 @@ export const CLERIC: FeatureHandler[] = [
     class: 'cleric',
     level: 17,
     // Applied where the healing dice are rolled: each die comes up at its highest face instead.
-    passive: () => ({
-      note: 'Supreme Healing: the dice of your healing spells and of your Channel Divinity are not rolled - each counts as its highest number.',
-    }),
   },
   {
     index: 'life-blessed-healer',

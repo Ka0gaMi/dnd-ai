@@ -10,7 +10,6 @@ import {
   mod,
   MINUTE_ROUNDS,
   chosenOptions,
-  heldMetamagic,
   innateSorcery,
   onClassList,
   epicBoon,
@@ -142,11 +141,6 @@ export const SORCERER: FeatureHandler[] = [
     name: 'Metamagic',
     class: 'sorcerer',
     level: 2,
-    passive: (sheet) => ({
-      note: `Metamagic: ${heldMetamagic(sheet)
-        .map((name) => `${name} (${metamagicCost(name)})`)
-        .join(', ')} - named on the cast with use_action {spell, metamagic: [...]}, one option a spell unless it says otherwise.`,
-    }),
     beforeCast: (ask) => {
       const out: CastModifier[] = [];
       for (const name of ask.options.metamagic) {
@@ -279,11 +273,6 @@ export const SORCERER: FeatureHandler[] = [
     class: 'sorcerer',
     level: 5,
     resource: { key: 'sorcerous_restoration', label: 'Sorcerous Restoration', per: 'long', max: () => 1 },
-    passive: (sheet) => ({
-      note: `Sorcerous Restoration: a short rest gives back up to ${Math.floor(
-        sheet.level / 2,
-      )} Sorcery Points, once per long rest - rest {kind: "short", sorcerous_restoration: true}.`,
-    }),
   },
   {
     index: 'sorcerer-sorcery-incarnate',
@@ -291,28 +280,18 @@ export const SORCERER: FeatureHandler[] = [
     class: 'sorcerer',
     level: 7,
     // Applied by Innate Sorcery (2 Sorcery Points once the uses are gone) and by the Metamagic count.
-    passive: () => ({
-      note: 'Sorcery Incarnate: Innate Sorcery may be bought for 2 Sorcery Points, and two Metamagic options ride on each spell while it runs.',
-    }),
   },
   {
     index: 'draconic-sorcery-draconic-resilience',
     name: 'Draconic Resilience',
     class: 'sorcerer',
     level: 3,
-    passive: (sheet) => ({
-      note: `Draconic Resilience: +1 hit point per Sorcerer level, and out of armour your base Armor Class is 10 + DEX + CHA (+${mod(
-        sheet,
-        'cha',
-      )} from CHA).`,
-    }),
   },
   {
     index: 'draconic-sorcery-draconic-spells',
     name: 'Draconic Spells',
     class: 'sorcerer',
     level: 3,
-    passive: () => ({ note: 'Draconic Spells: the listed spells are always prepared, and sit on the spell list already.' }),
   },
   {
     index: 'draconic-sorcery-elemental-affinity',
@@ -323,9 +302,6 @@ export const SORCERER: FeatureHandler[] = [
       const type = chosenOptions(sheet, 'Elemental Affinity')[0]?.toLowerCase();
       return {
         ...(type ? { resistances: [type] } : {}),
-        note: type
-          ? `Elemental Affinity: Resistance to ${type}, and +${mod(sheet, 'cha')} on one damage roll of a spell that deals it.`
-          : 'Elemental Affinity: choose Acid, Cold, Fire, Lightning or Poison; the Resistance and the damage follow that choice.',
       };
     },
     onSpellDamage: (ask) => {
@@ -353,7 +329,7 @@ export const SORCERER: FeatureHandler[] = [
     name: 'Dragon Wings',
     class: 'sorcerer',
     level: 14,
-    dm_applied: 'A Fly Speed of 60 ft for an hour needs the movement modes R9 brings; nothing in the engine flies yet.',
+    dm_applied: 'A Fly Speed of 60 ft for an hour needs the movement modes that height and movement (A13) brings; nothing in the engine flies yet.',
   },
   {
     index: 'draconic-sorcery-dragon-companion',
@@ -370,9 +346,6 @@ export const SORCERER: FeatureHandler[] = [
     class: 'sorcerer',
     level: 20,
     // Applied where a casting is planned: the first Metamagic option of the turn costs no Sorcery Points.
-    passive: () => ({
-      note: 'Arcane Apotheosis: while Innate Sorcery runs, one Metamagic option on each of your turns costs no Sorcery Points.',
-    }),
   },
 ];
 
