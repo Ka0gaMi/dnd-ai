@@ -25,6 +25,8 @@
     status,
     error,
     settingsOpen = false,
+    dockCount = 0,
+    onbell = () => undefined,
     onsettings,
     onswitch,
     onnew,
@@ -34,6 +36,10 @@
     error: string | null;
     /** The settings page is on the stage, so the gear reads as pressed. */
     settingsOpen?: boolean;
+    /** How many cards wait in the dock; the bell shows it beside the status. */
+    dockCount?: number;
+    /** The bell was chosen: bring the dock's first card into view. */
+    onbell?: () => void;
     onsettings: () => void;
     onswitch: () => void;
     onnew: () => void;
@@ -205,6 +211,10 @@
     <span class="dot {status}" role="img" aria-label={statusWord}></span>
     {@render fold(FOLD_STEPS.statusLabel, measuring, statusFull, nothing)}
   </span>
+  <button type="button" class="bell" class:ringing={dockCount > 0} aria-label={words.bell(dockCount)} title={words.bell(dockCount)} onclick={onbell}>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z" /><path d="M10 20a2 2 0 0 0 4 0" /></svg>
+    {#if dockCount > 0}<span class="bell-count num" aria-hidden="true">{dockCount}</span>{/if}
+  </button>
   <button type="button" class="gear" aria-label={words.settings} title={words.settings} aria-pressed={settingsOpen} onclick={onsettings}>
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <circle cx="12" cy="12" r="3" />
@@ -396,6 +406,7 @@
   }
 
   .weather-icon svg,
+  .bell svg,
   .gear svg {
     width: 18px;
     height: 18px;
@@ -443,6 +454,7 @@
     border-color: var(--bad);
   }
 
+  .bell,
   .gear {
     flex: none;
     display: grid;
@@ -456,11 +468,35 @@
     color: var(--ink-2);
   }
 
+  .bell:hover,
   .gear:hover,
   .gear[aria-pressed='true'] {
     border-color: var(--line);
     background: var(--surface-2);
     color: var(--ink);
+  }
+
+  /* With cards waiting the bell takes the accent and a count beside it; at zero it is plain. */
+  .bell {
+    position: relative;
+  }
+
+  .bell.ringing {
+    color: var(--accent);
+  }
+
+  .bell-count {
+    position: absolute;
+    top: 1px;
+    right: 0;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 0.25rem;
+    border-radius: 9px;
+    background: var(--accent);
+    color: var(--on-accent);
+    font: 600 0.66rem/17px var(--font-num);
+    text-align: center;
   }
 
   .menu,

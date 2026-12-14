@@ -49,6 +49,7 @@ export const desk = {
   },
   dock: {
     label: 'Waiting for your answer',
+    behind: 'Also waiting',
   },
   chronicle: {
     title: 'Chronicle',

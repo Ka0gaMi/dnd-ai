@@ -23,6 +23,7 @@
   import WorldPanel from './components/WorldPanel.svelte';
   import { getCampaigns, getGlossary, getPortraitStatus, getRolls } from './lib/api';
   import { connectLive } from './lib/connection';
+  import { decisionTitle } from './lib/decisions.svelte';
   import { autoPickId, watchCampaigns } from './lib/picker';
   import {
     creatureName,
@@ -35,6 +36,8 @@
   import type { CampaignListItem, Combatant, GlossaryEntry } from './lib/types';
   import Chronicle from './shell/Chronicle.svelte';
   import Desk from './shell/Desk.svelte';
+  import Dock from './shell/Dock.svelte';
+  import type { DockCard } from './shell/dock';
   import Drawer from './shell/Drawer.svelte';
   import { chooseDrawerOpen, chooseDrawerTab, drawerOpen } from './shell/drawer';
   import PageView from './shell/PageView.svelte';
@@ -92,6 +95,12 @@
     route.name === 'stage' && (route.tab === 'map' || (route.tab === 'scene' && inCombat && fight === 'battle')),
   );
   const crumbs = $derived(trail(route, store.snapshot?.campaign.name ?? null, campaignId));
+  /** Every card waiting for an answer, from the two stores that hold them; the dock puts them in order. */
+  const dockCards = $derived<DockCard[]>([
+    ...store.prompts.queue.map((row) => ({ kind: 'roll', key: `roll:${row.id}`, seq: row.id, label: strings.roll.heading, what: row.purpose, enter: true })),
+    ...store.decisions.queue.map((row) => ({ kind: 'decision', key: `decision:${row.id}`, seq: row.id, label: strings.decision.kind, what: decisionTitle(row), enter: false })),
+  ]);
+  let dockView: Dock | undefined = $state();
 
   /** The server's own portrait wins; a party member's sheet or a monster's creature name fills the rest. */
   function portraitOf(combatant: Combatant): string | null {
@@ -268,6 +277,8 @@
         status={store.status}
         error={store.error}
         settingsOpen={route.name === 'settings'}
+        dockCount={dockCards.length}
+        onbell={() => dockView?.reveal()}
         onsettings={toggleSettings}
         onswitch={() => router.go(SHELF)}
         onnew={() => router.go({ name: 'new' })}
@@ -316,19 +327,26 @@
           {@render scene()}
         {/if}
         {#snippet dock()}
-          <RollPrompt
-            prompt={store.prompts}
-            cheat={store.settings.cheat_mode}
-            inspiration={store.snapshot?.pc?.inspiration === 1}
-            timeoutS={store.settings.roll_timeout_s}
-            dcDisclosure={store.settings.dc_disclosure}
-            onresolved={refreshRolls}
-          />
-          <DecisionDialog
-            decisions={store.decisions}
-            timeoutS={store.settings.roll_timeout_s}
-            onresolved={() => store.resubscribe?.()}
-          />
+          <Dock cards={dockCards} bind:this={dockView}>
+            {#snippet card(first)}
+              {#if first.kind === 'roll'}
+                <RollPrompt
+                  prompt={store.prompts}
+                  cheat={store.settings.cheat_mode}
+                  inspiration={store.snapshot?.pc?.inspiration === 1}
+                  timeoutS={store.settings.roll_timeout_s}
+                  dcDisclosure={store.settings.dc_disclosure}
+                  onresolved={refreshRolls}
+                />
+              {:else if first.kind === 'decision'}
+                <DecisionDialog
+                  decisions={store.decisions}
+                  timeoutS={store.settings.roll_timeout_s}
+                  onresolved={() => store.resubscribe?.()}
+                />
+              {/if}
+            {/snippet}
+          </Dock>
         {/snippet}
       </Stage>
     {/snippet}
