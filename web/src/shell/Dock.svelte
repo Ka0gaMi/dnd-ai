@@ -1,3 +1,10 @@
+<script module lang="ts">
+  /** The window-level key handler a dock listens with: none for a keyless dock, such as each of the gallery's. */
+  export function dockKeyHandler<T>(handler: T, keyless: boolean): T | undefined {
+    return keyless ? undefined : handler;
+  }
+</script>
+
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import CardFrame from './CardFrame.svelte';
@@ -7,10 +14,13 @@
   let {
     cards,
     card,
+    keyless = false,
   }: {
     cards: DockCard[];
     /** Draws the first card in full; the dock knows only its kind and its place. */
     card: Snippet<[DockCard]>;
+    /** Mounted without the window's Enter handler, so several docks can share one page. */
+    keyless?: boolean;
   } = $props();
 
   const words = strings.desk.dock;
@@ -56,7 +66,7 @@
   }
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window onkeydown={dockKeyHandler(onkeydown, keyless)} />
 
 {#if first}
   <div class="queue" bind:this={root}>

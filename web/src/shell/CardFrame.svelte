@@ -1,3 +1,8 @@
+<script module lang="ts">
+  /** Below this frame width, in rem, the card stacks instead of setting head, body and actions side by side. */
+  export const CARD_STACK_REM = 40;
+</script>
+
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { capActions } from './dock';
@@ -63,44 +68,51 @@
     <p class="cf-what" data-slot="what">{what}</p>
   </article>
 {:else}
-  <article class="cardf" tabindex="-1">
-    <header class="cf-head" data-slot="head">
-      <b>{kind}</b>
-      {#if asker}<span class="cf-asker">{asker}</span>{/if}
-      {#if seconds !== null}
-        <span class="cf-timer num" class:soon role="timer" aria-label={words.secondsLabel(seconds)}>{words.seconds(seconds)}</span>
+  <!-- The frame's own width decides its layout: too narrow for three columns, it stacks (see CARD_STACK_REM). -->
+  <div class="cf-frame">
+    <article class="cardf" tabindex="-1">
+      <header class="cf-head" data-slot="head">
+        <b>{kind}</b>
+        {#if asker}<span class="cf-asker">{asker}</span>{/if}
+        {#if seconds !== null}
+          <span class="cf-timer num" class:soon role="timer" aria-label={words.secondsLabel(seconds)}>{words.seconds(seconds)}</span>
+        {/if}
+      </header>
+      <div class="cf-body">
+        <p class="cf-what" data-slot="what">{what}</p>
+        {#if odds || stakes || notices}
+          <dl class="cf-slots">
+            {#if odds}<div data-slot="odds"><dt>{words.odds}</dt><dd>{@render odds()}</dd></div>{/if}
+            {#if stakes}<div data-slot="stakes"><dt>{words.stakes}</dt><dd>{@render stakes()}</dd></div>{/if}
+            {#if notices}<div data-slot="notices"><dt>{words.notices}</dt><dd>{@render notices()}</dd></div>{/if}
+          </dl>
+        {/if}
+        {#if irreversible}
+          <p class="cf-badge" data-slot="badge"><span class="chip bad">{words.irreversible}</span></p>
+        {/if}
+        {#if body}<div class="cf-more">{@render body()}</div>{/if}
+      </div>
+      {#if actions}
+        <footer class="cf-acts" data-slot="actions" {@attach capped}>
+          {@render actions()}
+          {#if enter}<span class="cf-enter kbd" aria-hidden="true">{words.enter}</span>{/if}
+        </footer>
       {/if}
-    </header>
-    <div class="cf-body">
-      <p class="cf-what" data-slot="what">{what}</p>
-      {#if odds || stakes || notices}
-        <dl class="cf-slots">
-          {#if odds}<div data-slot="odds"><dt>{words.odds}</dt><dd>{@render odds()}</dd></div>{/if}
-          {#if stakes}<div data-slot="stakes"><dt>{words.stakes}</dt><dd>{@render stakes()}</dd></div>{/if}
-          {#if notices}<div data-slot="notices"><dt>{words.notices}</dt><dd>{@render notices()}</dd></div>{/if}
-        </dl>
+      {#if why}
+        <details class="cf-why" data-slot="why">
+          <summary>{words.why}</summary>
+          <div class="cf-why-body">{@render why()}</div>
+        </details>
       {/if}
-      {#if irreversible}
-        <p class="cf-badge" data-slot="badge"><span class="chip bad">{words.irreversible}</span></p>
-      {/if}
-      {#if body}<div class="cf-more">{@render body()}</div>{/if}
-    </div>
-    {#if actions}
-      <footer class="cf-acts" data-slot="actions" {@attach capped}>
-        {@render actions()}
-        {#if enter}<span class="cf-enter kbd" aria-hidden="true">{words.enter}</span>{/if}
-      </footer>
-    {/if}
-    {#if why}
-      <details class="cf-why" data-slot="why">
-        <summary>{words.why}</summary>
-        <div class="cf-why-body">{@render why()}</div>
-      </details>
-    {/if}
-  </article>
+    </article>
+  </div>
 {/if}
 
 <style>
+  .cf-frame {
+    container: cardf / inline-size;
+  }
+
   .cardf {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
@@ -122,7 +134,9 @@
     justify-content: center;
     gap: 0.15rem;
     min-width: 104px;
+    max-width: 11rem;
     padding: 0.6rem 0.8rem;
+    overflow-wrap: anywhere;
     background: var(--accent);
     color: var(--on-accent);
     font-size: 0.8rem;
@@ -233,6 +247,51 @@
     grid-row: 1;
     align-self: start;
     margin-top: 0.4rem;
+  }
+
+  /* Narrower than 40rem (CARD_STACK_REM): head on top, then what and the slots, the actions in a wrapping row, then why. */
+  @container cardf (max-width: 40rem) {
+    .cardf {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: 'head' 'body' 'acts' 'why';
+      grid-template-rows: auto;
+    }
+
+    .cf-head {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: flex-start;
+      gap: 0.2rem 0.6rem;
+      max-width: none;
+      padding: 0.45rem 0.8rem;
+    }
+
+    .cf-acts {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      border-left: none;
+      border-top: 1px solid var(--line);
+    }
+
+    .cf-acts > :global(:not(.cf-enter)) {
+      flex-direction: row;
+      flex-wrap: wrap;
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .cf-acts :global(button) {
+      max-width: 100%;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-align: left;
+    }
+
+    .cf-enter {
+      margin-top: 0.3rem;
+    }
   }
 
   .kbd {
