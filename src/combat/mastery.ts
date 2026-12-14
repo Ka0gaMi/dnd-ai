@@ -23,6 +23,7 @@ import { type SaveResult, rollSave } from './d20.js';
 import { isDowned, damageCombatant } from './hp.js';
 import { afterDamage, killEntry, attachEffect } from './effects.js';
 import { footprintSizes, pushToken } from './movement.js';
+import { extendRage } from './riders.js';
 
 // --- 2024 weapon mastery ----------------------------------------------------
 
@@ -206,6 +207,7 @@ export async function resolveMastery(
     case 'topple': {
       const dc = 8 + input.ability_mod + profBonusOf(db, attacker);
       const save = await rollSave(db, encounter, target, 'con', dc, { tool: 'attack' });
+      extendRage(db, encounter, attacker, target);
       effect.save = save;
       if (save.success) {
         note(`${target.name} keeps its feet (CON save ${save.total} vs DC ${dc}).`, { save, prone: false });
@@ -278,6 +280,15 @@ export async function resolveMastery(
  * or a spell. Studied Attacks buys "your next attack roll against that creature", and this is it.
  */
 export function spendSapVex(db: Db, attacker: Combatant, target: Combatant): void {
+  // A saved-against Stunning Strike's Advantage goes on the next attack roll against the creature, whoever makes it.
+  if (target.flags.stunning_strike_saved?.advantage) {
+    const fresh = getCombatant(db, target.encounter_id, target.id);
+    if (fresh.flags.stunning_strike_saved) {
+      fresh.flags = { ...fresh.flags, stunning_strike_saved: { ...fresh.flags.stunning_strike_saved, advantage: false } };
+      saveCombatant(db, fresh);
+    }
+    target.flags = fresh.flags;
+  }
   const vexed = attacker.flags.vex_against?.target_id === target.id;
   const studied = attacker.flags.studied_target?.target_id === target.id;
   if (!attacker.flags.sapped_by && !vexed && !studied) return;

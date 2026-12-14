@@ -12,6 +12,7 @@ import {
   getCombatant,
   listEffects,
   logCombat,
+  releaseEffectHolds,
   requireEncounter,
   saveCombatant,
   type Combatant,
@@ -351,13 +352,25 @@ function runStabilizeCombatant(db: Db, input: { campaign_id: number; combatant_i
   });
 }
 
+/** Ends the condition effects holding this condition on a creature, and what the creature held for them; the caller saves. */
+export function endConditionEffects(db: Db, encounterId: number, holder: Combatant, condition: string): number[] {
+  const ids = (
+    db
+      .prepare("SELECT id FROM effect WHERE encounter_id = ? AND target_id = ? AND kind = 'condition' AND name = ? AND active = 1")
+      .all(encounterId, holder.id, condition) as Array<{ id: number }>
+  ).map((row) => row.id);
+  db.prepare(
+    "UPDATE effect SET active = 0 WHERE encounter_id = ? AND target_id = ? AND kind = 'condition' AND name = ?",
+  ).run(encounterId, holder.id, condition);
+  releaseEffectHolds(holder, ids);
+  return ids;
+}
+
 /** Takes one condition off a combatant and its sheet, and ends the effects that were holding it there. */
 export function dropCondition(db: Db, encounter: EncounterRow, target: Combatant, condition: string): void {
   const fresh = getCombatant(db, encounter.id, target.id);
   fresh.conditions = fresh.conditions.filter((c) => c !== condition);
-  db.prepare(
-    "UPDATE effect SET active = 0 WHERE encounter_id = ? AND target_id = ? AND kind = 'condition' AND name = ?",
-  ).run(encounter.id, fresh.id, condition);
+  const ended = endConditionEffects(db, encounter.id, fresh, condition);
   saveCombatant(db, fresh);
   const characterId = characterOf(fresh);
   if (characterId && conditionNames().includes(condition)) {
@@ -372,4 +385,5 @@ export function dropCondition(db: Db, encounter: EncounterRow, target: Combatant
     saveCombatant(db, fresh);
   }
   target.conditions = fresh.conditions;
+  releaseEffectHolds(target, ended);
 }

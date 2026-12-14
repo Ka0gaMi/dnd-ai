@@ -53,15 +53,42 @@ export interface CombatFlags {
   raging?: { extended_round: number; rounds_left: number };
   /** Reckless Attack: Advantage on Strength attacks, and Advantage on attacks against you until your next turn. */
   reckless?: boolean;
+  /** An attack roll made on this creature's own turn; Reckless Attack is decided on the first of them. */
+  attack_rolled_this_turn?: boolean;
+  /** Brutal Strike is once on a turn, spent when its roll is made, hit or miss. */
+  brutal_strike_used?: boolean;
   /** Frenzy, Sneak Attack, Stunning Strike and Colossus Slayer are each once on a turn. */
   frenzy_used?: boolean;
   sneak_attack_used?: boolean;
   stunning_strike_used?: boolean;
   colossus_slayer_used?: boolean;
-  /** Steady Aim: Advantage on the next attack this turn, bought with the turn's movement. */
+  /** Steady Aim: Advantage on the next attack roll this turn, spent by that roll, bought with the turn's movement. */
   steady_aim?: boolean;
+  /** Steady Aim: Speed 0 until this turn ends, whatever movement the turn hands out after it. */
+  steadied?: boolean;
+  /** Supreme Sneak: a Stealth Attack left this creature hidden, and the end of the turn tests its cover. */
+  supreme_sneak?: boolean;
   /** Any movement this creature made itself this turn; Steady Aim needs it clear. Forced movement is not it. */
   moved_this_turn?: boolean;
+  /** What this creature did itself on its own turn, in the order it did it: the record a turn limit and Superior Defense read. */
+  turn_done?: Array<'move' | 'action' | 'bonus'>;
+  /**
+   * Daze and Abjure Foes: on its turn it may only move, take an action or take a Bonus Action. An entry with
+   * effect_id holds while that effect's condition does; one without holds for the next turn it is armed on.
+   */
+  turn_limit?: Array<{ feature: string; effect_id?: number; condition?: string; armed?: boolean }>;
+  /** Multiattack Defense: the creatures that hit this Ranger with an attack roll this turn. */
+  multiattack_defense_from?: number[];
+  /** The movers whose paused move left this creature's reach: its out-of-turn attack on one is an opportunity attack. */
+  opportunity_against?: number[];
+  /** The movers whose paused move left this creature's reach while it was barred: no attack of its on one goes out of turn. */
+  opportunity_barred_against?: number[];
+  /** Addle or Staggering Blow: no opportunity attacks until the start of that combatant's next turn. */
+  no_opportunity_attacks?: { feature: string; until_start_of: number };
+  /** Movement that provokes no opportunity attacks, spent before the rest of movement_left; it ends with the turn. */
+  no_oa_move_ft?: number;
+  /** Stunning Strike saved against: Speed halved, and Advantage on the next attack roll against it, until by_id's turn. */
+  stunning_strike_saved?: { by_id: number; advantage: boolean };
   /** Uncanny Dodge and Deflect Attacks, declared ahead of the blow they soften. */
   uncanny_dodge_ready?: boolean;
   deflect_ready?: boolean;
@@ -337,6 +364,16 @@ export function listCombatants(db: Db, encounterId: number): Combatant[] {
   ).map(toCombatant);
 }
 
+/** This character's combatant in the campaign's active encounter, or null when no fight holds them. */
+export function activeCombatantOf(db: Db, campaignId: number, characterId: number): Combatant | null {
+  const encounter = activeEncounter(db, campaignId);
+  if (!encounter) return null;
+  const row = db.prepare('SELECT * FROM combatant WHERE encounter_id = ? AND character_id = ?').get(encounter.id, characterId) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? toCombatant(row) : null;
+}
+
 export function getCombatant(db: Db, encounterId: number, id: number): Combatant {
   const row = db.prepare('SELECT * FROM combatant WHERE id = ? AND encounter_id = ?').get(id, encounterId) as
     | Record<string, unknown>
@@ -414,6 +451,25 @@ export function setCombatantPortrait(db: Db, id: number, path: string): void {
  */
 export function setCombatantStatBlock(db: Db, id: number, block: CreatureStatBlock | null): void {
   db.prepare('UPDATE combatant SET stat_block_json = ? WHERE id = ?').run(block ? JSON.stringify(block) : null, id);
+}
+
+/**
+ * Every way an effect ends runs this on its holder: a turn limit bound to the effect (Abjure Foes) and its
+ * place on the ends-on-damage list go with it. Returns whether anything changed; the caller saves.
+ */
+export function releaseEffectHolds(holder: Combatant, effectIds: number[]): boolean {
+  const bound = (id: number | undefined): boolean => id !== undefined && effectIds.includes(id);
+  const limited = holder.flags.turn_limit?.some((one) => bound(one.effect_id)) === true;
+  const turned = holder.flags.turned?.effect_ids.some(bound) === true;
+  if (!limited && !turned) return false;
+  const kept = (holder.flags.turn_limit ?? []).filter((one) => !bound(one.effect_id));
+  const ids = (holder.flags.turned?.effect_ids ?? []).filter((id) => !bound(id));
+  holder.flags = {
+    ...holder.flags,
+    turn_limit: kept.length ? kept : undefined,
+    turned: ids.length ? { ...holder.flags.turned!, effect_ids: ids } : undefined,
+  };
+  return true;
 }
 
 export function saveCombatant(db: Db, c: Combatant): void {

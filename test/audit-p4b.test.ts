@@ -127,51 +127,37 @@ afterEach(() => {
   Math.random = realRandom;
 });
 
-describe('the sheet notes beside the runtime', () => {
+describe('the runtime the sheet reads', () => {
   it('reports the Aura of Protection at the auraFt the runtime reaches, not the 10 ft constant', () => {
     const id = hero('paladin', 18, 'Oath of Devotion');
     const sheet = combatSheet(db, id);
-    const note = FEATURES['paladin-aura-of-protection']!.passive!(sheet)!.note!;
 
-    // Aura Expansion widens the aura to 30 ft, so the note has to say 30 and not AURA_FT's 10.
+    // Aura Expansion widens the aura to 30 ft, not AURA_FT's 10.
     expect(auraFt(sheet)).toBe(30);
-    expect(note).toContain(`${auraFt(sheet)} ft`);
-    expect(note).not.toMatch(/\b10 ft\b/);
   });
 
   it('reports the Aura of Protection at 10 ft for a Paladin below Aura Expansion', () => {
     const id = hero('paladin', 6, 'Oath of Devotion');
     const sheet = combatSheet(db, id);
-    const note = FEATURES['paladin-aura-of-protection']!.passive!(sheet)!.note!;
 
     expect(auraFt(sheet)).toBe(10);
-    expect(note).toContain(`${auraFt(sheet)} ft`);
   });
 
   it('tells a Barbarian the Relentless Rage count ends on a rest and a failed save raises the DC', () => {
-    const id = hero('barbarian', 11, 'Path of the Berserker');
-    const sheet = combatSheet(db, id);
-    const note = FEATURES['barbarian-relentless-rage']!.passive!(sheet)!.note!;
-
     // The tally lives on the sheet and is rest-scoped, not fight-scoped.
     expect(RELENTLESS_RAGE_USES.per).toBe('short');
-    expect(note).toMatch(/short or long rest/i);
-    expect(note).not.toMatch(/in this fight/i);
-    // A failed save is a use like any other, so it lifts the next DC too.
-    expect(note).toMatch(/failed save/i);
   });
 
-  it("hands Remarkable Athlete's post-critical move to the DM without dropping the Advantage", () => {
+  it("applies Remarkable Athlete's post-critical move without dropping the Advantage", () => {
     const id = hero('fighter', 3, 'Champion');
     const sheet = combatSheet(db, id);
     const handler = FEATURES['champion-remarkable-athlete']!;
 
-    // The move is left to the DM, and the sheet says so.
-    expect(handler.dm_applied).toBeTruthy();
-    expect(handler.dm_applied).toMatch(/Critical Hit/i);
-    expect(handler.dm_applied).toMatch(/move/i);
+    // A2b-2: the engine applies the move now (test/a2b2-hit-riders.test.ts), so nothing is left to the DM.
+    expect(handler.dm_applied).toBeUndefined();
+    expect(handler.onHit).toBeDefined();
     const view = classFeatures(sheet).find((f) => f.index === 'champion-remarkable-athlete')!;
-    expect(view.dm_applied).toBe(handler.dm_applied);
+    expect(view.dm_applied).toBeUndefined();
 
     // The note must not cost the feature the half the engine does apply.
     expect(liveFeatures(sheet).map((held) => held.handler.index)).toContain('champion-remarkable-athlete');

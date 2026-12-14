@@ -1044,9 +1044,12 @@ const INVOCATIONS = 'Eldritch Invocations';
 const WEAPON_MASTERY = 'Weapon Mastery';
 const HUNTERS_PREY = "Hunter's Prey";
 const HUNTERS_PREY_OPTIONS = ['Colossus Slayer', 'Horde Breaker'];
+const DEFENSIVE_TACTICS = 'Defensive Tactics';
+const DEFENSIVE_TACTICS_OPTIONS = ['Escape the Horde', 'Multiattack Defense'];
 const MASTERY_DESC = 'Weapons whose mastery property you can use; a long rest swaps them.';
 const SCHOLAR = 'Scholar';
 const BONUS_PROFICIENCIES = 'Bonus Proficiencies';
+const PRIMAL_KNOWLEDGE = 'Primal Knowledge';
 const DIVINE_ORDER = 'Divine Order';
 const PRIMAL_ORDER = 'Primal Order';
 const ELEMENTAL_AFFINITY = 'Elemental Affinity';
@@ -1057,6 +1060,12 @@ const SIGNATURE_SPELLS = 'Signature Spells';
 const SCHOLAR_SKILLS = ['arcana', 'history', 'investigation', 'medicine', 'nature', 'religion'];
 /** The lists Magical Discoveries and Magical Secrets draw on, beside the Bard's own. */
 const OTHER_LISTS = ['cleric', 'druid', 'wizard'];
+
+/** The Barbarian's level 1 skill list, less what this character is already proficient in: Primal Knowledge's pool. */
+const barbarianSkillsUnheld = (pc: PcState): string[] =>
+  skillChoiceGroups(findClass('barbarian'))
+    .flatMap((group) => group.from)
+    .filter((key) => !pc.skills[key]?.proficient);
 
 /**
  * The class and subclass features that are themselves a choice, by SRD feature index: what the pick is
@@ -1102,6 +1111,13 @@ const OPTION_FEATURES: Record<
     choose: 1,
     from: (pc) => SCHOLAR_SKILLS.filter((key) => pc.skills[key]?.proficient && !pc.skills[key]?.expertise),
     desc: 'Expertise in one field of study you are already proficient in.',
+  },
+  'barbarian-primal-knowledge': {
+    feature: PRIMAL_KNOWLEDGE,
+    // A Barbarian already proficient in the whole list has nothing left to pick.
+    choose: (pc) => (barbarianSkillsUnheld(pc).length ? 1 : 0),
+    from: (pc) => barbarianSkillsUnheld(pc),
+    desc: 'Proficiency in one more skill from the Barbarian list.',
   },
   'lore-bonus-proficiencies': {
     feature: BONUS_PROFICIENCIES,
@@ -1266,16 +1282,25 @@ function featureChoiceSpecs(pc: PcState, cls: srd.ClassData, level: number): Fea
       });
     }
   }
-  // A subclass feature that is itself a choice: the Hunter's two Hunter's Prey options.
+  // A subclass feature that is itself a choice: the Hunter's two Hunter's Prey options, and its two Defensive Tactics.
   const subclassRow = subclassLevelRow(chosenSubclass(cls.index, pc.subclass)?.index ?? '', level);
   for (const feature of subclassRow?.features ?? []) {
-    if (feature.name !== HUNTERS_PREY) continue;
-    specs.push({
-      feature: HUNTERS_PREY,
-      choose: 1,
-      from: HUNTERS_PREY_OPTIONS,
-      desc: 'Colossus Slayer adds 1d8 once a turn against a wounded target; Horde Breaker gives one extra attack against a second creature beside the first.',
-    });
+    if (feature.name === HUNTERS_PREY) {
+      specs.push({
+        feature: HUNTERS_PREY,
+        choose: 1,
+        from: HUNTERS_PREY_OPTIONS,
+        desc: 'Colossus Slayer adds 1d8 once a turn against a wounded target; Horde Breaker gives one extra attack against a second creature beside the first.',
+      });
+    }
+    if (feature.name === DEFENSIVE_TACTICS) {
+      specs.push({
+        feature: DEFENSIVE_TACTICS,
+        choose: 1,
+        from: DEFENSIVE_TACTICS_OPTIONS,
+        desc: 'Escape the Horde: Opportunity Attacks have Disadvantage against you. Multiattack Defense: a creature that hits you has Disadvantage on its other attack rolls against you this turn.',
+      });
+    }
   }
   // The class and subclass features that are a choice of their own: Divine Order, Blessed Strikes, Scholar.
   specs.push(...optionFeatureSpecs(pc, [...row.features, ...(subclassRow?.features ?? [])], level));
@@ -1422,7 +1447,9 @@ function applyFeatureChoices(
     if (spec.feature === EXPERTISE) for (const key of picks) pc.skills[key]!.expertise = true;
     // Scholar doubles the proficiency it is spent on; the Lore bard's three picks become proficiencies.
     if (spec.feature === SCHOLAR) for (const key of picks) pc.skills[key]!.expertise = true;
-    if (spec.feature === BONUS_PROFICIENCIES) for (const key of picks) pc.skills[key]!.proficient = true;
+    if (spec.feature === BONUS_PROFICIENCIES || spec.feature === PRIMAL_KNOWLEDGE) {
+      for (const key of picks) pc.skills[key]!.proficient = true;
+    }
     // The martial half of Divine Order and Primal Order is training, and training is proficiencies.
     if ((spec.feature === DIVINE_ORDER && picks[0] === 'Protector') || (spec.feature === PRIMAL_ORDER && picks[0] === 'Warden')) {
       const armor = spec.feature === DIVINE_ORDER ? 'Heavy Armor' : 'Medium Armor';
@@ -3718,6 +3745,36 @@ export function restoreSpellSlot(db: Db, input: { campaign_id: number; character
   return { name: pc.name, level: input.level, remaining: slotsLeft(slot), spell_slots: pc.spell_slots };
 }
 
+/**
+ * Magical Cunning's rite: expended Pact Magic slots back, at most half the maximum rounded up, or every one
+ * with Eldritch Master. Throws before it writes when no Pact Magic slot is expended.
+ */
+export function regainPactSlots(db: Db, input: { campaign_id: number; character_id: number; all: boolean }) {
+  const pc = loadPc(db, input.campaign_id, input.character_id);
+  const slots = classOf(pc) === 'warlock' ? Object.values(pc.spell_slots) : [];
+  const max = slots.reduce((sum, slot) => sum + slot.max, 0);
+  const expended = slots.reduce((sum, slot) => sum + slot.used, 0);
+  if (expended === 0) {
+    throw new Error(
+      `${pc.name} has no expended Pact Magic slot, so Magical Cunning would bring nothing back and was not spent. Cast with a slot first, then use magical_cunning.`,
+    );
+  }
+  const regained = input.all ? expended : Math.min(expended, Math.ceil(max / 2));
+  let left = regained;
+  for (const slot of slots) {
+    const back = Math.min(slot.used, left);
+    slot.used -= back;
+    left -= back;
+  }
+  savePc(db, pc);
+  logEvent(db, {
+    campaign_id: input.campaign_id,
+    kind: 'spell_slot',
+    text: `${pc.name} regains ${regained} Pact Magic slot${regained === 1 ? '' : 's'} (Magical Cunning).`,
+  });
+  return { regained, spell_slots: pc.spell_slots };
+}
+
 /** The sheet row a Bardic Inspiration die is held on: one die at a time, spent when it is rolled. */
 const INSPIRATION_DIE = 'Bardic Inspiration Die (held)';
 
@@ -3753,6 +3810,17 @@ export function spendInspirationDie(db: Db, campaignId: number, characterId?: nu
   pc.features = pc.features.filter((f) => f.name !== INSPIRATION_DIE);
   savePc(db, pc);
   return held.mechanics?.max ?? null;
+}
+
+/** Spends one Hit Point Die outside a rest (Lifedrinker); the caller rolls it. Refused when none is left. */
+export function spendHitPointDie(db: Db, input: { campaign_id: number; character_id: number }): { die: string; left: number } {
+  const pc = loadPc(db, input.campaign_id, input.character_id);
+  if (pc.hit_dice.used >= pc.hit_dice.max) {
+    throw new Error(`${pc.name} has no Hit Point Dice left to spend. A short or long rest gives them back; leave the heal off until then.`);
+  }
+  pc.hit_dice.used += 1;
+  savePc(db, pc);
+  return { die: pc.hit_dice.die, left: pc.hit_dice.max - pc.hit_dice.used };
 }
 
 /** 2024: a long rest is spent on weapon drills, swapping the weapons Weapon Mastery covers for others. */
@@ -5068,6 +5136,70 @@ export interface LevelUpChoices {
   spellbook?: string[];
   /** Homebrew or library entries the player picked in the level-up window. */
   homebrew_ids?: number[];
+  /** Lessons of the First Ones: the Origin feat it grants (Skilled when unnamed), and that feat's own picks. */
+  invocation_feat?: string;
+  invocation_feat_choices?: FeatChoices;
+}
+
+const LESSONS = 'Lessons of the First Ones';
+
+/**
+ * Lessons of the First Ones taken at this level grants an Origin feat, found and applied as Versatile's is:
+ * Skilled when none is named, refused when it is not an Origin feat or is one already held.
+ */
+function applyLessons(
+  db: Db,
+  pc: PcState,
+  campaignId: number,
+  before: string[],
+  choices: LevelUpChoices,
+  log: (event: FeatEvent) => void,
+): string[] {
+  const taken = heldOptions(pc, INVOCATIONS).includes(LESSONS) && !before.includes(LESSONS);
+  const asked = (choices.invocation_feat ?? '').trim();
+  const picks = Object.keys(choices.invocation_feat_choices ?? {}).length ? choices.invocation_feat_choices : undefined;
+  if (!taken) {
+    if (asked || picks) {
+      throw new Error(
+        `invocation_feat is the Origin feat ${LESSONS} grants, and this level does not take that invocation: pick it in feature_options["${INVOCATIONS}"], or leave invocation_feat out.`,
+      );
+    }
+    return [];
+  }
+  const held = (name: string): boolean => pc.features.some((f) => f.source === 'feat' && f.name.toLowerCase() === name.toLowerCase());
+  const custom = homebrewOriginFeats(db, campaignId);
+  const options = (): string =>
+    [
+      ...srd.feats().filter((f) => f.type === 'origin' && (f.repeatable !== undefined || !held(f.name))).map((f) => f.name),
+      ...custom.filter((f) => !held(f.name)).map((f) => f.name),
+    ].join(', ');
+  const name = asked || DEFAULT_VERSATILE_FEAT;
+  const srdFeat = (() => {
+    try {
+      return findFeat(name);
+    } catch {
+      return undefined;
+    }
+  })();
+  if (srdFeat) {
+    if (srdFeat.type !== 'origin') throw new Error(`${LESSONS} grants an Origin feat, which ${srdFeat.name} is not. Options: ${options()}.`);
+    if (srdFeat.repeatable === undefined && held(srdFeat.name)) {
+      throw new Error(`${pc.name} already has ${srdFeat.name}; ${LESSONS} grants one not yet held. Options: ${options()}.`);
+    }
+    const notes = applyFeat(db, pc, srdFeat, fillFeatChoices(pc, srdFeat, undefined, picks), campaignId, log);
+    return [`${srdFeat.name} (${LESSONS}${notes.length ? `: ${notes.join(', ')}` : ''})`];
+  }
+  const found = [...custom].reverse().find((f) => f.name.trim().toLowerCase() === name.toLowerCase());
+  if (!found) throw new Error(`Unknown origin feat "${name}" for invocation_feat. Options: ${options()}.`);
+  if (picks) throw new Error(`${found.name} is homebrew and its own clauses say what it grants: leave invocation_feat_choices out.`);
+  if (held(found.name)) throw new Error(`${pc.name} already has ${found.name}; ${LESSONS} grants one not yet held. Options: ${options()}.`);
+  pc.features.push({
+    name: found.name,
+    source: 'feat',
+    text: found.text,
+    mechanics: { homebrew_id: found.homebrew_id, ...(found.over_budget ? { over_budget: true } : {}) },
+  });
+  return [`${found.name} (${LESSONS})`];
 }
 
 /**
@@ -5255,8 +5387,12 @@ export function levelUp(db: Db, input: { campaign_id: number; character_id?: num
     placeResourceFeature(pc, resource);
     gained.push(resource.text);
   }
+  const invocationsBefore = heldOptions(pc, INVOCATIONS);
   const featureChoices = applyFeatureChoices(pc, featureChoiceSpecs(pc, cls, target), choices.feature_options);
   gained.push(...featureChoices.applied);
+  // A feat's events wait for the save below, so a refusal after it is applied leaves nothing behind.
+  const featEvents: FeatEvent[] = [];
+  gained.push(...applyLessons(db, pc, input.campaign_id, invocationsBefore, choices, (event) => void featEvents.push(event)));
 
   if (cls.spellcasting && row.spellcasting) {
     const slots = slotsFromRow(row.spellcasting, pc.spell_slots);
@@ -5355,6 +5491,7 @@ export function levelUp(db: Db, input: { campaign_id: number; character_id?: num
 
   return db.transaction(() => {
     savePc(db, pc);
+    for (const event of featEvents) logEvent(db, event);
     settleSuggestions(db, pc.id, choices.homebrew_ids ?? []);
     db.prepare('UPDATE character SET pending_level_up_json = NULL WHERE id = ?').run(pc.id);
     logEvent(db, {

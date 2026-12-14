@@ -73,6 +73,8 @@ export function registerXpTools(server: McpServer, db: Db): void {
               })
               .optional()
               .describe('What the feat itself asks for; level_up_options lists it under the feat as "choices".'),
+            invocation_feat: z.string().optional().describe('Lessons of the First Ones: its Origin feat (Skilled if unnamed).'),
+            invocation_feat_choices: z.record(z.string(), z.unknown()).optional().describe('Its picks, shaped as feat_choices.'),
             feature_options: z
               .record(z.string(), z.array(z.string()))
               .optional()

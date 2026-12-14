@@ -384,15 +384,15 @@ export function registerCombatTools(server: McpServer, db: Db): void {
         reckless: z
           .boolean()
           .optional()
-          .describe('Barbarian Reckless Attack: Advantage on Strength attacks, and against you, until your next turn; declared once, it rides on the rest of the turn.'),
+          .describe('Barbarian Reckless Attack, decided on the first attack roll of your own turn: Advantage on Strength attacks, and against you, until your next turn.'),
         sneak_attack: z
           .boolean()
           .optional()
           .describe("Rogue Sneak Attack applies itself when the rules allow; false keeps the turn's one use for a better swing."),
         cunning_strike: z
-          .array(openKind('Cunning Strike effect', ['poison', 'trip', 'withdraw', 'daze', 'knock_out', 'obscure']))
+          .array(openKind('Cunning Strike effect', ['poison', 'trip', 'withdraw', 'stealth_attack', 'daze', 'knock_out', 'obscure']))
           .optional()
-          .describe('Rogue 5 Cunning Strike, paid in Sneak Attack dice with one left to deal damage; daze, obscure, knock_out from 14. One a hit, two from 11.'),
+          .describe('Rogue 5 Cunning Strike in Sneak Attack dice, one left to deal damage; stealth_attack Thief 9, daze, obscure, knock_out 14. Two at 11.'),
         stunning_strike: z
           .boolean()
           .optional()
@@ -408,7 +408,7 @@ export function registerCombatTools(server: McpServer, db: Db): void {
         brutal_strike: z
           .union([BRUTAL_STRIKE, z.array(BRUTAL_STRIKE)])
           .optional()
-          .describe("Barbarian 9: trade Reckless Attack's Advantage on this swing for 1d10 (2d10 at 17) and an effect; staggering, sundering from 13; two at 17."),
+          .describe('Barbarian 9, own turn, once a turn, Strength: forgo all Advantage for 1d10 and an effect; refused under Disadvantage. 13: staggering, sundering; 17: two, 2d10.'),
         quivering_palm: z
           .boolean()
           .optional()
@@ -429,7 +429,19 @@ export function registerCombatTools(server: McpServer, db: Db): void {
         sacred_weapon: z
           .boolean()
           .optional()
-          .describe('Paladin 3: a Channel Divinity on this Attack-action swing blesses the melee weapon for 10 minutes (CHA to hit, Radiant, light).'),
+          .describe('Paladin 3: a Channel Divinity on this Attack-action swing blesses the melee weapon for 10 minutes (CHA to hit, light).'),
+        sacred_radiant: z
+          .boolean()
+          .optional()
+          .describe('Paladin 3 Sacred Weapon: this hit with the blessed weapon deals Radiant damage instead of its own type.'),
+        open_hand: z
+          .enum(['addle', 'push', 'topple'])
+          .optional()
+          .describe('Monk 3 Open Hand, with flurry: on a hit addle (no Opportunity Attacks till its turn), push (STR save or 15 ft) or topple (DEX save or Prone).'),
+        lifedrinker: z
+          .object({ type: z.enum(['necrotic', 'psychic', 'radiant']).optional(), heal: z.boolean().optional() })
+          .optional()
+          .describe("Warlock Lifedrinker, once a turn on a pact-weapon hit: the 1d6's type (necrotic unsaid); heal spends a Hit Point Die for its roll + CON."),
         eldritch_smite: z
           .boolean()
           .optional()
@@ -459,13 +471,13 @@ export function registerCombatTools(server: McpServer, db: Db): void {
     {
       title: 'Use a spell, ability or area effect',
       description:
-        'Resolves anything that is not a plain attack roll: a spell, a class feature, a standard action, a breath weapon, a potion, an area effect. A class feature is taken by its id (rage, second_wind, action_surge, lay_on_hands, wild_shape, ...; read_guide {section: "class-features"} has them all) and the engine spends the use, the action and the resource; legal_actions in the turn view lists what this character has left, and an id it does not know is refused rather than spending the Action. The D20 Test stances (indomitable, disciplined_survivor, peerless_skill, stroke_of_luck, boon_of_fate) are declared the same way and spend their use only on the next roll of theirs that fails. For a spell pass its SRD name: the engine fills in dice, damage type, save, DC, area, range, concentration and duration and spends the slot (slot_level to upcast); it refuses with no slot left, and refuses anything longer than an action in a fight. A bonus-action spell spends the bonus action; a reaction spell needs out_of_turn. Standard actions: dash, disengage, dodge, help, hide, ready, utilize, stand, grapple, shove, escape_grapple, stabilize - grapple, shove and stabilize need target_id, help takes target_id and ally_target_id, ready takes trigger and readied_action. A healing potion goes by its name (Potion of Healing, Greater, Superior or Supreme Healing): a Bonus Action to drink it or give it to target_id within 5 ft, its dice rolled and one taken from the pack. Otherwise describe the effect with damage_expr, damage_type, save_ability, save_dc and half_on_save, and pass effect to leave something ongoing. Returns saves, damage per target and the updated turn.',
+        'Resolves anything that is not a plain attack roll: a spell, a class feature, a standard action, a breath weapon, a potion, an area effect. A class feature is taken by its id (rage, second_wind, action_surge, lay_on_hands, wild_shape, ...; read_guide {section: "class-features"} has them all) and the engine spends the use, the action and the resource; legal_actions in the turn view lists what this character has left, and an id it does not know is refused rather than spending the Action. The D20 Test stances (indomitable, disciplined_survivor, peerless_skill, stroke_of_luck, boon_of_fate, tactical_mind) are declared the same way and spend their use only on the next roll of theirs that fails. For a spell pass its SRD name: the engine fills in dice, damage type, save, DC, area, range, concentration and duration and spends the slot (slot_level to upcast); it refuses with no slot left, and refuses anything longer than an action in a fight. A bonus-action spell spends the bonus action; a reaction spell needs out_of_turn. Standard actions: dash, disengage, dodge, help, hide, ready, utilize, stand, grapple, shove, escape_grapple, stabilize - grapple, shove and stabilize need target_id, help takes target_id and ally_target_id, ready takes trigger and readied_action. A healing potion goes by its name (Potion of Healing, Greater, Superior or Supreme Healing): a Bonus Action to drink it or give it to target_id within 5 ft, its dice rolled and one taken from the pack. Otherwise describe the effect with damage_expr, damage_type, save_ability, save_dc and half_on_save, and pass effect to leave something ongoing. Returns saves, damage per target and the updated turn.',
       inputSchema: z.object({
         campaign_id: CAMPAIGN_ID,
         actor_id: z
           .number()
           .int()
-          .describe('The combatant id. With no fight running, the character id (target_id too) for second_wind, wholeness_of_body, lay_on_hands, divine_spark, wild_shape or potions.'),
+          .describe('Combatant id; with no fight, character id (target_id too) for second_wind, wholeness_of_body, lay_on_hands, divine_spark, magical_cunning, wild_shape, potions.'),
         action_name: z
           .string()
           .describe("The spell, stat-block action, standard action or class feature id (rage, flurry_of_blows, ...); legal_actions in the turn view lists this character's."),

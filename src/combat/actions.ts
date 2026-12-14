@@ -12,10 +12,11 @@ import {
   isMonkWeapon,
   monkStance,
   resourceMax,
+  turnDone,
   type FeatureActionKind,
 } from './features.js';
 import { sheetAbilityMod, type CombatSheet } from './sheet.js';
-import { attacksAllowed } from './resources.js';
+import { attacksAllowed, turnLimits } from './resources.js';
 import type { Combatant } from './state.js';
 
 export interface LegalAction {
@@ -381,8 +382,13 @@ export function legalActions(combatant: Combatant, sheet: CombatSheet | null, fo
   }
 
   const list: LegalAction[] = [];
+  // Daze or Abjure Foes: once one of move, action or Bonus Action is done, the other two are off the list.
+  const limited = turnLimits(combatant).length > 0;
+  const done = turnDone(combatant);
+  const open = (part: 'move' | 'action' | 'bonus'): boolean =>
+    !limited || !(['move', 'action', 'bonus'] as const).some((other) => other !== part && done[other]);
   const stuck = speedZeroBy(combatant.conditions);
-  if (stuck.length === 0) {
+  if (stuck.length === 0 && open('move')) {
     list.push({
       id: 'move',
       label: `Move (${combatant.movement_left} ft left)`,
@@ -395,14 +401,14 @@ export function legalActions(combatant: Combatant, sheet: CombatSheet | null, fo
         hint: `Ends Prone for ${Math.floor(combatant.speed / 2)} ft of movement.`,
       });
     }
-  } else {
+  } else if (stuck.length > 0) {
     list.push({
       id: 'no_move',
       label: `Cannot move (${stuck.join(', ')})`,
       hint: `${combatant.name} has speed 0 while ${stuck.join(' and ')}.`,
     });
   }
-  if (combatant.flags.grappled_by !== undefined) {
+  if (combatant.flags.grappled_by !== undefined && open('action')) {
     list.push({
       id: 'escape_grapple',
       label: STANDARD_ACTIONS.escape_grapple!.label,
@@ -421,7 +427,9 @@ export function legalActions(combatant: Combatant, sheet: CombatSheet | null, fo
   const remaining = surged ? swings : Math.max(0, swings - taken);
   // The same rule requireEconomy applies: an Attack action keeps its remaining swings after the first.
   const attackActionOpen = !combatant.action_used || midAttack || surged;
-  if (attackActionOpen) {
+  // Under a turn limit the one action is one Action: once it is taken, only its own swings are left.
+  const secondBarred = limited && done.action && !midAttack;
+  if (attackActionOpen && open('action') && !secondBarred) {
     for (const action of attacks) {
       const weapon = sheet ? weaponOfAction(action.name, sheet) : undefined;
       const unskilled = weapon && sheet && !weaponProficient(sheet, weapon) ? ' Not proficient: no proficiency bonus.' : '';
@@ -445,7 +453,7 @@ export function legalActions(combatant: Combatant, sheet: CombatSheet | null, fo
       });
     }
   }
-  if (!combatant.action_used || combatant.flags.surge_action_banked) {
+  if ((!combatant.action_used || combatant.flags.surge_action_banked) && open('action') && !secondBarred) {
     for (const action of actions.filter((a) => a.kind === 'action' && !isAttack(a))) {
       list.push({ id: `action:${action.name}`, label: action.name, hint: action.text.slice(0, 160) });
     }
@@ -468,10 +476,10 @@ export function legalActions(combatant: Combatant, sheet: CombatSheet | null, fo
     list.push(...classFeatureActions(sheet, ['action']));
   }
   // These spend no economy, so a spent Action cannot put them out of reach: this is the Action Surge
-  // shape, and the extra_action clause that buys the Action back.
-  list.push(...classFeatureActions(sheet, ['free']));
+  // shape, and the extra_action clause that buys the Action back. Under a turn limit Action Surge has nothing to buy.
+  list.push(...classFeatureActions(sheet, ['free']).filter((one) => !limited || one.id !== 'feature:action_surge'));
 
-  if (!combatant.bonus_used) {
+  if (!combatant.bonus_used && open('bonus')) {
     for (const action of actions.filter((a) => a.kind === 'bonus_action')) {
       list.push({ id: `bonus:${action.name}`, label: `Bonus action: ${action.name}`, hint: action.text.slice(0, 160) });
     }
@@ -502,7 +510,7 @@ function classFeatureActions(sheet: CombatSheet | null, kinds: FeatureActionKind
   if (!sheet) return [];
   const out: LegalAction[] = [];
   for (const { action, left } of featureActions(sheet)) {
-    if (!kinds.includes(action.kind)) continue;
+    if (!kinds.includes(action.kind) || action.outside_combat) continue;
     const spent = left !== null && left <= 0;
     const fallback = spent && action.fallback?.affordable ? action.fallback : null;
     if (spent && !fallback) continue;

@@ -1,4 +1,5 @@
 // Combat engine: resolving one attack.
+import { getCharacterSheet } from '../core/campaign.js';
 import { activeItemBonus, heldInspirationDie, spendInspirationDie } from '../core/character.js';
 import { type Advantage } from '../core/dice.js';
 import { netAdvantage } from '../core/rolls.js';
@@ -21,7 +22,9 @@ import {
   classFeatures,
   critRangeOf,
   attackSources as featureAttackSources,
+  brutalStrikeOptions,
   defenceSources,
+  defensiveTactic,
   hasFeature,
   hitRiders,
   irresistibleOffense,
@@ -33,6 +36,8 @@ import {
   type BrutalStrikeOption,
   type CunningStrikeOption,
   type HitRider,
+  type LifedrinkerType,
+  type OpenHandOption,
   type ReactionOffer,
   type RollSource,
 } from './features.js';
@@ -73,11 +78,18 @@ import {
   spendChosenBoosts,
 } from './resources.js';
 import { criticalExpr, rollDamage, greatWeaponBonus, type DamageResult } from './damage-math.js';
-import { charmedBy, consumeBonusEffects, d20Context, rollD20, askPlayer, applyD20Stance } from './d20.js';
+import {
+  charmedBy,
+  consumeBonusEffects,
+  d20Context,
+  rollD20,
+  askPlayer,
+  applyD20Stance,
+} from './d20.js';
 import { isDowned, damageCombatant, refreshVitals } from './hp.js';
 import { afterDamage } from './effects.js';
 import { droppedToZero, afterKill, applyOutcome, remindersOf } from './outcome.js';
-import { crowdedShot } from './movement.js';
+import { crowdedShot, forgetOpportunities, opportunityAttackOn } from './movement.js';
 import {
   type MasteryEffect,
   masteryFor,
@@ -166,6 +178,9 @@ function refuseMonsterAttackOptions(
   if (options.eldritch_smite) used.push('eldritch_smite');
   if (options.inspiration) used.push('inspiration');
   if (options.peerless_aim) used.push('peerless_aim');
+  if (options.open_hand) used.push('open_hand');
+  if (options.lifedrinker) used.push('lifedrinker');
+  if (options.sacred_radiant) used.push('sacred_radiant');
   if (extra.mastery_property) used.push('mastery_property');
   if (extra.prey_target_id !== undefined) used.push('prey_target_id');
   if (extra.boosts?.length) used.push('boosts');
@@ -229,17 +244,36 @@ async function runAttack(
     boosts?: string[];
     /** Fighter 9: swing this weapon with Push, Sap or Slow instead of its own mastery property. */
     mastery_property?: 'push' | 'sap' | 'slow';
+    /** Monk 3, Warrior of the Open Hand: what this Flurry of Blows hit does to its target. */
+    open_hand?: OpenHandOption;
+    /** Warlock: Lifedrinker's damage type, and a Hit Point Die spent to heal. */
+    lifedrinker?: { type?: LifedrinkerType; heal?: boolean };
+    /** Paladin 3: this hit with the Sacred Weapon deals Radiant damage. */
+    sacred_radiant?: boolean;
     out_of_turn?: boolean;
     reason?: string;
   },
 ) {
   const encounter = requireEncounter(db, input.campaign_id);
   const attacker = getCombatant(db, encounter.id, input.attacker_id);
+  // A paused mover that attacks instead of moving on never left the reach, so its pause provoked nothing.
+  forgetOpportunities(db, encounter, attacker);
   const target = getCombatant(db, encounter.id, input.target_id);
   if (!attacker.alive || attacker.hp_current === 0) throw new Error(`${attacker.name} is down and cannot attack.`);
   if (!target.alive) throw new Error(`${target.name} is already dead.`);
   requireTurn(db, encounter, attacker, input.out_of_turn);
+  // Addle and Staggering Blow: a creature barred from opportunity attacks has none to make.
+  const barred = attacker.flags.no_opportunity_attacks;
+  const barredOn = attacker.flags.opportunity_barred_against?.includes(target.id) === true;
+  if (barred && input.out_of_turn && (barredOn || /opportunit/i.test(input.reason ?? ''))) {
+    const until = barred.until_start_of === attacker.id ? 'its own next turn' : `${getCombatant(db, encounter.id, barred.until_start_of).name}'s next turn`;
+    throw new Error(
+      `${attacker.name} cannot make Opportunity Attacks until the start of ${until} (${barred.feature}). No opportunity attack is owed: call move_token again to let the move go on.`,
+    );
+  }
   const reaction = requireReaction(attacker, input.out_of_turn, input.reason);
+  // An out-of-turn attack on a mover whose paused move recorded this attacker is an opportunity attack.
+  const opportunity = input.out_of_turn === true && opportunityAttackOn(attacker, target);
 
   refuseIfIncapacitated(attacker);
   if (charmedBy(db, encounter, attacker, target)) {
@@ -277,12 +311,25 @@ async function runAttack(
     ...(input.eldritch_smite === undefined ? {} : { eldritch_smite: input.eldritch_smite }),
     ...(input.inspiration === undefined ? {} : { inspiration: input.inspiration }),
     ...(input.peerless_aim === undefined ? {} : { peerless_aim: input.peerless_aim }),
+    ...(input.open_hand === undefined ? {} : { open_hand: input.open_hand }),
+    ...(input.lifedrinker === undefined ? {} : { lifedrinker: input.lifedrinker }),
+    ...(input.sacred_radiant === undefined ? {} : { sacred_radiant: input.sacred_radiant }),
   };
   // The Bardic Inspiration die this attacker is holding, if any: it is read before anything is written.
   const heldDie =
     sheet && attacker.character_id ? heldInspirationDie(db, encounter.campaign_id, attacker.character_id) : null;
-  if (sheet) requireAttackOptions(sheet, attacker, action, options, input.mastery_property, heldDie);
-  else refuseMonsterAttackOptions(attacker, options, input);
+  const weapon = sheet ? weaponOfAction(action.name, sheet) : undefined;
+  // The ability behind the swing: Rage rides on it, Graze deals it, Topple saves against it.
+  const ability = sheet ? weaponAbility(sheet, weapon) : 'str';
+  const own = masteryFor(sheet, action);
+  if (sheet) {
+    requireAttackOptions(sheet, attacker, action, options, input.mastery_property, heldDie, {
+      own_turn: !input.out_of_turn,
+      ability,
+      has_mastery: own !== null,
+      ...(options.lifedrinker?.heal && attacker.character_id ? { hit_dice_left: hitDiceLeft(db, encounter.campaign_id, attacker.character_id) } : {}),
+    });
+  } else refuseMonsterAttackOptions(attacker, options, input);
   // Cleave's extra swing is part of the attack that earned it: it spends no action and no attack of one.
   const cleaving = input.cleave_from !== undefined;
   // A Flurry of Blows strike is paid for by the Focus Point already spent on the bonus action.
@@ -311,7 +358,7 @@ async function runAttack(
         actor_id: attacker.id,
         kind: 'feature_note',
         payload: { feature: 'Sacred Weapon', ...blessed },
-        text: `${attacker.name} sanctifies ${action.name}: +${blessed.bonus} to attack rolls with it for 10 minutes, Radiant damage at will, and bright light in a 20 ft radius.`,
+        text: `${attacker.name} sanctifies ${action.name}: +${blessed.bonus} to attack rolls with it for 10 minutes, Radiant damage on a hit with sacred_radiant, and bright light in a 20 ft radius.`,
       }),
     );
   }
@@ -328,23 +375,25 @@ async function runAttack(
   const distance = distanceBetween(attacker, target);
 
   const extra: RollSource[] = [];
-  const weapon = sheet ? weaponOfAction(action.name, sheet) : undefined;
   if (input.grip === 'two_hands' && sheet && shieldEquipped(sheet)) {
     throw new Error(`${attacker.name} has a shield in the other hand and cannot swing ${action.name} two-handed.`);
   }
-  const own = masteryFor(sheet, action);
   // Tactical Master: a Fighter may swap the weapon's own mastery property for Push, Sap or Slow.
   const mastery = input.mastery_property ? (swappedMastery(input.mastery_property) ?? own) : own;
   if (cleaving) requireCleave(db, encounter, attacker, target, input.cleave_from!, own, action);
-  // The ability behind the swing: Rage rides on it, Graze deals it, Topple saves against it.
-  const ability = sheet ? weaponAbility(sheet, weapon) : 'str';
   const abilityMod = sheet ? sheetAbilityMod(sheet, ability) : 0;
   const parts = gripDamage(action, weapon, input.grip) ?? action.damage ?? [];
   const swung = cleaving ? parts.map((p) => ({ ...p, dice: withoutAbilityMod(p.dice, abilityMod) })) : parts;
   // Empowered Strikes: a Monk's Unarmed Strike may deal Force damage instead of its own type.
   const empowered =
     options.empowered_strike === true && sheet !== null && hasFeature(sheet, 'monk-empowered-strikes') && !weapon;
-  const damageParts = empowered ? swung.map((p) => ({ ...p, type: 'force' })) : swung;
+  // Sacred Weapon: a hit with the blessed weapon may deal Radiant instead (requireAttackOptions checked it is the one).
+  const radiant = options.sacred_radiant === true && sheet !== null;
+  const damageParts = empowered
+    ? swung.map((p) => ({ ...p, type: 'force' }))
+    : radiant
+      ? swung.map((p) => ({ ...p, type: 'radiant' }))
+      : swung;
   // Heavy weapons need STR 13 in melee or DEX 13 at range, or they swing wild.
   if (sheet && hasProperty(weapon, 'heavy')) {
     const ability = action.kind === 'ranged_weapon_attack' ? 'dex' : 'str';
@@ -379,12 +428,16 @@ async function runAttack(
         combatants,
         effects,
         options,
+        ...(input.out_of_turn ? { out_of_turn: true } : {}),
+        ...(opportunity ? { opportunity_attack: true } : {}),
       }),
     );
   }
   // What the target's own features do to the roll: a raging Barbarian that attacked recklessly is easier to hit.
   const targetSheet = sheetOf(db, target);
-  if (targetSheet) extra.push(...defenceSources(targetSheet, target));
+  if (targetSheet) {
+    extra.push(...defenceSources(targetSheet, target, { attacker, ...(opportunity ? { opportunity_attack: true } : {}) }));
+  }
   // The boosts this swing offers, worked out before the card goes out and again once it has been paid
   // for: the reply lists what is left, not what was on the table when the call started.
   const boostCtx: Omit<ClauseCtx, 'sheet'> = {
@@ -403,7 +456,20 @@ async function runAttack(
     advantage: input.advantage,
     extra,
   });
-  let advantage = context.advantage;
+  // Brutal Strike: the chosen roll forgoes every Advantage, and mustn't have Disadvantage from anything.
+  const brutal = sheet !== null && brutalStrikeOptions(options.brutal_strike).length > 0;
+  const forgone: string[] = [];
+  if (brutal) {
+    const against = context.named_sources.filter((one) => one.advantage === 'disadvantage').map((one) => one.note);
+    if (against.length > 0) {
+      throw new Error(
+        `Brutal Strike's roll mustn't have Disadvantage, and this one has it (${against.join('; ')}). Leave brutal_strike off this swing, or end the Disadvantage first.`,
+      );
+    }
+    forgone.push(...context.named_sources.filter((one) => one.advantage === 'advantage').map((one) => one.note));
+  }
+  const rollSources = brutal ? context.advantage_sources.filter((one) => one !== 'advantage') : context.advantage_sources;
+  let advantage = brutal ? netAdvantage(rollSources) : context.advantage;
 
   const cover = coverBetween(map, combatants, attacker, target);
   if (!cover.line_of_sight) {
@@ -428,7 +494,7 @@ async function runAttack(
       roll_type: 'attack',
       dc: effectiveAc,
       advantage,
-      advantage_sources: context.advantage_sources,
+      advantage_sources: rollSources,
       target_id: target.id,
       ...(attackBoosts.length ? { boosts_available: attackBoosts } : {}),
     }));
@@ -440,10 +506,13 @@ async function runAttack(
   // result and the log line carry the boosted Advantage and the boosted expression, not the old ones.
   const taken = attackBoosts.filter((one) => (pre?.boosts_chosen ?? []).includes(one.id) && !one.spend_on_fire);
   // A boost's Advantage is a source like any other, so it joins the list a later stance reroll re-nets.
-  const advantageSources = [...context.advantage_sources];
+  const advantageSources = [...rollSources];
   if (taken.some((one) => one.advantage)) {
-    advantageSources.push('advantage');
-    advantage = netAdvantage(advantageSources);
+    if (brutal) forgone.push(...taken.filter((one) => one.advantage).map((one) => one.name));
+    else {
+      advantageSources.push('advantage');
+      advantage = netAdvantage(advantageSources);
+    }
   }
   bonus += taken.reduce((sum, one) => sum + one.bonus, 0);
   const { reroll_note: lucky, ...rolled } = rollD20(
@@ -459,6 +528,16 @@ async function runAttack(
     pre,
   );
   consumeBonusEffects(db, encounter, context.once_bonus_effects);
+  // What a roll on your own turn spends: the record Reckless Attack reads, Brutal Strike's use, Steady Aim's Advantage.
+  if (sheet && !input.out_of_turn) {
+    attacker.flags = {
+      ...attacker.flags,
+      attack_rolled_this_turn: true,
+      ...(brutal ? { brutal_strike_used: true } : {}),
+      ...(attacker.flags.steady_aim ? { steady_aim: undefined } : {}),
+    };
+    saveCombatant(db, attacker);
+  }
   // Cutting Words comes off the roll before it is read, and a Bardic Inspiration die goes on after:
   // the die is only rolled for a swing that would otherwise miss, and only spent when it turns one.
   const cut = cuttingWords(db, encounter, attacker, combatants);
@@ -520,7 +599,8 @@ async function runAttack(
   spendSapVex(db, attacker, target);
 
   const swingNotes = [
-    ...context.notes,
+    ...context.notes.filter((note) => !forgone.includes(note)),
+    ...(brutal ? [`Brutal Strike: Advantage forgone${forgone.length ? ` (${forgone.join('; ')})` : ''}`] : []),
     ...(lucky ? [lucky] : []),
     ...(auraCover ? [auraCover] : []),
     ...(sundered ? ['Sundering Blow: +5 on this attack roll'] : []),
@@ -529,11 +609,13 @@ async function runAttack(
     ...stanceNotes,
     ...(peerlessAim ? ['Boon of Combat Prowess: the miss is turned into a hit (Peerless Aim)'] : []),
   ];
+  // Supreme Sneak: a hit that may carry a Stealth Attack keeps the Hide until its riders say whether it did.
+  const stealthy = hit && attacker.flags.hidden === true && (options.cunning_strike ?? []).includes('stealth_attack');
   const log: CombatLogEntry[] = [
     ...cardBoosts,
     ...blessing,
     ...(cut ? cut.log : []),
-    ...revealHidden(db, encounter, attacker, `attacks ${target.name}`),
+    ...(stealthy ? [] : revealHidden(db, encounter, attacker, `attacks ${target.name}`)),
     ...releaseReady(db, encounter, attacker, reaction),
     logCombat(db, encounter, {
       actor_id: attacker.id,
@@ -554,6 +636,7 @@ async function runAttack(
         ...(input.grip ? { grip: input.grip } : {}),
         ...(helpless && hit ? { auto_crit: true } : {}),
         ...(reaction ? { out_of_turn: true, reason: reaction } : {}),
+        ...(opportunity ? { opportunity_attack: true } : {}),
         ...(targetAcHidden ? { target_ac_unknown: true } : {}),
         ...(hidden
           ? {
@@ -643,6 +726,8 @@ async function runAttack(
     combatants,
     effects,
     options,
+    ...(input.out_of_turn ? { out_of_turn: true } : {}),
+    ...(opportunity ? { opportunity_attack: true } : {}),
     advantage,
     critical,
     damage_type: damageParts[0]?.type ?? null,
@@ -650,6 +735,9 @@ async function runAttack(
     roll: { natural, total, dc: effectiveAc, success: hit },
   };
   const riders = sheet ? (hit ? hitRiders(sheet, riderAsk) : missRiders(sheet, riderAsk)) : [];
+  if (stealthy && !riders.some((rider) => rider.kind === 'stance' && rider.flags.supreme_sneak)) {
+    log.push(...revealHidden(db, encounter, attacker, `attacks ${target.name}`));
+  }
   let marked: Extract<HitRider, { kind: 'damage' }> | null = null;
   if (hit && sheet && weapon) {
     const rider = huntersMarkRider(effects, attacker, target, sheet);
@@ -852,6 +940,10 @@ async function runAttack(
   if (input.flurry) {
     attacker.flags = { ...attacker.flags, flurry_strikes: Math.max(0, (attacker.flags.flurry_strikes ?? 1) - 1) };
   }
+  // Attacking spends whatever opportunity a paused move had offered this creature.
+  if (attacker.flags.opportunity_against || attacker.flags.opportunity_barred_against) {
+    attacker.flags = { ...attacker.flags, opportunity_against: undefined, opportunity_barred_against: undefined };
+  }
   if (!free) {
     // Spent before the swing is counted: a swing that opens the surged Action starts that Action's own count.
     spendResource(attacker, action.kind === 'bonus_action' ? 'bonus' : 'action', input.out_of_turn, swings);
@@ -859,14 +951,22 @@ async function runAttack(
       attacker.flags = { ...attacker.flags, attacks_used: (attacker.flags.attacks_used ?? 0) + 1 };
     }
   }
-  // An attack roll against an enemy is one of the three things that keep a Rage going another round.
-  extendRage(db, encounter, attacker);
+  // An attack roll against an enemy on the Barbarian's own turn is one of the three things that keep a Rage going.
+  extendRage(db, encounter, attacker, target);
   // Dropping a creature may have paid the attacker in temporary hit points: keep what the row says.
   refreshVitals(db, encounter, attacker);
   saveCombatant(db, attacker);
 
   const after = getCombatant(db, encounter.id, target.id);
   const afterSheet = sheetOf(db, after);
+  // Multiattack Defense: a creature that hits the Ranger has Disadvantage on its other attack rolls against them this turn.
+  if (hit && afterSheet && attacker.id !== after.id && defensiveTactic(afterSheet) === 'Multiattack Defense') {
+    const from = after.flags.multiattack_defense_from ?? [];
+    if (!from.includes(attacker.id)) {
+      after.flags = { ...after.flags, multiattack_defense_from: [...from, attacker.id] };
+      saveCombatant(db, after);
+    }
+  }
   const damageTaken = damage.reduce((sum, d) => sum + d.applied, 0);
   const damageOutcomes = hit && afterSheet && after.alive && damageTaken > 0
     ? damageTakenOutcomes(afterSheet, {
@@ -936,5 +1036,12 @@ async function runAttack(
     ...(attacker.flags.flurry_strikes ? { flurry_strikes_left: attacker.flags.flurry_strikes } : {}),
     ...(sheet ? { class_features: classFeatures(sheet, attacker) } : {}),
     ...(reaction ? { out_of_turn: true, reason: reaction } : {}),
+    ...(opportunity ? { opportunity_attack: true } : {}),
   });
+}
+
+/** The Hit Point Dice a character has left to spend, read before anything is written. */
+function hitDiceLeft(db: Db, campaignId: number, characterId: number): number {
+  const dice = getCharacterSheet(db, campaignId, characterId)?.hit_dice as { max: number; used: number } | undefined;
+  return dice ? dice.max - dice.used : 0;
 }
