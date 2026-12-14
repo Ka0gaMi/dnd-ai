@@ -10,6 +10,7 @@ import { distanceBetween } from './grid.js';
 import { underSnapshot } from './undo.js';
 import {
   activeCombatant,
+  encounterMap,
   getCombatant,
   listCombatants,
   logCombat,
@@ -36,7 +37,7 @@ import { droppedToZero, afterKill, applyOutcome } from './outcome.js';
 import { revertWildShape } from './spells.js';
 import { reachOf } from './movement.js';
 import { expireMastery } from './mastery.js';
-import { releaseGrapple } from './standard-actions.js';
+import { inPlainSightOf, releaseGrapple, revealHidden } from './standard-actions.js';
 import { expireSourceRiders } from './riders.js';
 
 // --- turns ------------------------------------------------------------------
@@ -106,6 +107,10 @@ function clearOncePerTurn(db: Db, encounter: EncounterRow): void {
       flags.cleaved,
       flags.homebrew_used,
       flags.spent_slot_this_turn,
+      flags.attack_rolled_this_turn,
+      flags.brutal_strike_used,
+      flags.steady_aim,
+      flags.steadied,
     ];
     if (oncePerTurn.every((flag) => flag === undefined)) continue;
     combatant.flags = {
@@ -132,9 +137,51 @@ function clearOncePerTurn(db: Db, encounter: EncounterRow): void {
       cleaved: undefined,
       // The once-a-turn homebrew clauses are keyed the same way, and clear on the same edge.
       homebrew_used: undefined,
+      // Reckless Attack's first roll and Brutal Strike's one use belong to the turn they were made on.
+      attack_rolled_this_turn: undefined,
+      brutal_strike_used: undefined,
+      // Steady Aim's Advantage and its Speed of 0 both end with the current turn, used or not.
+      steady_aim: undefined,
+      steadied: undefined,
     };
     saveCombatant(db, combatant);
   }
+}
+
+/**
+ * Supreme Sneak: whoever a Stealth Attack left hidden this turn stays so only behind Three-Quarters or Total
+ * Cover from every enemy, the test the Hide action makes; in plain sight of any, the Hide ends here.
+ */
+function supremeSneakCover(db: Db, encounter: EncounterRow): CombatLogEntry[] {
+  const entries: CombatLogEntry[] = [];
+  const map = encounterMap(encounter);
+  for (const sneak of listCombatants(db, encounter.id).filter((c) => c.flags.supreme_sneak)) {
+    sneak.flags = { ...sneak.flags, supreme_sneak: undefined };
+    saveCombatant(db, sneak);
+    // Something else this turn - another attack, a spell - already gave the Rogue away.
+    if (!sneak.flags.hidden || !sneak.alive) continue;
+    const seen = inPlainSightOf(map, listCombatants(db, encounter.id), sneak);
+    if (seen.length > 0) {
+      entries.push(
+        ...revealHidden(
+          db,
+          encounter,
+          sneak,
+          `Supreme Sneak lapses, as the turn ends in plain sight of ${seen.map((c) => c.name).join(', ')}`,
+        ),
+      );
+      continue;
+    }
+    entries.push(
+      logCombat(db, encounter, {
+        actor_id: sneak.id,
+        kind: 'feature_note',
+        payload: { feature: 'Supreme Sneak', hidden: true },
+        text: `Supreme Sneak: ${sneak.name} ends the turn behind Three-Quarters or Total Cover from every enemy and stays hidden.`,
+      }),
+    );
+  }
+  return entries;
 }
 
 /**
@@ -524,6 +571,7 @@ async function runAdvanceTurn(db: Db, campaignId: number, rolls?: Record<string,
     log.push(...expireSourceRiders(db, encounter, helped, 'end'));
     log.push(...featureTurnEdge(db, encounter, helped, 'end'));
     log.push(...checkGrapples(db, encounter));
+    log.push(...supremeSneakCover(db, encounter));
     log.push(
       logCombat(db, encounter, {
         actor_id: current.id,

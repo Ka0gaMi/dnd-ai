@@ -148,7 +148,8 @@ export const FIGHTER: FeatureHandler[] = [
     name: 'Tactical Master',
     class: 'fighter',
     level: 9,
-    // Applied in the attack: mastery_property swaps the weapon's own property for Push, Sap or Slow.
+    // Applied in the attack: mastery_property swaps the weapon's own property for Push, Sap or Slow, and only
+    // on a weapon whose own mastery property the Fighter can use (requireAttackOptions).
   },
   {
     index: 'champion-heroic-warrior',

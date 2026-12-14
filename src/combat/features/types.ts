@@ -15,14 +15,15 @@ export type ResourcePeriod = 'short' | 'long' | 'never';
 /** Brutal Strike: the two effects at level 9, and the two Improved Brutal Strike adds at 13. */
 export type BrutalStrikeOption = 'forceful' | 'hamstring' | 'staggering' | 'sundering';
 
-/** Cunning Strike: the three effects at level 5, and the three Devious Strikes adds at 14. */
-export type CunningStrikeOption = 'poison' | 'trip' | 'withdraw' | 'daze' | 'knock_out' | 'obscure';
+/** Cunning Strike: the three effects at level 5, Supreme Sneak's Stealth Attack at 9, and Devious Strikes' three at 14. */
+export type CunningStrikeOption = 'poison' | 'trip' | 'withdraw' | 'stealth_attack' | 'daze' | 'knock_out' | 'obscure';
 
 /** What each Cunning Strike effect costs in Sneak Attack dice. */
 export const CUNNING_STRIKE_COST: Record<CunningStrikeOption, number> = {
   poison: 1,
   trip: 1,
   withdraw: 1,
+  stealth_attack: 1,
   daze: 2,
   obscure: 3,
   knock_out: 6,
@@ -125,6 +126,8 @@ export interface AttackAsk extends FeatureCtx {
   combatants: Combatant[];
   effects: Effect[];
   options: AttackOptions;
+  /** The swing is made out of turn: a reaction, a readied attack or a DM ruling. */
+  out_of_turn?: boolean;
 }
 
 export interface HitAsk extends AttackAsk {

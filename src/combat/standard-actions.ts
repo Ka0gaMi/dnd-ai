@@ -6,6 +6,7 @@ import type { Db } from '../db/connection.js';
 import { STANDARD_ACTIONS } from './actions.js';
 import { conditionRule, isIncapacitated, speedZeroBy } from './conditions.js';
 import { coverBetween, distanceBetween, type Point } from './grid.js';
+import type { BattleMap } from './map.js';
 import { sheetAbilityMod, sheetSkillBonus } from './sheet.js';
 import {
   encounterMap,
@@ -72,6 +73,15 @@ export function revealHidden(db: Db, encounter: EncounterRow, actor: Combatant, 
       text: `${actor.name} is seen again: ${doing}.`,
     }),
   ];
+}
+
+/** 2024: the living enemies a hider stands in plain sight of, short of Three-Quarters or Total Cover from them. */
+export function inPlainSightOf(map: BattleMap, combatants: Combatant[], actor: Combatant): Combatant[] {
+  return combatants.filter((c) => {
+    if (!c.alive || c.team === actor.team) return false;
+    const cover = coverBetween(map, combatants, c, actor).cover;
+    return cover !== 'three_quarters' && cover !== 'total';
+  });
 }
 
 /** An out-of-turn action by a combatant holding a readied one is that readied action going off. */
@@ -269,10 +279,15 @@ export async function standardAction(
 
   switch (id) {
     case 'dash': {
-      actor.movement_left += actor.speed;
+      // Steady Aim holds the Speed at 0 to the end of the turn, so a Dash after it buys nothing.
+      const gained = actor.flags.steadied ? 0 : actor.speed;
+      actor.movement_left += gained;
       actor.flags = { ...actor.flags, dashed: true };
       data = { movement_left: actor.movement_left };
-      note(`${actor.name} dashes: ${actor.speed} ft more, ${actor.movement_left} ft of movement left.`, data);
+      note(
+        `${actor.name} dashes: ${gained} ft more${actor.flags.steadied ? ' (Steady Aim holds their Speed at 0 this turn)' : ''}, ${actor.movement_left} ft of movement left.`,
+        data,
+      );
       break;
     }
     case 'disengage': {
@@ -319,11 +334,7 @@ export async function standardAction(
       const map = encounterMap(encounter);
       const combatants = listCombatants(db, encounter.id);
       // 2024: hiding needs Three-Quarters or Total Cover from everyone who could see you; half is not enough.
-      const seen = combatants.filter((c) => {
-        if (!c.alive || c.team === actor.team) return false;
-        const cover = coverBetween(map, combatants, c, actor).cover;
-        return cover !== 'three_quarters' && cover !== 'total';
-      });
+      const seen = inPlainSightOf(map, combatants, actor);
       if (seen.length > 0) {
         throw new Error(
           `${actor.name} is in plain sight of ${seen.map((c) => c.name).join(', ')}: hiding needs three-quarters cover, total cover or heavy obscurement. Move behind something first - find_position with cover_from finds the cell.`,

@@ -239,6 +239,12 @@ function runMoveToken(
     );
   }
   requireTurn(db, encounter, mover, input.out_of_turn);
+  // Steady Aim: Speed 0 until the turn ends, so no movement handed out after it - a Dash, a Withdraw - is walked.
+  if (mover.flags.steadied) {
+    throw new Error(
+      `${mover.name} took Steady Aim this turn and has Speed 0 until it ends. Call advance_turn first, or attack from where they stand.`,
+    );
+  }
   const reaction = requireReaction(mover, input.out_of_turn, input.reason);
   const combatants = listCombatants(db, encounter.id);
   const map = encounterMap(encounter);

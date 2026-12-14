@@ -21,6 +21,7 @@ import {
   classFeatures,
   critRangeOf,
   attackSources as featureAttackSources,
+  brutalStrikeOptions,
   defenceSources,
   hasFeature,
   hitRiders,
@@ -73,7 +74,14 @@ import {
   spendChosenBoosts,
 } from './resources.js';
 import { criticalExpr, rollDamage, greatWeaponBonus, type DamageResult } from './damage-math.js';
-import { charmedBy, consumeBonusEffects, d20Context, rollD20, askPlayer, applyD20Stance } from './d20.js';
+import {
+  charmedBy,
+  consumeBonusEffects,
+  d20Context,
+  rollD20,
+  askPlayer,
+  applyD20Stance,
+} from './d20.js';
 import { isDowned, damageCombatant, refreshVitals } from './hp.js';
 import { afterDamage } from './effects.js';
 import { droppedToZero, afterKill, applyOutcome, remindersOf } from './outcome.js';
@@ -281,8 +289,17 @@ async function runAttack(
   // The Bardic Inspiration die this attacker is holding, if any: it is read before anything is written.
   const heldDie =
     sheet && attacker.character_id ? heldInspirationDie(db, encounter.campaign_id, attacker.character_id) : null;
-  if (sheet) requireAttackOptions(sheet, attacker, action, options, input.mastery_property, heldDie);
-  else refuseMonsterAttackOptions(attacker, options, input);
+  const weapon = sheet ? weaponOfAction(action.name, sheet) : undefined;
+  // The ability behind the swing: Rage rides on it, Graze deals it, Topple saves against it.
+  const ability = sheet ? weaponAbility(sheet, weapon) : 'str';
+  const own = masteryFor(sheet, action);
+  if (sheet) {
+    requireAttackOptions(sheet, attacker, action, options, input.mastery_property, heldDie, {
+      own_turn: !input.out_of_turn,
+      ability,
+      has_mastery: own !== null,
+    });
+  } else refuseMonsterAttackOptions(attacker, options, input);
   // Cleave's extra swing is part of the attack that earned it: it spends no action and no attack of one.
   const cleaving = input.cleave_from !== undefined;
   // A Flurry of Blows strike is paid for by the Focus Point already spent on the bonus action.
@@ -328,16 +345,12 @@ async function runAttack(
   const distance = distanceBetween(attacker, target);
 
   const extra: RollSource[] = [];
-  const weapon = sheet ? weaponOfAction(action.name, sheet) : undefined;
   if (input.grip === 'two_hands' && sheet && shieldEquipped(sheet)) {
     throw new Error(`${attacker.name} has a shield in the other hand and cannot swing ${action.name} two-handed.`);
   }
-  const own = masteryFor(sheet, action);
   // Tactical Master: a Fighter may swap the weapon's own mastery property for Push, Sap or Slow.
   const mastery = input.mastery_property ? (swappedMastery(input.mastery_property) ?? own) : own;
   if (cleaving) requireCleave(db, encounter, attacker, target, input.cleave_from!, own, action);
-  // The ability behind the swing: Rage rides on it, Graze deals it, Topple saves against it.
-  const ability = sheet ? weaponAbility(sheet, weapon) : 'str';
   const abilityMod = sheet ? sheetAbilityMod(sheet, ability) : 0;
   const parts = gripDamage(action, weapon, input.grip) ?? action.damage ?? [];
   const swung = cleaving ? parts.map((p) => ({ ...p, dice: withoutAbilityMod(p.dice, abilityMod) })) : parts;
@@ -379,6 +392,7 @@ async function runAttack(
         combatants,
         effects,
         options,
+        ...(input.out_of_turn ? { out_of_turn: true } : {}),
       }),
     );
   }
@@ -403,7 +417,20 @@ async function runAttack(
     advantage: input.advantage,
     extra,
   });
-  let advantage = context.advantage;
+  // Brutal Strike: the chosen roll forgoes every Advantage, and mustn't have Disadvantage from anything.
+  const brutal = sheet !== null && brutalStrikeOptions(options.brutal_strike).length > 0;
+  const forgone: string[] = [];
+  if (brutal) {
+    const against = context.named_sources.filter((one) => one.advantage === 'disadvantage').map((one) => one.note);
+    if (against.length > 0) {
+      throw new Error(
+        `Brutal Strike's roll mustn't have Disadvantage, and this one has it (${against.join('; ')}). Leave brutal_strike off this swing, or end the Disadvantage first.`,
+      );
+    }
+    forgone.push(...context.named_sources.filter((one) => one.advantage === 'advantage').map((one) => one.note));
+  }
+  const rollSources = brutal ? context.advantage_sources.filter((one) => one !== 'advantage') : context.advantage_sources;
+  let advantage = brutal ? netAdvantage(rollSources) : context.advantage;
 
   const cover = coverBetween(map, combatants, attacker, target);
   if (!cover.line_of_sight) {
@@ -428,7 +455,7 @@ async function runAttack(
       roll_type: 'attack',
       dc: effectiveAc,
       advantage,
-      advantage_sources: context.advantage_sources,
+      advantage_sources: rollSources,
       target_id: target.id,
       ...(attackBoosts.length ? { boosts_available: attackBoosts } : {}),
     }));
@@ -440,10 +467,13 @@ async function runAttack(
   // result and the log line carry the boosted Advantage and the boosted expression, not the old ones.
   const taken = attackBoosts.filter((one) => (pre?.boosts_chosen ?? []).includes(one.id) && !one.spend_on_fire);
   // A boost's Advantage is a source like any other, so it joins the list a later stance reroll re-nets.
-  const advantageSources = [...context.advantage_sources];
+  const advantageSources = [...rollSources];
   if (taken.some((one) => one.advantage)) {
-    advantageSources.push('advantage');
-    advantage = netAdvantage(advantageSources);
+    if (brutal) forgone.push(...taken.filter((one) => one.advantage).map((one) => one.name));
+    else {
+      advantageSources.push('advantage');
+      advantage = netAdvantage(advantageSources);
+    }
   }
   bonus += taken.reduce((sum, one) => sum + one.bonus, 0);
   const { reroll_note: lucky, ...rolled } = rollD20(
@@ -459,6 +489,16 @@ async function runAttack(
     pre,
   );
   consumeBonusEffects(db, encounter, context.once_bonus_effects);
+  // What a roll on your own turn spends: the record Reckless Attack reads, Brutal Strike's use, Steady Aim's Advantage.
+  if (sheet && !input.out_of_turn) {
+    attacker.flags = {
+      ...attacker.flags,
+      attack_rolled_this_turn: true,
+      ...(brutal ? { brutal_strike_used: true } : {}),
+      ...(attacker.flags.steady_aim ? { steady_aim: undefined } : {}),
+    };
+    saveCombatant(db, attacker);
+  }
   // Cutting Words comes off the roll before it is read, and a Bardic Inspiration die goes on after:
   // the die is only rolled for a swing that would otherwise miss, and only spent when it turns one.
   const cut = cuttingWords(db, encounter, attacker, combatants);
@@ -520,7 +560,8 @@ async function runAttack(
   spendSapVex(db, attacker, target);
 
   const swingNotes = [
-    ...context.notes,
+    ...context.notes.filter((note) => !forgone.includes(note)),
+    ...(brutal ? [`Brutal Strike: Advantage forgone${forgone.length ? ` (${forgone.join('; ')})` : ''}`] : []),
     ...(lucky ? [lucky] : []),
     ...(auraCover ? [auraCover] : []),
     ...(sundered ? ['Sundering Blow: +5 on this attack roll'] : []),
@@ -529,11 +570,13 @@ async function runAttack(
     ...stanceNotes,
     ...(peerlessAim ? ['Boon of Combat Prowess: the miss is turned into a hit (Peerless Aim)'] : []),
   ];
+  // Supreme Sneak: a hit that may carry a Stealth Attack keeps the Hide until its riders say whether it did.
+  const stealthy = hit && attacker.flags.hidden === true && (options.cunning_strike ?? []).includes('stealth_attack');
   const log: CombatLogEntry[] = [
     ...cardBoosts,
     ...blessing,
     ...(cut ? cut.log : []),
-    ...revealHidden(db, encounter, attacker, `attacks ${target.name}`),
+    ...(stealthy ? [] : revealHidden(db, encounter, attacker, `attacks ${target.name}`)),
     ...releaseReady(db, encounter, attacker, reaction),
     logCombat(db, encounter, {
       actor_id: attacker.id,
@@ -643,6 +686,7 @@ async function runAttack(
     combatants,
     effects,
     options,
+    ...(input.out_of_turn ? { out_of_turn: true } : {}),
     advantage,
     critical,
     damage_type: damageParts[0]?.type ?? null,
@@ -650,6 +694,9 @@ async function runAttack(
     roll: { natural, total, dc: effectiveAc, success: hit },
   };
   const riders = sheet ? (hit ? hitRiders(sheet, riderAsk) : missRiders(sheet, riderAsk)) : [];
+  if (stealthy && !riders.some((rider) => rider.kind === 'stance' && rider.flags.supreme_sneak)) {
+    log.push(...revealHidden(db, encounter, attacker, `attacks ${target.name}`));
+  }
   let marked: Extract<HitRider, { kind: 'damage' }> | null = null;
   if (hit && sheet && weapon) {
     const rider = huntersMarkRider(effects, attacker, target, sheet);

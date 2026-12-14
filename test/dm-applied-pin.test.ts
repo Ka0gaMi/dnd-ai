@@ -4,7 +4,7 @@ import type { CombatSheet } from '../src/combat/sheet.js';
 import { feats, invocations } from '../src/srd/data.js';
 
 // Derived from the code, not scraped. The A2b (class features) and A8c (items) waves of the master plan shrink this list.
-const PINNED_COUNT = 32;
+const PINNED_COUNT = 31;
 const PINNED: string[] = [
   'cunning strike: daze',
   'epic boon: Boon of Dimensional Travel',
@@ -25,7 +25,6 @@ const PINNED: string[] = [
   'feature: ranger-feral-senses',
   'feature: rogue-thieves-cant',
   'feature: thief-second-story-work',
-  'feature: thief-supreme-sneak',
   'feature: thief-thiefs-reflexes',
   'feature: warlock-contact-patron',
   'feature: warlock-eldritch-master',

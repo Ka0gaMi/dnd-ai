@@ -99,8 +99,7 @@ export const BARBARIAN: FeatureHandler[] = [
     beforeAttack: (ask) => {
       const reckless = ask.actor.flags.reckless === true || ask.options.reckless === true;
       if (!reckless || ask.ability !== 'str') return [];
-      // Brutal Strike is bought by giving this Advantage up on the swing it is used on.
-      if (ask.options.brutal_strike) return [];
+      // A Brutal Strike swing forgoes this with every other Advantage; the attack takes them off and says so.
       return [{ advantage: 'advantage', note: 'Reckless Attack' }];
     },
     againstMe: (ask) =>
@@ -172,6 +171,7 @@ export const BARBARIAN: FeatureHandler[] = [
     name: 'Brutal Strike',
     class: 'barbarian',
     level: 9,
+    // Refused before the roll out of turn, twice a turn, off Strength or under Disadvantage (requireAttackOptions, attack).
     onHit: (ask) => {
       const chosen = brutalStrikeOptions(ask.options.brutal_strike);
       if (chosen.length === 0 || ask.ability !== 'str') return [];
