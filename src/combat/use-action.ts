@@ -89,6 +89,8 @@ import {
   requireTurn,
   requireEconomy,
   spendResource,
+  recordTurnDone,
+  requireTurnLimit,
   requireReaction,
   reactionText,
   spendFeatureCost,
@@ -211,6 +213,12 @@ async function runFeatureActionCall(
       combatants,
       round: encounter.round,
       action_id: action.id,
+      target_ids: namedIds,
+      sees: (other) =>
+        !actor.conditions.includes('blinded') &&
+        !other.conditions.includes('invisible') &&
+        coverBetween(encounterMap(encounter), combatants, actor, other).line_of_sight,
+      ...(input.out_of_turn ? { out_of_turn: true } : {}),
       ...(input.amount === undefined ? {} : { amount: input.amount }),
       ...(input.slot_level === undefined ? {} : { slot_level: input.slot_level }),
       ...(input.point === undefined ? {} : { point: input.point }),
@@ -561,6 +569,7 @@ async function runFeatureActionCall(
     }
     if (!save.success) {
       const laid: number[] = [];
+      const laidNames: string[] = [];
       for (const condition of forced.conditions ?? []) {
         const immune = immuneTo(db, encounter, who, condition);
         if (immune) {
@@ -597,12 +606,32 @@ async function runFeatureActionCall(
           target_id: who.id,
         });
         laid.push(created.effect.id);
+        laidNames.push(condition);
         log.push(created.entry, ...created.landed);
       }
       if (forced.ends_on_damage && laid.length > 0) {
         const fresh = getCombatant(db, encounter.id, who.id);
-        fresh.flags = { ...fresh.flags, turned: { effect_ids: laid, feature: action.name } };
+        // A creature already turned by another feature keeps those effects on the list: one hit ends them all.
+        const prior = fresh.flags.turned;
+        const feature = prior && prior.feature !== action.name ? `${prior.feature} and ${action.name}` : action.name;
+        fresh.flags = { ...fresh.flags, turned: { effect_ids: [...(prior?.effect_ids ?? []), ...laid], feature } };
         saveCombatant(db, fresh);
+      }
+      // Abjure Foes: for as long as the condition holds, the creature gets one of move, action or Bonus Action a turn.
+      if (forced.turn_limit && laid.length > 0) {
+        const fresh = getCombatant(db, encounter.id, who.id);
+        const limits = laid.map((effect_id, i) => ({ feature: action.name, effect_id, condition: laidNames[i]! }));
+        fresh.flags = { ...fresh.flags, turn_limit: [...(fresh.flags.turn_limit ?? []), ...limits] };
+        saveCombatant(db, fresh);
+        log.push(
+          logCombat(db, encounter, {
+            actor_id: actor.id,
+            target_id: who.id,
+            kind: 'feature_note',
+            payload: { feature: action.name, turn_limit: true },
+            text: `${action.name}: while ${who.name} is frightened this way, on each of its turns it can only move, take an action or take a Bonus Action.`,
+          }),
+        );
       }
     }
     saveRows.push(row);
@@ -1154,8 +1183,11 @@ async function runUseAction(
     if (!input.out_of_turn && !freeOfEconomy) {
       requireEconomy(actor, known?.kind === 'bonus_action' ? 'bonus' : 'action', input.action_name);
     }
+    // Standing up spends movement, so under a turn limit it is the turn's move.
+    if (!input.out_of_turn && freeOfEconomy) requireTurnLimit(actor, 'move', 'standing up');
     const released = releaseReady(db, encounter, actor, reaction);
     const done = await standardAction(db, encounter, actor, standard, input);
+    if (!input.out_of_turn && freeOfEconomy) recordTurnDone(actor, 'move');
     // Standing up is movement, not the Action; out of turn it still costs the reaction.
     if (!freeOfEconomy || input.out_of_turn) spendResource(actor, 'action', input.out_of_turn);
     saveCombatant(db, actor);

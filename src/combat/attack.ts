@@ -24,6 +24,7 @@ import {
   attackSources as featureAttackSources,
   brutalStrikeOptions,
   defenceSources,
+  defensiveTactic,
   hasFeature,
   hitRiders,
   irresistibleOffense,
@@ -431,7 +432,9 @@ async function runAttack(
   }
   // What the target's own features do to the roll: a raging Barbarian that attacked recklessly is easier to hit.
   const targetSheet = sheetOf(db, target);
-  if (targetSheet) extra.push(...defenceSources(targetSheet, target));
+  if (targetSheet) {
+    extra.push(...defenceSources(targetSheet, target, { attacker, ...(opportunity ? { opportunity_attack: true } : {}) }));
+  }
   // The boosts this swing offers, worked out before the card goes out and again once it has been paid
   // for: the reply lists what is left, not what was on the table when the call started.
   const boostCtx: Omit<ClauseCtx, 'sheet'> = {
@@ -951,6 +954,14 @@ async function runAttack(
 
   const after = getCombatant(db, encounter.id, target.id);
   const afterSheet = sheetOf(db, after);
+  // Multiattack Defense: a creature that hits the Ranger has Disadvantage on its other attack rolls against them this turn.
+  if (hit && afterSheet && attacker.id !== after.id && defensiveTactic(afterSheet) === 'Multiattack Defense') {
+    const from = after.flags.multiattack_defense_from ?? [];
+    if (!from.includes(attacker.id)) {
+      after.flags = { ...after.flags, multiattack_defense_from: [...from, attacker.id] };
+      saveCombatant(db, after);
+    }
+  }
   const damageTaken = damage.reduce((sum, d) => sum + d.applied, 0);
   const damageOutcomes = hit && afterSheet && after.alive && damageTaken > 0
     ? damageTakenOutcomes(afterSheet, {

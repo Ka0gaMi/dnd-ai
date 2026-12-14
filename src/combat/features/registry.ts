@@ -11,7 +11,6 @@ import {
   type CunningStrikeOption,
   CUNNING_STRIKE_COST,
   DEVIOUS_STRIKES,
-  CUNNING_STRIKE_DM_APPLIED,
   type D20Stance,
   type FeatureAction,
   type AttackAsk,
@@ -19,6 +18,7 @@ import {
   type SaveAsk,
   type CheckAsk,
   type DamageTakenAsk,
+  type DefenceAsk,
   type RollSource,
   type HitRider,
   type CastAsk,
@@ -230,9 +230,12 @@ export function sneakAttackRiders(ask: HitAsk): HitRider[] {
     }
     if (effect === 'daze') {
       riders.push({
-        kind: 'note',
+        kind: 'save_turn_limit',
         feature: 'Devious Strikes',
-        note: `Devious Strikes (Daze, 2d6): CON save DC ${dc} or ${CUNNING_STRIKE_DM_APPLIED.daze}`,
+        ability: 'con',
+        dc,
+        limit: 'Daze',
+        note: `Devious Strikes (Daze, 2d6): CON save DC ${dc} or on its next turn it can only move, take an action or take a Bonus Action.`,
       });
     }
     if (effect === 'obscure') {
@@ -440,13 +443,31 @@ export function attackSources(sheet: CombatSheet, ask: Ask<AttackAsk>): RollSour
   return out;
 }
 
-/** What the target's own features do to an attack roll made against it. */
-export function defenceSources(sheet: CombatSheet, actor: Combatant): RollSource[] {
+/** What the target's own features do to an attack roll made against it, by that attacker. */
+export function defenceSources(sheet: CombatSheet, actor: Combatant, against: Omit<Ask<DefenceAsk>, 'actor'> = {}): RollSource[] {
   const out: RollSource[] = [];
   for (const { handler, feature } of liveFeatures(sheet)) {
-    out.push(...(handler.againstMe?.({ sheet, actor, feature }) ?? []));
+    out.push(...(handler.againstMe?.({ ...against, sheet, actor, feature }) ?? []));
   }
   return out;
+}
+
+/** Defensive Tactics: the option this Hunter chose, Escape the Horde when none was stored, or null without the feature. */
+export function defensiveTactic(sheet: CombatSheet): 'Escape the Horde' | 'Multiattack Defense' | null {
+  const held = heldFeatures(sheet).find((one) => one.handler.index === 'hunter-defensive-tactics');
+  if (!held) return null;
+  return /multiattack/i.test((held.feature.mechanics?.options ?? [])[0] ?? '') ? 'Multiattack Defense' : 'Escape the Horde';
+}
+
+/** What a creature has done itself on its own turn so far: the facts a turn limit and Superior Defense read. */
+export function turnDone(actor: Combatant): { move: boolean; action: boolean; bonus: boolean; attack: boolean } {
+  const done = actor.flags.turn_done ?? [];
+  return {
+    move: done.includes('move') || actor.flags.moved_this_turn === true,
+    action: done.includes('action') || actor.action_used,
+    bonus: done.includes('bonus') || actor.bonus_used,
+    attack: actor.flags.attack_rolled_this_turn === true,
+  };
 }
 
 export function saveSources(sheet: CombatSheet, ask: Ask<SaveAsk>): RollSource[] {

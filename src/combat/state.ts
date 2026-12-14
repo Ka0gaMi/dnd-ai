@@ -70,6 +70,15 @@ export interface CombatFlags {
   supreme_sneak?: boolean;
   /** Any movement this creature made itself this turn; Steady Aim needs it clear. Forced movement is not it. */
   moved_this_turn?: boolean;
+  /** What this creature did itself on its own turn, in the order it did it: the record a turn limit and Superior Defense read. */
+  turn_done?: Array<'move' | 'action' | 'bonus'>;
+  /**
+   * Daze and Abjure Foes: on its turn it may only move, take an action or take a Bonus Action. An entry with
+   * effect_id holds while that effect's condition does; one without holds for the next turn it is armed on.
+   */
+  turn_limit?: Array<{ feature: string; effect_id?: number; condition?: string; armed?: boolean }>;
+  /** Multiattack Defense: the creatures that hit this Ranger with an attack roll this turn. */
+  multiattack_defense_from?: number[];
   /** The movers whose paused move left this creature's reach: its out-of-turn attack on one is an opportunity attack. */
   opportunity_against?: number[];
   /** Addle or Staggering Blow: no opportunity attacks until the start of that combatant's next turn. */

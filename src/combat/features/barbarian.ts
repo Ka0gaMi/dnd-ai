@@ -36,19 +36,27 @@ export const BARBARIAN: FeatureHandler[] = [
             cost: { resource: 'rage', amount: 1 },
             targets: 'self',
           },
-    resolve: (ask) => ({
-      economy: 'bonus_action',
-      spend: { resource: 'rage', amount: 1 },
-      flags: { raging: { extended_round: ask.round, rounds_left: RAGE_ROUNDS } },
-      text: `${ask.actor.name} rages: Resistance to bludgeoning, piercing and slashing damage, +${resourceMax(ask.sheet, 'rage_damage')} damage on Strength attacks, Advantage on Strength checks and saves, and no spellcasting or Concentration.`,
-      // Instinctive Pounce, at level 7, rides on the very bonus action that starts the Rage.
-      ...(hasFeature(ask.sheet, 'barbarian-instinctive-pounce')
-        ? {
-            movement_ft: Math.floor(ask.actor.speed / 2),
-            notes: ['Instinctive Pounce: half your Speed comes with the Rage.'],
-          }
-        : {}),
-    }),
+    resolve: (ask) => {
+      const pounce = hasFeature(ask.sheet, 'barbarian-instinctive-pounce');
+      // Mindless Rage: "If you're Charmed or Frightened when you enter your Rage, the condition ends on you."
+      const shaken = hasFeature(ask.sheet, 'berserker-mindless-rage')
+        ? ['charmed', 'frightened'].filter((c) => ask.actor.conditions.includes(c))
+        : [];
+      const notes = [
+        ...(pounce ? ['Instinctive Pounce: half your Speed comes with the Rage.'] : []),
+        ...(shaken.length ? [`Mindless Rage: the ${shaken.join(' and ')} condition ends as the Rage begins.`] : []),
+      ];
+      return {
+        economy: 'bonus_action',
+        spend: { resource: 'rage', amount: 1 },
+        flags: { raging: { extended_round: ask.round, rounds_left: RAGE_ROUNDS } },
+        text: `${ask.actor.name} rages: Resistance to bludgeoning, piercing and slashing damage, +${resourceMax(ask.sheet, 'rage_damage')} damage on Strength attacks, Advantage on Strength checks and saves, and no spellcasting or Concentration.`,
+        // Instinctive Pounce, at level 7, rides on the very bonus action that starts the Rage.
+        ...(pounce ? { movement_ft: Math.floor(ask.actor.speed / 2) } : {}),
+        ...(shaken.length ? { remove_conditions: shaken } : {}),
+        ...(notes.length ? { notes } : {}),
+      };
+    },
     passive: (sheet) => ({
       note: `Rage: Resistance to bludgeoning, piercing and slashing while it is running, and +${resourceMax(sheet, 'rage_damage')} damage on Strength attacks.`,
     }),

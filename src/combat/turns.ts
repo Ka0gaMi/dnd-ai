@@ -8,6 +8,7 @@ import { exhaustionPenalty, isIncapacitated, speedZeroBy } from './conditions.js
 import { hasFeature, holyNimbusDamage, turnOutcomes } from './features.js';
 import { distanceBetween } from './grid.js';
 import { underSnapshot } from './undo.js';
+import { turnLimits } from './resources.js';
 import {
   activeCombatant,
   encounterMap,
@@ -82,6 +83,12 @@ const turnFlags = (flags: CombatFlags): CombatFlags => ({
   ...(flags.stunning_strike_saved ? { stunning_strike_saved: flags.stunning_strike_saved } : {}),
   // Persistent Rage was offered at Initiative and stays on offer until this turn of theirs ends.
   ...(flags.persistent_rage_offered ? { persistent_rage_offered: true } : {}),
+  // Turn Undead's and Abjure Foes' minute ends on damage however many of the creature's turns pass first.
+  ...(flags.turned ? { turned: flags.turned } : {}),
+  // A Daze waiting for "its next turn" is armed by this one; an Abjure Foes limit lasts as its condition does.
+  ...(flags.turn_limit?.length
+    ? { turn_limit: flags.turn_limit.map((one) => (one.effect_id === undefined ? { ...one, armed: true } : one)) }
+    : {}),
 });
 
 /**
@@ -116,6 +123,7 @@ function clearOncePerTurn(db: Db, encounter: EncounterRow): void {
       flags.steadied,
       flags.opportunity_against,
       flags.no_oa_move_ft,
+      flags.multiattack_defense_from,
     ];
     if (oncePerTurn.every((flag) => flag === undefined)) continue;
     combatant.flags = {
@@ -151,6 +159,8 @@ function clearOncePerTurn(db: Db, encounter: EncounterRow): void {
       // An opportunity a paused move offered, and movement that provokes none, belong to the turn they came in.
       opportunity_against: undefined,
       no_oa_move_ft: undefined,
+      // Multiattack Defense holds against the creature that hit "this turn", and no longer.
+      multiattack_defense_from: undefined,
     };
     saveCombatant(db, combatant);
   }
@@ -602,6 +612,14 @@ async function runAdvanceTurn(db: Db, campaignId: number, rolls?: Record<string,
     log.push(...(await tickEffects(db, encounter, current.id, 'end', rolls)));
     // Help runs out when the creature it was given to has had its turn.
     const helped = getCombatant(db, encounter.id, current.id);
+    // A Daze held this one turn and ends with it; a limit whose condition has gone goes with it.
+    if (helped.flags.turn_limit) {
+      const kept = helped.flags.turn_limit.filter((one) =>
+        one.effect_id === undefined ? !one.armed : helped.conditions.includes(one.condition ?? 'frightened'),
+      );
+      helped.flags = { ...helped.flags, turn_limit: kept.length ? kept : undefined };
+      saveCombatant(db, helped);
+    }
     if (helped.flags.helped_by || helped.flags.cleave_ready || helped.flags.persistent_rage_offered) {
       // Cleave follows a hit from this turn, so the opening it left closes with the turn; so does the
       // Persistent Rage the Barbarian was offered when Initiative was rolled.
@@ -695,6 +713,17 @@ async function runAdvanceTurn(db: Db, campaignId: number, rolls?: Record<string,
   log.push(...(await auraTurnDamage(db, moved, actor)));
   actor = getCombatant(db, moved.id, next.id);
   log.push(...featureTurnEdge(db, moved, actor, 'start'));
+  const limits = turnLimits(getCombatant(db, moved.id, actor.id));
+  if (limits.length) {
+    log.push(
+      logCombat(db, moved, {
+        actor_id: actor.id,
+        kind: 'feature_note',
+        payload: { turn_limit: limits },
+        text: `${actor.name} can only move, take an action or take a Bonus Action this turn (${limits.join(', ')}): the first of them decides.`,
+      }),
+    );
+  }
   log.push(
     logCombat(db, moved, {
       actor_id: actor.id,

@@ -1,5 +1,5 @@
 // The Rogue features as engine mechanics; registry.ts files this array in FEATURES.
-import { CUNNING_STRIKE_DM_APPLIED, type FeatureHandler } from './types.js';
+import type { FeatureHandler } from './types.js';
 import { featureDc, epicBoon } from './shared.js';
 import { sneakAttackRiders } from './registry.js';
 
@@ -182,9 +182,7 @@ export const ROGUE: FeatureHandler[] = [
     level: 14,
     // Applied by Sneak Attack: Daze, Knock Out and Obscure join the Cunning Strike options.
     passive: (sheet) => ({
-      note: `Devious Strikes: attack {cunning_strike: ["daze"]} costs 2d6 and is left to you - ${
-        CUNNING_STRIKE_DM_APPLIED.daze
-      } ["obscure"] costs 3d6 for a DEX save or Blinded until the end of its next turn, ["knock_out"] 6d6 for a CON save or Unconscious for a minute. DC ${featureDc(
+      note: `Devious Strikes: attack {cunning_strike: ["daze"]} costs 2d6 for a CON save or, on its next turn, only one of moving, taking an action or taking a Bonus Action; ["obscure"] costs 3d6 for a DEX save or Blinded until the end of its next turn, ["knock_out"] 6d6 for a CON save or Unconscious for a minute. DC ${featureDc(
         sheet,
         'dex',
       )}.`,
