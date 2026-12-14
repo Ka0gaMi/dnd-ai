@@ -1,8 +1,7 @@
 name: CI
 
+# Pull requests only: the branch rule requires the `ci` check and an up-to-date branch, so what ran here is what lands.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -12,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  server:
+  typecheck:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +21,21 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
+
+  server:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm test -- --shard=${{ matrix.shard }}/3
 
   web:
     runs-on: ubuntu-latest
@@ -62,3 +75,20 @@ jobs:
           name: visual-changelog
           path: visual-changelog/
           if-no-files-found: warn
+
+  # The one check the branch rule requires: it passes only when every job above succeeded, not skipped or cancelled.
+  ci:
+    needs: [typecheck, server, web, screens]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "needed jobs: $RESULTS"
+          count=0
+          for result in $RESULTS; do
+            count=$((count + 1))
+            if [ "$result" != success ]; then echo "a needed job ended as $result"; exit 1; fi
+          done
+          if [ "$count" -ne 4 ]; then echo "expected 4 needed jobs, saw $count"; exit 1; fi

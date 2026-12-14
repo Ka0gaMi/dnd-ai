@@ -184,6 +184,29 @@ async function settle(page: Page, ms: number): Promise<void> {
   await sleep(ms);
 }
 
+// Resolves true once the window has the asked size and the page's width, height and top bar (its fold) read the same
+// for three frames in a row; false after about 2 s without that.
+const LAYOUT_STILL = `([width, height]) => new Promise((done) => {
+  const look = () => JSON.stringify([innerWidth, innerHeight, document.documentElement.scrollWidth, document.documentElement.scrollHeight, window.__screens.bar()]);
+  let last = '', same = 0, frames = 0;
+  const tick = () => {
+    const now = look();
+    same = now === last && innerWidth === width && innerHeight === height ? same + 1 : 0;
+    last = now;
+    frames += 1;
+    if (same >= 2) done(true); else if (frames > 120) done(false); else requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+})`;
+
+/** Resizes, waits for the layout itself to stand still, then keeps `floor` ms as a fixed minimum; returns false if it never stood still. */
+async function resizeAndSettle(page: Page, size: { width: number; height: number }, floor: number): Promise<boolean> {
+  await page.setViewportSize(size);
+  const still = await page.evaluate<boolean>(`(${LAYOUT_STILL})([${size.width}, ${size.height}])`).catch(() => false);
+  await sleep(floor);
+  return still;
+}
+
 async function openContext(browser: Browser, theme: Theme, size: { width: number; height: number }, prefs: Record<string, string>): Promise<BrowserContext> {
   const context = await browser.newContext({ viewport: size, colorScheme: theme, reducedMotion: 'reduce' });
   const stored = { 'dnd-ai.theme': theme, ...prefs };
@@ -213,6 +236,76 @@ function line(g: Grouped): string {
   return `- **${g.where}** · ${g.check} · ${g.what} (seen at ${g.seen.join(', ')}${details})`;
 }
 
+/** One theme's pass: every screen at every size, then the top bar sweep, into this pass's own lists. */
+async function themePass(
+  browser: Browser,
+  base: string,
+  seeded: Seeded,
+  theme: Theme,
+  dir: string,
+  into: { findings: Finding[]; pictures: string[]; restless: number },
+): Promise<void> {
+  const { findings, pictures } = into;
+  for (const screen of SCREENS) {
+    const context = await openContext(browser, theme, SIZES[0], screen.prefs(seeded));
+    const page = await context.newPage();
+    let seen = `${SIZES[0].width}x${SIZES[0].height} ${theme}`;
+    page.on('console', (message) => {
+      if (message.type() !== 'error' || ignorableConsole(message.text(), message.location().url)) return;
+      // A failed load names its address; any other message names none, since bundle names change with every build.
+      const url = message.location().url;
+      const where = url && message.text().startsWith('Failed to load resource') ? ` (${stable(new URL(url).pathname, 40)})` : '';
+      findings.push({ where: screen.name, check: 'console', what: stable(message.text()) + where, seen });
+    });
+    page.on('pageerror', (error) => findings.push({ where: screen.name, check: 'console', what: `uncaught: ${stable(error.message)}`, seen }));
+    try {
+      await page.goto(base + screen.hash(seeded), { waitUntil: 'load' });
+      for (const selector of screen.ready) {
+        try {
+          await page.locator(selector).first().waitFor({ state: 'attached', timeout: 15_000 });
+        } catch {
+          findings.push({ where: screen.name, check: 'runner', what: `never showed ${selector}`, seen });
+        }
+      }
+      await page.evaluate('document.fonts.ready.then(() => true)');
+      await settle(page, 800);
+      for (const size of SIZES) {
+        seen = `${size.width}x${size.height} ${theme}`;
+        if (!(await resizeAndSettle(page, size, 400))) into.restless += 1;
+        findings.push(...judge(screen, await page.evaluate<Measure>('window.__screens.measure()'), seen));
+        const file = `${screen.name}-${size.width}x${size.height}-${theme}.png`;
+        await page.screenshot({ path: join(dir, file), fullPage: screen.fullPage, timeout: 60_000 });
+        pictures.push(file);
+      }
+      say(`screens: ${screen.name} ${theme} done`);
+    } finally {
+      await context.close();
+    }
+  }
+
+  // The top bar must fold to fit at every width, not just the three photographed.
+  const sweep = SCREENS.find((s) => s.name === 'fight')!;
+  const context = await openContext(browser, theme, { width: SWEEP.to, height: 720 }, {});
+  try {
+    const page = await context.newPage();
+    await page.goto(base + sweep.hash(seeded), { waitUntil: 'load' });
+    await page.locator('header.top .place').first().waitFor({ state: 'attached', timeout: 15_000 });
+    await page.evaluate('document.fonts.ready.then(() => true)');
+    await settle(page, 500);
+    for (let width = SWEEP.from; width <= SWEEP.to; width += SWEEP.step) {
+      if (!(await resizeAndSettle(page, { width, height: 720 }, 120))) into.restless += 1;
+      const bar = await page.evaluate<BarMeasure | null>('window.__screens.bar()');
+      const problems = bar === null ? ['the bar is missing'] : barOverflow(bar);
+      for (const problem of problems) {
+        findings.push({ where: 'top bar sweep', check: 'bar-overflow', what: stable(problem), seen: `${width}px ${theme}`, detail: problem });
+      }
+    }
+    say(`screens: top bar sweep ${theme} done`);
+  } finally {
+    await context.close();
+  }
+}
+
 async function main(): Promise<number> {
   const started = Date.now();
   if (!process.argv.includes('--no-build')) {
@@ -237,69 +330,29 @@ async function main(): Promise<number> {
     server = await startHttpServer(db, { port: 0, secret: 'screens0123456789abcdef0123456789' });
     const base = `http://127.0.0.1:${server.port}/`;
     browser = await launchBrowser(chromium, false, channelsFor(process.platform));
+    const open = browser;
 
-    for (const theme of THEMES) {
-      for (const screen of SCREENS) {
-        const context = await openContext(browser, theme, SIZES[0], screen.prefs(seeded));
-        const page = await context.newPage();
-        let seen = `${SIZES[0].width}x${SIZES[0].height} ${theme}`;
-        page.on('console', (message) => {
-          if (message.type() !== 'error' || ignorableConsole(message.text(), message.location().url)) return;
-          // A failed load names its address; any other message names none, since bundle names change with every build.
-          const url = message.location().url;
-          const where = url && message.text().startsWith('Failed to load resource') ? ` (${stable(new URL(url).pathname, 40)})` : '';
-          findings.push({ where: screen.name, check: 'console', what: stable(message.text()) + where, seen });
-        });
-        page.on('pageerror', (error) => findings.push({ where: screen.name, check: 'console', what: `uncaught: ${stable(error.message)}`, seen }));
-        try {
-          await page.goto(base + screen.hash(seeded), { waitUntil: 'load' });
-          for (const selector of screen.ready) {
-            try {
-              await page.locator(selector).first().waitFor({ state: 'attached', timeout: 15_000 });
-            } catch {
-              findings.push({ where: screen.name, check: 'runner', what: `never showed ${selector}`, seen });
-            }
-          }
-          await page.evaluate('document.fonts.ready.then(() => true)');
-          await settle(page, 800);
-          for (const size of SIZES) {
-            seen = `${size.width}x${size.height} ${theme}`;
-            await page.setViewportSize(size);
-            await settle(page, 400);
-            findings.push(...judge(screen, await page.evaluate<Measure>('window.__screens.measure()'), seen));
-            const file = `${screen.name}-${size.width}x${size.height}-${theme}.png`;
-            await page.screenshot({ path: join(out.dir, file), fullPage: screen.fullPage, timeout: 60_000 });
-            pictures.push(file);
-          }
-          say(`screens: ${screen.name} ${theme} done`);
-        } finally {
-          await context.close();
-        }
-      }
-
-      // The top bar must fold to fit at every width, not just the three photographed.
-      const sweep = SCREENS.find((s) => s.name === 'fight')!;
-      const context = await openContext(browser, theme, { width: SWEEP.to, height: 720 }, {});
-      try {
-        const page = await context.newPage();
-        await page.goto(base + sweep.hash(seeded), { waitUntil: 'load' });
-        await page.locator('header.top .place').first().waitFor({ state: 'attached', timeout: 15_000 });
-        await page.evaluate('document.fonts.ready.then(() => true)');
-        await settle(page, 500);
-        for (let width = SWEEP.from; width <= SWEEP.to; width += SWEEP.step) {
-          await page.setViewportSize({ width, height: 720 });
-          await settle(page, 120);
-          const bar = await page.evaluate<BarMeasure | null>('window.__screens.bar()');
-          const problems = bar === null ? ['the bar is missing'] : barOverflow(bar);
-          for (const problem of problems) {
-            findings.push({ where: 'top bar sweep', check: 'bar-overflow', what: stable(problem), seen: `${width}px ${theme}`, detail: problem });
-          }
-        }
-        say(`screens: top bar sweep ${theme} done`);
-      } finally {
-        await context.close();
-      }
+    // Each theme keeps its own lists, joined in theme order after, so the report does not depend on how the passes interleave.
+    const passes = THEMES.map(() => ({ findings: [] as Finding[], pictures: [] as string[], restless: 0 }));
+    const run = (i: number): Promise<void> =>
+      themePass(open, base, seeded, THEMES[i], out.dir, passes[i]).catch((error: unknown) => {
+        passes[i].findings.push({ where: 'gate', check: 'runner', what: stable(error instanceof Error ? error.message : String(error), 200), seen: 'run' });
+      });
+    if (process.argv.includes('--serial')) {
+      for (let i = 0; i < THEMES.length; i += 1) await run(i);
+    } else {
+      await Promise.all(THEMES.map((_, i) => run(i)));
     }
+    for (const [i, pass] of passes.entries()) {
+      findings.push(...pass.findings);
+      pictures.push(...pass.pictures);
+      if (pass.restless > 0) say(`screens: ${THEMES[i]}: the layout never stood still after ${pass.restless} resize(s); measured after the fixed wait`);
+    }
+    pictures.sort();
+
+    // The fight's waiting roll is only looked at; a pass that answered it would have changed what the other photographed.
+    const waiting = db.prepare('SELECT COUNT(*) AS n FROM pending_roll WHERE campaign_id = ? AND resolved_at IS NULL').get(seeded.fight) as { n: number };
+    if (waiting.n !== 1) findings.push({ where: 'fight', check: 'runner', what: 'the waiting roll was answered during the run', seen: 'run' });
   } catch (error) {
     findings.push({ where: 'gate', check: 'runner', what: stable(error instanceof Error ? error.message : String(error), 200), seen: 'run' });
   } finally {
