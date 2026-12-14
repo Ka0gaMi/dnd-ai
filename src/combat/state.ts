@@ -70,6 +70,14 @@ export interface CombatFlags {
   supreme_sneak?: boolean;
   /** Any movement this creature made itself this turn; Steady Aim needs it clear. Forced movement is not it. */
   moved_this_turn?: boolean;
+  /** The movers whose paused move left this creature's reach: its out-of-turn attack on one is an opportunity attack. */
+  opportunity_against?: number[];
+  /** Addle or Staggering Blow: no opportunity attacks until the start of that combatant's next turn. */
+  no_opportunity_attacks?: { feature: string; until_start_of: number };
+  /** Movement that provokes no opportunity attacks, spent before the rest of movement_left; it ends with the turn. */
+  no_oa_move_ft?: number;
+  /** Stunning Strike saved against: Speed halved, and Advantage on the next attack roll against it, until by_id's turn. */
+  stunning_strike_saved?: { by_id: number; advantage: boolean };
   /** Uncanny Dodge and Deflect Attacks, declared ahead of the blow they soften. */
   uncanny_dodge_ready?: boolean;
   deflect_ready?: boolean;

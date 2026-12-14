@@ -65,6 +65,8 @@ export {
   type ResourcePeriod,
   type BrutalStrikeOption,
   type CunningStrikeOption,
+  type OpenHandOption,
+  type LifedrinkerType,
   CUNNING_STRIKE_COST,
   DEVIOUS_STRIKES,
   CUNNING_STRIKE_DM_APPLIED,

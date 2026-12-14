@@ -29,6 +29,8 @@ export interface SwingFacts {
   ability: Ability;
   /** The attacker can use this weapon's own mastery property. */
   has_mastery: boolean;
+  /** The Hit Point Dice the attacker has left, read when Lifedrinker's heal is asked for. */
+  hit_dice_left?: number;
 }
 
 /**
@@ -178,6 +180,41 @@ export function requireAttackOptions(
     }
     if (!/unarmed strike/i.test(action.name)) {
       throw new Error(`Flurry of Blows throws Unarmed Strikes; ${action.name} is not one.`);
+    }
+  }
+  if (options.open_hand) {
+    if (!hasFeature(sheet, 'open-hand-technique')) missing('open_hand', 'Open Hand Technique');
+    if (!options.flurry) {
+      throw new Error(
+        'Open Hand Technique rides on a hit from Flurry of Blows: pass flurry true on the same attack, after use_action {action_name: "flurry_of_blows"}.',
+      );
+    }
+  }
+  if (options.lifedrinker) {
+    if (!hasInvocation(sheet, 'Lifedrinker')) missing('lifedrinker', 'Lifedrinker invocation');
+    if (!hasInvocation(sheet, 'Pact of the Blade') || action.kind !== 'melee_weapon_attack') {
+      throw new Error(`Lifedrinker rides on a hit with a pact weapon, and ${action.name} is not one. Leave lifedrinker off this attack.`);
+    }
+    if (attacker.flags.lifedrinker_used) {
+      throw new Error(`${attacker.name} has already used Lifedrinker this turn; it is once per turn. Leave lifedrinker off until their next turn.`);
+    }
+    if (options.lifedrinker.heal && (swing.hit_dice_left ?? 0) <= 0) {
+      throw new Error(
+        `${attacker.name} has no Hit Point Dice left for Lifedrinker's heal. Leave heal off; a short or long rest gives them back.`,
+      );
+    }
+  }
+  if (options.sacred_radiant) {
+    if (!hasFeature(sheet, 'devotion-sacred-weapon')) missing('sacred_radiant', 'Sacred Weapon');
+    const blessed = options.sacred_weapon ? action.name : attacker.flags.sacred_weapon?.weapon;
+    if (!blessed) {
+      throw new Error(
+        `${attacker.name} has no Sacred Weapon running, so no weapon is blessed to deal Radiant damage. Pass sacred_weapon true on an attack of the Attack action to bless it first.`,
+      );
+    }
+    const same = blessed === 'the weapon in hand' || action.name.toLowerCase().includes(blessed.toLowerCase());
+    if (action.kind !== 'melee_weapon_attack' || !same) {
+      throw new Error(`Sacred Weapon blessed ${blessed}, and ${action.name} is not it. Swing ${blessed} with sacred_radiant, or leave sacred_radiant off.`);
     }
   }
   if (options.sacred_weapon) {

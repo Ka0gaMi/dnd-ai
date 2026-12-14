@@ -77,6 +77,9 @@ const turnFlags = (flags: CombatFlags): CombatFlags => ({
   ...(flags.staggered ? { staggered: true } : {}),
   ...(flags.sundering_blow ? { sundering_blow: flags.sundering_blow } : {}),
   ...(flags.studied_target ? { studied_target: flags.studied_target } : {}),
+  // Addle, Staggering Blow and a saved Stunning Strike end at the start of a turn expireTurnStartFlags names.
+  ...(flags.no_opportunity_attacks ? { no_opportunity_attacks: flags.no_opportunity_attacks } : {}),
+  ...(flags.stunning_strike_saved ? { stunning_strike_saved: flags.stunning_strike_saved } : {}),
   // Persistent Rage was offered at Initiative and stays on offer until this turn of theirs ends.
   ...(flags.persistent_rage_offered ? { persistent_rage_offered: true } : {}),
 });
@@ -111,6 +114,8 @@ function clearOncePerTurn(db: Db, encounter: EncounterRow): void {
       flags.brutal_strike_used,
       flags.steady_aim,
       flags.steadied,
+      flags.opportunity_against,
+      flags.no_oa_move_ft,
     ];
     if (oncePerTurn.every((flag) => flag === undefined)) continue;
     combatant.flags = {
@@ -143,9 +148,45 @@ function clearOncePerTurn(db: Db, encounter: EncounterRow): void {
       // Steady Aim's Advantage and its Speed of 0 both end with the current turn, used or not.
       steady_aim: undefined,
       steadied: undefined,
+      // An opportunity a paused move offered, and movement that provokes none, belong to the turn they came in.
+      opportunity_against: undefined,
+      no_oa_move_ft: undefined,
     };
     saveCombatant(db, combatant);
   }
+}
+
+/**
+ * The windows that close at the start of one combatant's turn, whoever carries them: Addle's and Staggering
+ * Blow's bar on opportunity attacks, and the halved Speed and Advantage of a saved-against Stunning Strike.
+ */
+function expireTurnStartFlags(db: Db, encounter: EncounterRow, starting: Combatant): CombatLogEntry[] {
+  const entries: CombatLogEntry[] = [];
+  for (const one of listCombatants(db, encounter.id)) {
+    const barred = one.flags.no_opportunity_attacks?.until_start_of === starting.id;
+    const reeling = one.flags.stunning_strike_saved?.by_id === starting.id;
+    if (!barred && !reeling) continue;
+    one.flags = {
+      ...one.flags,
+      ...(barred ? { no_opportunity_attacks: undefined } : {}),
+      ...(reeling ? { stunning_strike_saved: undefined } : {}),
+    };
+    saveCombatant(db, one);
+    const what = [
+      ...(barred ? ['may make opportunity attacks again'] : []),
+      ...(reeling ? ['has its full Speed back after Stunning Strike'] : []),
+    ];
+    entries.push(
+      logCombat(db, encounter, {
+        actor_id: starting.id,
+        target_id: one.id,
+        kind: 'feature_note',
+        payload: { ended: true, ...(barred ? { no_opportunity_attacks: true } : {}), ...(reeling ? { stunning_strike_saved: true } : {}) },
+        text: `${one.name} ${what.join(' and ')}: ${starting.name}'s turn begins.`,
+      }),
+    );
+  }
+  return entries;
 }
 
 /**
@@ -295,7 +336,7 @@ function featureTurnEdge(db: Db, encounter: EncounterRow, actor: Combatant, when
       : isIncapacitated(fresh.conditions)
         ? `${fresh.name} is incapacitated`
         : raging.extended_round < encounter.round
-          ? `${fresh.name} neither attacked nor forced a save this round`
+          ? `${fresh.name} attacked no enemy and forced no enemy to save on their turn`
           : left <= 0
             ? 'ten minutes of Rage are up'
             : null;
@@ -612,7 +653,10 @@ async function runAdvanceTurn(db: Db, campaignId: number, rolls?: Record<string,
     );
   }
   // Sap and Slow run off the attacker's turn slot, which comes round even when the attacker is dead.
-  for (const gone of passedOver) log.push(...expireMastery(db, moved, gone, 'start'));
+  for (const gone of passedOver) {
+    log.push(...expireMastery(db, moved, gone, 'start'));
+    log.push(...expireTurnStartFlags(db, moved, gone));
+  }
   if (!next) {
     return finish(db, moved, 'advance_turn', 'Nobody is left standing.', log, { active: null, legal_actions: [] });
   }
@@ -622,7 +666,9 @@ async function runAdvanceTurn(db: Db, campaignId: number, rolls?: Record<string,
 
   // Slow takes its 10 ft off the movement this turn opens with, until the attacker's turn comes round.
   const slowed = next.flags.slowed_by?.ft ?? 0;
-  next.movement_left = speedZeroBy(next.conditions).length > 0 ? 0 : Math.max(0, next.speed - slowed);
+  // A saved-against Stunning Strike halves the Speed until the Monk's next turn.
+  const speed = Math.max(0, next.speed - slowed);
+  next.movement_left = speedZeroBy(next.conditions).length > 0 ? 0 : next.flags.stunning_strike_saved ? Math.floor(speed / 2) : speed;
   next.action_used = false;
   next.bonus_used = false;
   next.reaction_used = false;
@@ -630,6 +676,7 @@ async function runAdvanceTurn(db: Db, campaignId: number, rolls?: Record<string,
   saveCombatant(db, next);
   log.push(...expireMastery(db, moved, next, 'start'));
   log.push(...expireSourceRiders(db, moved, next, 'start'));
+  log.push(...expireTurnStartFlags(db, moved, next));
 
   log.push(...(await tickEffects(db, moved, next.id, 'start', rolls)));
   const refreshed = getCombatant(db, moved.id, next.id);

@@ -246,6 +246,8 @@ function runMoveToken(
     );
   }
   const reaction = requireReaction(mover, input.out_of_turn, input.reason);
+  // Moving on ends the opportunity the last pause offered: whoever let it go has no record of it left.
+  forgetOpportunities(db, encounter, mover);
   const combatants = listCombatants(db, encounter.id);
   const map = encounterMap(encounter);
   const ruling = input.ruling?.reason.trim();
@@ -300,6 +302,8 @@ function runMoveToken(
 
   const from = { x: mover.x, y: mover.y };
   const originalDestination = plan.destination;
+  // Movement that provokes no opportunity attacks (Forceful Blow, Withdraw, Tactical Shift, Remarkable Athlete) goes first.
+  const freeFt = mover.flags.no_oa_move_ft ?? 0;
 
   // Opportunity attacks interrupt the move: stop at the edge of the first reach the mover would leave,
   // so the reaction can be resolved while it is still in reach.
@@ -307,13 +311,14 @@ function runMoveToken(
     ? []
     : combatants
         // A creature being dragged along moves with the mover, so it never sees the mover leave its reach.
-        // Only one that could actually take the reaction does: awake, sighted and seeing the mover.
+        // Only one that could actually take the reaction does: awake, sighted, seeing the mover and not barred from it.
         .filter(
           (c) =>
             c.id !== mover.id &&
             c.alive &&
             c.team !== mover.team &&
             !c.reaction_used &&
+            !c.flags.no_opportunity_attacks &&
             !dragged.includes(c) &&
             !isIncapacitated(c.conditions) &&
             !c.conditions.includes('blinded') &&
@@ -325,7 +330,7 @@ function runMoveToken(
           for (let i = 0; i < plan.path.length; i += 1) {
             const step = plan.path[i]!;
             const here = distanceBetween({ ...mover, x: step.x, y: step.y }, c);
-            if (here > reach && inReach) return { combatant: c, index: i };
+            if (here > reach && inReach && step.cost > freeFt) return { combatant: c, index: i };
             inReach = here <= reach;
           }
           return null;
@@ -340,6 +345,7 @@ function runMoveToken(
       name: c.name,
       hint: `${c.name} may take an opportunity attack against ${mover.name} as they leave its reach; resolve it with attack {out_of_turn: true, reason: ...} or pass waive_reactions to move_token to let it go, then call move_token again to continue.`,
     }));
+    recordOpportunities(db, encounter, leaving, mover);
     // The stop cell must be one the mover can end on: back off past anyone standing there (the plan let
     // the mover pass through them, never finish on them), down to not moving at all.
     let stopIndex = firstIndex - 1;
@@ -395,8 +401,13 @@ function runMoveToken(
   mover.x = plan.destination.x;
   mover.y = plan.destination.y;
   mover.movement_left -= plan.cost_ft;
+  const freeSpent = Math.min(freeFt, plan.cost_ft);
   // Steady Aim asks whether its Rogue has moved: this is the one place a creature moves itself.
-  mover.flags = { ...mover.flags, moved_this_turn: true };
+  mover.flags = {
+    ...mover.flags,
+    moved_this_turn: true,
+    ...(freeFt > 0 ? { no_oa_move_ft: freeFt - freeSpent > 0 ? freeFt - freeSpent : undefined } : {}),
+  };
   // An out-of-turn move that paused has not happened yet: spend the reaction only when it completes.
   if (reaction && !pausedFor) mover.reaction_used = true;
   saveCombatant(db, mover);
@@ -406,10 +417,25 @@ function runMoveToken(
   // The path holds every cell after the one moved from, so walking through someone's reach counts too.
   const walkedThroughReach = (c: Combatant): boolean =>
     plan.path.some((step) => distanceBetween({ ...mover, x: step.x, y: step.y }, c) <= reachOf(db, c));
+  // Movement from the no-opportunity-attack budget: only a reach left after it is spent counts.
+  const leftOnPaidSteps = (c: Combatant): boolean => {
+    const reach = reachOf(db, c);
+    let inReach = distanceBetween({ ...mover, ...from }, c) <= reach;
+    for (const step of plan.path) {
+      const here = distanceBetween({ ...mover, x: step.x, y: step.y }, c) <= reach;
+      if (inReach && !here && step.cost > freeFt) return true;
+      inReach = here;
+    }
+    return false;
+  };
   // Disengage is the whole point of the action: nobody gets an opportunity attack for this move.
-  const leftReach = mover.flags.disengaged
+  const leftReach = mover.flags.disengaged || plan.cost_ft <= freeFt
     ? []
-    : after.filter((c) => distanceBetween(mover, c) > reachOf(db, c) && (before.includes(c) || walkedThroughReach(c)));
+    : after.filter(
+        (c) =>
+          distanceBetween(mover, c) > reachOf(db, c) &&
+          (freeFt > 0 ? leftOnPaidSteps(c) : before.includes(c) || walkedThroughReach(c)),
+      );
   const adjacentNow = after.filter((c) => distanceBetween(mover, c) <= reachOf(db, c));
 
   const log = [
@@ -422,6 +448,7 @@ function runMoveToken(
         cost_ft: plan.cost_ft,
         movement_left: mover.movement_left,
         opportunity_attacks: leftReach.map((c) => c.id),
+        ...(freeSpent > 0 ? { no_opportunity_attacks_ft: freeSpent } : {}),
         ...(dragging.length ? { dragged: dragging } : {}),
         ...(ruling ? { ruling } : {}),
         ...(reaction ? { out_of_turn: true, reason: reaction } : {}),
@@ -433,6 +460,8 @@ function runMoveToken(
           : `${ruling ? `DM ruling: ${ruling}. ` : ''}${mover.name} moves to (${mover.x},${mover.y}) for ${plan.cost_ft} ft, ${mover.movement_left} ft left.${
               dragging.length ? ` Drags ${dragging.map((d) => d.name).join(', ')} along.` : ''
             }${mover.flags.disengaged ? ' Disengaged, so no opportunity attacks.' : ''}${
+              freeSpent > 0 ? ` ${freeSpent} ft of it provokes no opportunity attacks.` : ''
+            }${
               leftReach.length ? ` Leaves the reach of ${leftReach.map((c) => c.name).join(', ')}.` : ''
             }`,
       ),
@@ -459,6 +488,36 @@ function runMoveToken(
       hint: `${c.name} may spend its reaction on an opportunity attack against ${mover.name}.`,
     })),
   });
+}
+
+/** Each creature a paused move is leaving holds a record that it may make an opportunity attack on the mover. */
+function recordOpportunities(db: Db, encounter: EncounterRow, leaving: Combatant[], mover: Combatant): void {
+  for (const one of leaving) {
+    const fresh = getCombatant(db, encounter.id, one.id);
+    const held = fresh.flags.opportunity_against ?? [];
+    if (held.includes(mover.id)) continue;
+    fresh.flags = { ...fresh.flags, opportunity_against: [...held, mover.id] };
+    saveCombatant(db, fresh);
+  }
+}
+
+/** The mover moves on, so no record of an opportunity attack against it survives. */
+function forgetOpportunities(db: Db, encounter: EncounterRow, mover: Combatant): void {
+  for (const one of listCombatants(db, encounter.id)) {
+    const held = one.flags.opportunity_against;
+    if (!held?.includes(mover.id)) continue;
+    const left = held.filter((id) => id !== mover.id);
+    one.flags = { ...one.flags, opportunity_against: left.length ? left : undefined };
+    saveCombatant(db, one);
+  }
+}
+
+/**
+ * Whether this attacker's out-of-turn attack on this target is an opportunity attack: a paused move of the
+ * target's recorded it, and nothing has since barred the attacker from making one. Features read it as AttackAsk.opportunity_attack.
+ */
+export function opportunityAttackOn(attacker: Combatant, target: Combatant): boolean {
+  return attacker.flags.opportunity_against?.includes(target.id) === true && !attacker.flags.no_opportunity_attacks;
 }
 
 /** A ranged attack with a hostile that can see you within 5 ft is rushed: disadvantage. */

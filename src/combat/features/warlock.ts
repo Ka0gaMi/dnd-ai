@@ -137,13 +137,18 @@ export const WARLOCK: FeatureHandler[] = [
         });
       }
       if (hasInvocation(ask.sheet, 'Lifedrinker') && !ask.actor.flags.lifedrinker_used) {
+        const type = ask.options.lifedrinker?.type ?? 'necrotic';
         out.push({
           kind: 'damage',
           feature: 'Lifedrinker',
           dice: '1d6',
-          damage_type: 'necrotic',
-          note: 'Lifedrinker: 1d6 extra Necrotic, Psychic or Radiant damage - Necrotic here unless you rule otherwise. A Hit Point Die spent on it heals you; take that at the next rest.',
+          damage_type: type,
+          note: `Lifedrinker: 1d6 extra ${type[0]!.toUpperCase()}${type.slice(1)} damage.`,
         });
+        // The heal is the player's to ask for, never automatic; requireAttackOptions refused it with no Hit Point Die left.
+        if (ask.options.lifedrinker?.heal) {
+          out.push({ kind: 'hit_die_heal', feature: 'Lifedrinker', note: 'Lifedrinker: a Hit Point Die spent and rolled.' });
+        }
         out.push({
           kind: 'stance',
           feature: 'Lifedrinker',

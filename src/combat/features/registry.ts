@@ -213,6 +213,7 @@ export function sneakAttackRiders(ask: HitAsk): HitRider[] {
         kind: 'move',
         feature: 'Cunning Strike',
         ft: ask.actor.flags.steadied ? 0 : Math.floor(ask.actor.speed / 2),
+        no_opportunity_attacks: true,
         note: `Cunning Strike (Withdraw): half your Speed without provoking Opportunity Attacks${
           ask.actor.flags.steadied ? ', and Steady Aim has made that 0 this turn' : ''
         }.`,

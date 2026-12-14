@@ -429,7 +429,19 @@ export function registerCombatTools(server: McpServer, db: Db): void {
         sacred_weapon: z
           .boolean()
           .optional()
-          .describe('Paladin 3: a Channel Divinity on this Attack-action swing blesses the melee weapon for 10 minutes (CHA to hit, Radiant, light).'),
+          .describe('Paladin 3: a Channel Divinity on this Attack-action swing blesses the melee weapon for 10 minutes (CHA to hit, light).'),
+        sacred_radiant: z
+          .boolean()
+          .optional()
+          .describe('Paladin 3 Sacred Weapon: this hit with the blessed weapon deals Radiant damage instead of its own type.'),
+        open_hand: z
+          .enum(['addle', 'push', 'topple'])
+          .optional()
+          .describe('Monk 3 Open Hand, with flurry: on a hit addle (no Opportunity Attacks till its turn), push (STR save or 15 ft) or topple (DEX save or Prone).'),
+        lifedrinker: z
+          .object({ type: z.enum(['necrotic', 'psychic', 'radiant']).optional(), heal: z.boolean().optional() })
+          .optional()
+          .describe("Warlock Lifedrinker, once a turn on a pact-weapon hit: the 1d6's type (necrotic unsaid); heal spends a Hit Point Die for its roll + CON."),
         eldritch_smite: z
           .boolean()
           .optional()

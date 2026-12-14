@@ -105,7 +105,19 @@ export interface AttackOptions {
   inspiration?: boolean;
   /** Boon of Combat Prowess: turn this attack into a hit if it misses, once until your next turn starts. */
   peerless_aim?: boolean;
+  /** Monk 3, Warrior of the Open Hand: what this Flurry of Blows hit does to its target. */
+  open_hand?: OpenHandOption;
+  /** Warlock invocation: Lifedrinker's damage type (Necrotic when unsaid), and a Hit Point Die spent to heal. */
+  lifedrinker?: { type?: LifedrinkerType; heal?: boolean };
+  /** Paladin 3: a hit with the weapon Sacred Weapon blessed deals Radiant damage instead of its own type. */
+  sacred_radiant?: boolean;
 }
+
+/** Open Hand Technique's three effects. */
+export type OpenHandOption = 'addle' | 'push' | 'topple';
+
+/** The damage types Lifedrinker may deal. */
+export type LifedrinkerType = 'necrotic' | 'psychic' | 'radiant';
 
 /** What the registry is told about the holder of a feature. */
 export interface FeatureCtx {
@@ -128,6 +140,8 @@ export interface AttackAsk extends FeatureCtx {
   options: AttackOptions;
   /** The swing is made out of turn: a reaction, a readied attack or a DM ruling. */
   out_of_turn?: boolean;
+  /** The swing is an opportunity attack on a creature leaving this attacker's reach (opportunityAttackOn). */
+  opportunity_attack?: boolean;
 }
 
 export interface HitAsk extends AttackAsk {
@@ -211,8 +225,10 @@ export type HitRider =
       dc: number;
       condition: string;
       ends: RiderWindow;
-      /** What the target suffers on a successful save, narrated rather than applied. */
+      /** What the target suffers on a successful save, in words. */
       on_success?: string;
+      /** Flags a successful save still leaves on the target: Stunning Strike's halved Speed and Advantage. */
+      on_success_flags?: Partial<CombatFlags>;
       /** Damage a failed save takes on top of the condition: Hurl Through Hell's 8d10. */
       damage?: { expr: string; type: string; unless_type?: string };
     })
@@ -220,7 +236,12 @@ export type HitRider =
   | (RiderBase & { kind: 'stance'; flags: Partial<CombatFlags>; on: 'self' | 'target' })
   | (RiderBase & { kind: 'temp_hp'; amount: number; on: 'self' })
   | (RiderBase & { kind: 'push'; ft: number })
-  | (RiderBase & { kind: 'move'; ft: number })
+  /** A save that drives the target away on a failure: Open Hand Technique's Push. */
+  | (RiderBase & { kind: 'save_push'; ability: Ability; dc: number; ft: number })
+  /** Movement for the attacker; no_opportunity_attacks pays it into the budget that provokes none. */
+  | (RiderBase & { kind: 'move'; ft: number; no_opportunity_attacks?: boolean })
+  /** One Hit Point Die spent, rolled and healed with the CON modifier, at least 1: Lifedrinker. */
+  | (RiderBase & { kind: 'hit_die_heal' })
   | (RiderBase & { kind: 'note' });
 
 /** What the registry is told about a spell being cast, off the entry the engine filled in. */
@@ -388,6 +409,8 @@ export interface FeatureOutcome {
   standard?: string[];
   /** Feet of movement the feature hands out on top of what is left. */
   movement_ft?: number;
+  /** The movement_ft provokes no Opportunity Attacks: it goes into the mover's no_oa_move_ft budget too. */
+  movement_no_opportunity_attacks?: boolean;
   /** Conditions lifted off the actor, by name. */
   remove_conditions?: string[];
   /** A condition the feature puts on its own taker: Nature's Veil's Invisible. */

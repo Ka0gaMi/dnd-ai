@@ -32,7 +32,7 @@ export const BARBARIAN: FeatureHandler[] = [
             id: 'rage',
             kind: 'bonus_action',
             name: 'Rage',
-            hint: `Resistance to bludgeoning, piercing and slashing, +${resourceMax(sheet, 'rage_damage')} damage on Strength attacks, Advantage on Strength checks and saves, and no spells or Concentration. It lasts until the end of your next turn and extends itself whenever you attack, force a save or spend a bonus action on it.`,
+            hint: `Resistance to bludgeoning, piercing and slashing, +${resourceMax(sheet, 'rage_damage')} damage on Strength attacks, Advantage on Strength checks and saves, and no spells or Concentration. It lasts until the end of your next turn and extends itself when, on your own turn, you attack an enemy, force an enemy to save or spend a bonus action on it.`,
             cost: { resource: 'rage', amount: 1 },
             targets: 'self',
           },
@@ -193,6 +193,7 @@ export const BARBARIAN: FeatureHandler[] = [
             kind: 'move',
             feature: 'Brutal Strike',
             ft: Math.floor(ask.actor.speed / 2),
+            no_opportunity_attacks: true,
             note: 'Forceful Blow: you may follow it up to half your Speed without provoking Opportunity Attacks.',
           });
         }
@@ -210,8 +211,12 @@ export const BARBARIAN: FeatureHandler[] = [
             kind: 'stance',
             feature: 'Improved Brutal Strike',
             on: 'target',
-            flags: { staggered: true },
-            note: 'Staggering Blow: Disadvantage on its next saving throw. It makes no Opportunity Attacks until the start of your next turn either, which is yours to hold it to.',
+            flags: {
+              staggered: true,
+              no_opportunity_attacks: { feature: 'Staggering Blow', until_start_of: ask.actor.id },
+              opportunity_against: undefined,
+            },
+            note: "Staggering Blow: Disadvantage on its next saving throw, and it can't make Opportunity Attacks until the start of your next turn.",
           });
         }
         if (option === 'sundering') {

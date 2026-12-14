@@ -37,6 +37,8 @@ const RESTORED_CHARACTER_COLUMNS = [
   'inventory_json',
   // A Wild Shape form taken or dropped in a fight is recorded here, timed on the world clock.
   'wild_shape_json',
+  // Lifedrinker spends a Hit Point Die in a fight, so undoing the hit gives the die back.
+  'hit_dice_json',
 ] as const;
 /** Name and maximum hit points ride along so the undo can say what it put back. */
 const CHARACTER_COLUMNS = ['id', 'name', 'hp_max', ...RESTORED_CHARACTER_COLUMNS].join(', ');
@@ -193,11 +195,14 @@ function restoreCharacter(db: Db, saved: Row, after: { inspiration?: number; inv
     !('inventory_json' in saved) || (after.inventory !== undefined && current.inventory_json !== after.inventory);
   // A row written before Wild Shape was kept on the sheet has no form to put back either.
   const keepShape = !('wild_shape_json' in saved);
+  // Nor has one written before Hit Point Dice were kept any dice to put back.
+  const keepHitDice = !('hit_dice_json' in saved);
   const row: Row = {
     ...saved,
     ...(keepInspiration ? { inspiration: current.inspiration } : {}),
     ...(keepInventory ? { inventory_json: current.inventory_json } : {}),
     ...(keepShape ? { wild_shape_json: current.wild_shape_json } : {}),
+    ...(keepHitDice ? { hit_dice_json: current.hit_dice_json } : {}),
   };
   if (RESTORED_CHARACTER_COLUMNS.every((c) => (current[c] ?? null) === (row[c] ?? null))) return [];
   db.prepare(

@@ -127,14 +127,14 @@ export const PALADIN: FeatureHandler[] = [
     name: 'Sacred Weapon',
     class: 'paladin',
     level: 3,
-    // Taken on an attack of the Attack action with attack {sacred_weapon: true}, which is where the SRD puts it.
+    // Taken on an attack of the Attack action with attack {sacred_weapon: true}; sacred_radiant turns a hit with it Radiant.
     dm_applied:
-      "Sacred Weapon's +CHA to attack rolls is applied, but two halves of it are yours: the choice to deal Radiant damage instead of the weapon's own type on a hit, and the bright light in a 20 ft radius. The blessing also ends if the Paladin stops carrying the weapon, which the engine does not notice.",
+      "Sacred Weapon's +CHA and its Radiant damage are applied; the light is yours: Bright Light in a 20 ft radius and Dim Light 20 ft beyond. The blessing also ends if the Paladin stops carrying the weapon, which the engine does not notice.",
     passive: (sheet) => ({
       note: `Sacred Weapon: attack {sacred_weapon: true} on an attack of your Attack action spends a Channel Divinity and adds +${Math.max(
         1,
         mod(sheet, 'cha'),
-      )} to attack rolls with that melee weapon for 10 minutes, with Radiant damage at will and bright light in a 20 ft radius.`,
+      )} to attack rolls with that melee weapon for 10 minutes; attack {sacred_radiant: true} makes a hit with it deal Radiant damage, and it sheds bright light in a 20 ft radius.`,
     }),
     beforeAttack: (ask) => {
       const blessed = ask.actor.flags.sacred_weapon;
