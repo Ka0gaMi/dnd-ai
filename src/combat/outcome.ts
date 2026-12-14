@@ -113,6 +113,10 @@ export function applyOutcome(
   }
   if (outcome.movement_ft) {
     on.movement_left += outcome.movement_ft;
+    if (outcome.movement_no_opportunity_attacks) {
+      on.flags = { ...on.flags, no_oa_move_ft: (on.flags.no_oa_move_ft ?? 0) + outcome.movement_ft };
+      who.flags = on.flags;
+    }
     saveCombatant(db, on);
     who.movement_left = on.movement_left;
   }

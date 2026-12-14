@@ -303,7 +303,7 @@ describe('player-visible text', () => {
 
     // The DM's replies keep the calls, and the player's copy of the log drops them.
     expect(flurry).toContain('attack {flurry: true}');
-    expect(strike).toContain('use_action');
+    expect(strike).toContain('attack {flurry: true, open_hand');
     expect(smite).toContain('use_action {spell: "Divine Smite"');
     expect(undone).toContain('That took back use_action.');
     expect(JSON.stringify(routeLog)).not.toContain('dm_note');

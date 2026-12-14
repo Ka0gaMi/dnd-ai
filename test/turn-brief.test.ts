@@ -21,7 +21,8 @@ import { resolvePendingRollsImmediately } from './helpers.js';
 import { replyData } from './helpers/reply.js';
 
 /** The Playability review's cap on one turn reply, in estimated tokens. */
-const TURN_REPLY = 300;
+// 310 by the owner's ruling of 2026-12-14: the unluckiest initiative order reaches about 307 tokens.
+const TURN_REPLY = 310;
 
 const combatant = (over: Partial<CombatantView> & Pick<CombatantView, 'id' | 'name' | 'team' | 'marker'>): CombatantView => ({
   encounter_id: 1,

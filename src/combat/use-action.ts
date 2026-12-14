@@ -5,6 +5,7 @@ import {
   grantInspiration,
   grantInspirationDie,
   heal as healPc,
+  regainPactSlots,
   removeItem,
   restoreFeatureResource,
   restoreSpellSlot,
@@ -89,6 +90,8 @@ import {
   requireTurn,
   requireEconomy,
   spendResource,
+  recordTurnDone,
+  requireTurnLimit,
   requireReaction,
   reactionText,
   spendFeatureCost,
@@ -97,6 +100,7 @@ import {
   requireSlotLevel,
   requireResource,
   grantSurgedAction,
+  refuseSurgeUnderLimit,
   attacksAllowed,
   midAttack,
   multiattackParts,
@@ -152,7 +156,7 @@ import {
   setWildShapeRecord,
   summonFamiliar,
 } from './spells.js';
-import { crowdedShot } from './movement.js';
+import { crowdedShot, forgetOpportunities } from './movement.js';
 import { spendSapVex } from './mastery.js';
 import {
   refuseIfIncapacitated,
@@ -170,6 +174,7 @@ import {
   foldNegativeRiders,
   foldPositiveRidersForHalving,
   applyHitRiders,
+  extendRage,
 } from './riders.js';
 
 /** A class feature with an action of its own: Rage, Second Wind, Flurry of Blows, Lay On Hands. */
@@ -210,6 +215,12 @@ async function runFeatureActionCall(
       combatants,
       round: encounter.round,
       action_id: action.id,
+      target_ids: namedIds,
+      sees: (other) =>
+        !actor.conditions.includes('blinded') &&
+        !other.conditions.includes('invisible') &&
+        coverBetween(encounterMap(encounter), combatants, actor, other).line_of_sight,
+      ...(input.out_of_turn ? { out_of_turn: true } : {}),
       ...(input.amount === undefined ? {} : { amount: input.amount }),
       ...(input.slot_level === undefined ? {} : { slot_level: input.slot_level }),
       ...(input.point === undefined ? {} : { point: input.point }),
@@ -217,6 +228,12 @@ async function runFeatureActionCall(
     });
   // Rage is entered once and extended after that, so a second use spends nothing.
   const extending = handler.index === 'barbarian-rage' && isRaging(actor);
+  // The Bonus Action that keeps a Rage going is the Barbarian's own; a reaction cannot stand in for it.
+  if (extending && input.out_of_turn) {
+    throw new Error(
+      `${actor.name}'s Rage is extended only on their own turn, so it cannot be kept going out of turn; nothing was spent. Call use_action {action_name: "rage"} on ${actor.name}'s turn, or attack an enemy or force it to save then.`,
+    );
+  }
   const outcome: FeatureOutcome = extending
     ? {
         economy: 'bonus_action',
@@ -224,6 +241,12 @@ async function runFeatureActionCall(
         flags: { raging: { ...actor.flags.raging!, extended_round: encounter.round } },
       }
     : resolveOn(target);
+  // Magical Cunning is a one-minute rite, which no turn in a fight has room for.
+  if (outcome.pact_slots) {
+    throw new Error(
+      `${action.name} is a 1-minute rite and cannot be performed in a fight; nothing was spent. Call end_encounter first, then use_action {action_name: "${action.id}"} with no fight running.`,
+    );
+  }
 
   if (outcome.action_effect) {
     // The clause's `if` holds for every named target, not just the first: resolve refuses the one it rules out.
@@ -245,6 +268,7 @@ async function runFeatureActionCall(
   }
 
   // Nothing is written before the refusals: the economy first, then the resource.
+  if (outcome.flags?.action_surged) refuseSurgeUnderLimit(actor, action.name);
   if (outcome.economy === 'action' || outcome.economy === 'bonus_action') {
     if (!input.out_of_turn) requireEconomy(actor, outcome.economy === 'bonus_action' ? 'bonus' : 'action', action.name);
   }
@@ -290,6 +314,10 @@ async function runFeatureActionCall(
   }
   if (outcome.movement_ft) {
     actor.movement_left += outcome.movement_ft;
+    // Tactical Shift: this movement provokes no Opportunity Attacks, so it goes into that budget too.
+    if (outcome.movement_no_opportunity_attacks) {
+      actor.flags = { ...actor.flags, no_oa_move_ft: (actor.flags.no_oa_move_ft ?? 0) + outcome.movement_ft };
+    }
     saveCombatant(db, actor);
     data.movement_left = actor.movement_left;
   }
@@ -497,6 +525,7 @@ async function runFeatureActionCall(
       tool: 'use_action',
       ...(forced.conditions?.length ? { against: forced.conditions } : {}),
     });
+    extendRage(db, encounter, actor, who);
     log.push(
       logCombat(db, encounter, {
         actor_id: actor.id,
@@ -555,6 +584,7 @@ async function runFeatureActionCall(
     }
     if (!save.success) {
       const laid: number[] = [];
+      const laidNames: string[] = [];
       for (const condition of forced.conditions ?? []) {
         const immune = immuneTo(db, encounter, who, condition);
         if (immune) {
@@ -591,12 +621,32 @@ async function runFeatureActionCall(
           target_id: who.id,
         });
         laid.push(created.effect.id);
+        laidNames.push(condition);
         log.push(created.entry, ...created.landed);
       }
       if (forced.ends_on_damage && laid.length > 0) {
         const fresh = getCombatant(db, encounter.id, who.id);
-        fresh.flags = { ...fresh.flags, turned: { effect_ids: laid, feature: action.name } };
+        // A creature already turned by another feature keeps those effects on the list: one hit ends them all.
+        const prior = fresh.flags.turned;
+        const feature = prior && prior.feature !== action.name ? `${prior.feature} and ${action.name}` : action.name;
+        fresh.flags = { ...fresh.flags, turned: { effect_ids: [...(prior?.effect_ids ?? []), ...laid], feature } };
         saveCombatant(db, fresh);
+      }
+      // Abjure Foes: for as long as the condition holds, the creature gets one of move, action or Bonus Action a turn.
+      if (forced.turn_limit && laid.length > 0) {
+        const fresh = getCombatant(db, encounter.id, who.id);
+        const limits = laid.map((effect_id, i) => ({ feature: action.name, effect_id, condition: laidNames[i]! }));
+        fresh.flags = { ...fresh.flags, turn_limit: [...(fresh.flags.turn_limit ?? []), ...limits] };
+        saveCombatant(db, fresh);
+        log.push(
+          logCombat(db, encounter, {
+            actor_id: actor.id,
+            target_id: who.id,
+            kind: 'feature_note',
+            payload: { feature: action.name, turn_limit: true },
+            text: `${action.name}: while ${who.name} is frightened this way, on each of its turns it can only move, take an action or take a Bonus Action.`,
+          }),
+        );
       }
     }
     saveRows.push(row);
@@ -700,6 +750,7 @@ async function runDeflectRedirect(
   const expr = `2d${resourceMax(sheet, 'martial_arts_die')}${signed(sheetAbilityMod(sheet, 'dex'))}`;
   const log: CombatLogEntry[] = [spendFeatureCost(db, encounter, actor, sheet, cost, 'Deflect Attacks')];
   const save = await rollSave(db, encounter, target, 'dex', dc, { roll: input.roll, tool: 'use_action' });
+  extendRage(db, encounter, actor, target);
   let damage: DamageResult | null = null;
   if (!save.success) {
     const rolled = rollDamage(expr, false);
@@ -848,8 +899,8 @@ function drinkPotionInCombat(
   });
 }
 
-/** What use_action takes with no fight running: these healing features, Wild Shape, and a healing potion by name. */
-const OUTSIDE_COMBAT = ['second_wind', 'wholeness_of_body', 'lay_on_hands', 'divine_spark'];
+/** What use_action takes with no fight running: these healing features, Magical Cunning, Wild Shape, and a healing potion by name. */
+const OUTSIDE_COMBAT = ['second_wind', 'wholeness_of_body', 'lay_on_hands', 'divine_spark', 'magical_cunning'];
 
 /** Outside a fight a feature reads only a creature's id, name, speed and conditions, and everyone stands within reach. */
 const standIn = (sheet: CombatSheet): Combatant =>
@@ -961,6 +1012,40 @@ function wildShapeOutsideCombat(
   })();
 }
 
+/** Magical Cunning with no fight running: the use and the slots come off and back on the sheet together. */
+function pactRiteOutsideCombat(
+  db: Db,
+  campaignId: number,
+  sheet: CombatSheet,
+  actor: Combatant,
+  action: FeatureAction,
+  outcome: FeatureOutcome,
+): Record<string, unknown> {
+  const cost = outcome.spend as FeatureCost;
+  requireResource(sheet, actor, cost, action.name);
+  const spec = resourceSpec(sheet, cost.resource);
+  return db.transaction(() => {
+    // The slots first: with none expended this refuses, and the transaction keeps the use unspent.
+    const back = regainPactSlots(db, { campaign_id: campaignId, character_id: sheet.id, all: outcome.pact_slots === 'all' });
+    const spent = spendFeatureResource(db, {
+      campaign_id: campaignId,
+      character_id: sheet.id,
+      resource: cost.resource,
+      amount: cost.amount,
+      ...(spec ? { label: spec.label, max: spec.max, per: spec.per } : {}),
+    });
+    return {
+      name: sheet.name,
+      action: action.id,
+      text: outcome.text,
+      slots_regained: back.regained,
+      spell_slots: back.spell_slots,
+      uses_left: spent.left,
+      uses_max: spent.max,
+    };
+  })();
+}
+
 /** A healing feature, Wild Shape or a potion taken with no encounter: the cost comes off the sheet and the effect lands on a character. */
 export function useFeatureOutsideCombat(
   db: Db,
@@ -1005,6 +1090,7 @@ export function useFeatureOutsideCombat(
     ...(found.option ?? input.option ? { option: found.option ?? input.option! } : {}),
   });
   if (outcome.shape) return wildShapeOutsideCombat(db, input.campaign_id, sheet, actor, found.action, outcome);
+  if (outcome.pact_slots) return pactRiteOutsideCombat(db, input.campaign_id, sheet, actor, found.action, outcome);
   if (outcome.save) {
     throw new Error(`With no fight running ${found.action.name} only heals (option "heal"); a saving throw needs start_encounter first.`);
   }
@@ -1117,6 +1203,8 @@ async function runUseAction(
 ) {
   const encounter = requireEncounter(db, input.campaign_id);
   const actor = getCombatant(db, encounter.id, input.actor_id);
+  // A paused mover that acts instead of moving on never left the reach, so its pause provoked nothing.
+  forgetOpportunities(db, encounter, actor);
   if (!actor.alive || actor.hp_current === 0) throw new Error(`${actor.name} is down and cannot act; heal them first with hp {op: heal}, or advance_turn past them.`);
   refuseIfIncapacitated(actor);
   requireTurn(db, encounter, actor, input.out_of_turn);
@@ -1147,8 +1235,11 @@ async function runUseAction(
     if (!input.out_of_turn && !freeOfEconomy) {
       requireEconomy(actor, known?.kind === 'bonus_action' ? 'bonus' : 'action', input.action_name);
     }
+    // Standing up spends movement, so under a turn limit it is the turn's move.
+    if (!input.out_of_turn && freeOfEconomy) requireTurnLimit(actor, 'move', 'standing up');
     const released = releaseReady(db, encounter, actor, reaction);
     const done = await standardAction(db, encounter, actor, standard, input);
+    if (!input.out_of_turn && freeOfEconomy) recordTurnDone(actor, 'move');
     // Standing up is movement, not the Action; out of turn it still costs the reaction.
     if (!freeOfEconomy || input.out_of_turn) spendResource(actor, 'action', input.out_of_turn);
     saveCombatant(db, actor);
@@ -1897,6 +1988,7 @@ async function runGenericUseAction(
         ...(plan?.save_disadvantage.has(target.id) ? { advantage: 'disadvantage' as Advantage } : {}),
         ...(ongoing?.kind === 'condition' ? { against: [ongoing.name.toLowerCase()] } : {}),
       });
+      extendRage(db, encounter, actor, target);
       log.push(
         logCombat(db, encounter, {
           actor_id: actor.id,
@@ -2015,6 +2107,7 @@ async function runGenericUseAction(
         advantage: attackContext.advantage,
       };
       spendSapVex(db, actor, target);
+      extendRage(db, encounter, actor, target);
       log.push(
         logCombat(db, encounter, {
           actor_id: actor.id,

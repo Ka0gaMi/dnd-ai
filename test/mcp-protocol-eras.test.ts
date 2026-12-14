@@ -193,6 +193,7 @@ describe('the mcp path', () => {
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 
 describe.each(ERAS)('a %s client over stdio', (era) => {
+  // Spawning the server through tsx can outlast the default timeout when every core runs tests.
   it('gets the registered tools from a child on a throwaway database', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dnd-eras-stdio-'));
     // DND_AI_DB keeps the child off the default data/dnd-ai.sqlite.
@@ -224,7 +225,7 @@ describe.each(ERAS)('a %s client over stdio', (era) => {
         rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
       }
     }
-  });
+  }, 60_000);
 });
 
 describe('the stdio server', () => {

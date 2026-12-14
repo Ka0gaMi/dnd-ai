@@ -1,7 +1,9 @@
 // Combat engine: attack option validation for class features.
 import type { StatBlockAction } from '../srd/data.js';
 import * as srd from '../srd/data.js';
+import type { Ability } from '../core/rules.js';
 import {
+  brutalStrikeOptions,
   cunningStrikeCount,
   cunningStrikeOptions,
   CUNNING_STRIKE_COST,
@@ -21,6 +23,16 @@ import { requireSlot, requireResource } from './resources.js';
 export const swappedMastery = (index: 'push' | 'sap' | 'slow'): srd.WeaponPropertyData | undefined =>
   srd.weaponMasteryProperties().find((property) => property.index === index);
 
+/** What the attack knows about the swing before it is rolled: whose turn it is, its ability, its mastery. */
+export interface SwingFacts {
+  own_turn: boolean;
+  ability: Ability;
+  /** The attacker can use this weapon's own mastery property. */
+  has_mastery: boolean;
+  /** The Hit Point Dice the attacker has left, read when Lifedrinker's heal is asked for. */
+  hit_dice_left?: number;
+}
+
 /**
  * The options a player put on one attack, refused before anything is written: a feature the character
  * does not have, a resource with nothing left, a Flurry strike that was never bought.
@@ -32,11 +44,25 @@ export function requireAttackOptions(
   options: AttackOptions,
   masteryProperty: 'push' | 'sap' | 'slow' | undefined,
   heldDie: number | null,
+  swing: SwingFacts,
 ): void {
   const missing = (what: string, feature: string): never => {
     throw new Error(`${attacker.name} has no ${feature}, so ${what} is not an option on this attack.`);
   };
   if (options.reckless && !hasFeature(sheet, 'barbarian-reckless-attack')) missing('reckless', 'Reckless Attack');
+  // "When you make your first attack roll on your turn": a Reckless Attack already running makes the flag a no-op.
+  if (options.reckless && !attacker.flags.reckless) {
+    if (!swing.own_turn) {
+      throw new Error(
+        `Reckless Attack is decided on the first attack roll of ${attacker.name}'s own turn, and this swing is out of turn. Leave reckless off, or pass it on the first attack of their next turn.`,
+      );
+    }
+    if (attacker.flags.attack_rolled_this_turn) {
+      throw new Error(
+        `${attacker.name} has already made an attack roll this turn, and Reckless Attack is decided on the first one. Leave reckless off, or pass it on the first attack of their next turn.`,
+      );
+    }
+  }
   if (options.brutal_strike) {
     if (!hasFeature(sheet, 'barbarian-brutal-strike')) missing('brutal_strike', 'Brutal Strike');
     if (!attacker.flags.reckless && !options.reckless) {
@@ -64,6 +90,23 @@ export function requireAttackOptions(
       throw new Error('Improved Brutal Strike uses two different effects, not the same one twice.');
     }
   }
+  if (brutalStrikeOptions(options.brutal_strike).length > 0) {
+    if (!swing.own_turn) {
+      throw new Error(
+        `Brutal Strike is chosen for an attack roll on ${attacker.name}'s own turn, and this swing is out of turn. Leave brutal_strike off this one.`,
+      );
+    }
+    if (attacker.flags.brutal_strike_used) {
+      throw new Error(
+        `${attacker.name} has already used Brutal Strike this turn; it is once per turn. Leave brutal_strike off until their next turn.`,
+      );
+    }
+    if (swing.ability !== 'str') {
+      throw new Error(
+        `Brutal Strike rides on a Strength-based attack roll, and ${action.name} is swung with ${swing.ability.toUpperCase()}. Pass brutal_strike on a Strength weapon instead.`,
+      );
+    }
+  }
   if (options.cunning_strike?.length) {
     if (!hasFeature(sheet, 'rogue-cunning-strike')) missing('cunning_strike', 'Cunning Strike');
     const legal = cunningStrikeOptions(sheet);
@@ -73,6 +116,11 @@ export function requireAttackOptions(
         `${attacker.name} has no Cunning Strike effect called ${unknown.join(' or ')}. They may use: ${legal
           .map((effect) => `${effect} (${CUNNING_STRIKE_COST[effect]}d6)`)
           .join(', ')}.`,
+      );
+    }
+    if (options.cunning_strike.includes('stealth_attack') && !attacker.flags.hidden) {
+      throw new Error(
+        `${attacker.name} is not hidden, so Stealth Attack has no Hide to keep. Take the Hide action first with use_action {action_name: "hide"}, or leave stealth_attack out.`,
       );
     }
     const most = cunningStrikeCount(sheet);
@@ -134,6 +182,41 @@ export function requireAttackOptions(
       throw new Error(`Flurry of Blows throws Unarmed Strikes; ${action.name} is not one.`);
     }
   }
+  if (options.open_hand) {
+    if (!hasFeature(sheet, 'open-hand-technique')) missing('open_hand', 'Open Hand Technique');
+    if (!options.flurry) {
+      throw new Error(
+        'Open Hand Technique rides on a hit from Flurry of Blows: pass flurry true on the same attack, after use_action {action_name: "flurry_of_blows"}.',
+      );
+    }
+  }
+  if (options.lifedrinker) {
+    if (!hasInvocation(sheet, 'Lifedrinker')) missing('lifedrinker', 'Lifedrinker invocation');
+    if (!hasInvocation(sheet, 'Pact of the Blade') || action.kind !== 'melee_weapon_attack') {
+      throw new Error(`Lifedrinker rides on a hit with a pact weapon, and ${action.name} is not one. Leave lifedrinker off this attack.`);
+    }
+    if (attacker.flags.lifedrinker_used) {
+      throw new Error(`${attacker.name} has already used Lifedrinker this turn; it is once per turn. Leave lifedrinker off until their next turn.`);
+    }
+    if (options.lifedrinker.heal && (swing.hit_dice_left ?? 0) <= 0) {
+      throw new Error(
+        `${attacker.name} has no Hit Point Dice left for Lifedrinker's heal. Leave heal off; a short or long rest gives them back.`,
+      );
+    }
+  }
+  if (options.sacred_radiant) {
+    if (!hasFeature(sheet, 'devotion-sacred-weapon')) missing('sacred_radiant', 'Sacred Weapon');
+    const blessed = options.sacred_weapon ? action.name : attacker.flags.sacred_weapon?.weapon;
+    if (!blessed) {
+      throw new Error(
+        `${attacker.name} has no Sacred Weapon running, so no weapon is blessed to deal Radiant damage. Pass sacred_weapon true on an attack of the Attack action to bless it first.`,
+      );
+    }
+    const same = blessed === 'the weapon in hand' || action.name.toLowerCase().includes(blessed.toLowerCase());
+    if (action.kind !== 'melee_weapon_attack' || !same) {
+      throw new Error(`Sacred Weapon blessed ${blessed}, and ${action.name} is not it. Swing ${blessed} with sacred_radiant, or leave sacred_radiant off.`);
+    }
+  }
   if (options.sacred_weapon) {
     if (!hasFeature(sheet, 'devotion-sacred-weapon')) missing('sacred_weapon', 'Sacred Weapon');
     if (action.kind !== 'melee_weapon_attack') {
@@ -143,6 +226,12 @@ export function requireAttackOptions(
   }
   if (masteryProperty && !hasFeature(sheet, 'fighter-tactical-master')) {
     missing('mastery_property', 'Tactical Master');
+  }
+  // "A weapon whose mastery property you can use": the swap needs the weapon's own mastery first.
+  if (masteryProperty && !swing.has_mastery) {
+    throw new Error(
+      `${attacker.name} cannot use the mastery property of ${action.name}, and Tactical Master only replaces one they can. Leave mastery_property off, or swing a weapon from their Weapon Mastery.`,
+    );
   }
   if (options.eldritch_smite) {
     if (!hasInvocation(sheet, 'Eldritch Smite')) missing('eldritch_smite', 'Eldritch Smite invocation');
