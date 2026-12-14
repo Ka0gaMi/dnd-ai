@@ -12,11 +12,15 @@ import {
   parseColor,
   scrollsSideways,
   stable,
+  svgLabelCut,
   textContrast,
+  textOverflow,
   type BarMeasure,
   type BaselineEntry,
   type Finding,
   type Layer,
+  type Rect,
+  type TextBoxes,
 } from '../scripts/screens/checks.mjs';
 
 const color = (text: string) => {
@@ -130,6 +134,43 @@ describe('screens: overflow and cut-off predicates', () => {
   });
 });
 
+describe('screens: text overflowing its box', () => {
+  const rect = (left: number, right: number, top = 0, bottom = 20): Rect => ({ left, top, right, bottom });
+  const tile = { rect: rect(0, 80), depth: 1 };
+  const sample = (text: Rect, extra: Partial<TextBoxes> = {}): TextBoxes => ({ text, box: tile, clip: null, ...extra });
+
+  it('passes text inside its box, within a pixel of rounding', () => {
+    expect(textOverflow(sample(rect(4, 76)))).toBe('inside');
+    expect(textOverflow(sample(rect(-1, 81)))).toBe('inside');
+    expect(textOverflow({ text: rect(0, 500), box: null, clip: null })).toBe('inside');
+  });
+
+  it('finds text drawn past the border of its tile', () => {
+    expect(textOverflow(sample(rect(4, 130)))).toBe('spill');
+  });
+
+  it('finds clipped text unless a title or a scrollable box lets it be read', () => {
+    const clip = { rect: rect(0, 80), depth: 0, scrolls: false, titled: false };
+    expect(textOverflow(sample(rect(4, 130), { box: null, clip }))).toBe('clipped');
+    expect(textOverflow(sample(rect(4, 130), { box: null, clip: { ...clip, titled: true } }))).toBe('readable-title');
+    expect(textOverflow(sample(rect(4, 130), { box: null, clip: { ...clip, scrolls: true } }))).toBe('readable-scroll');
+  });
+
+  it('lets the nearer box decide between a spill and a clip', () => {
+    const outerClip = { rect: rect(0, 200), depth: 3, scrolls: false, titled: false };
+    expect(textOverflow(sample(rect(4, 230), { clip: outerClip }))).toBe('spill');
+    const innerClip = { rect: rect(0, 60), depth: 0, scrolls: false, titled: true };
+    expect(textOverflow(sample(rect(4, 130), { clip: innerClip }))).toBe('readable-title');
+  });
+
+  it('finds an SVG label cut by its viewport on either axis', () => {
+    const viewport = rect(0, 300, 0, 200);
+    expect(svgLabelCut(rect(10, 120, 50, 60), viewport)).toBe(false);
+    expect(svgLabelCut(rect(250, 340, 50, 60), viewport)).toBe(true);
+    expect(svgLabelCut(rect(10, 120, 195, 210), viewport)).toBe(true);
+  });
+});
+
 describe('screens: the baseline', () => {
   const finding = (seen: string, what = 'rail: span.muted'): Finding => ({ where: 'scene', check: 'contrast', what, seen, detail: '3.9:1' });
   const known: BaselineEntry = { where: 'scene', check: 'contrast', what: 'rail: span.muted' };
@@ -163,7 +204,7 @@ describe('screens: the baseline', () => {
 describe('screens: the committed baseline', () => {
   it('holds only well-formed, unique entries', () => {
     const baseline = JSON.parse(readFileSync(new URL('../scripts/screens/baseline.json', import.meta.url), 'utf8')) as BaselineEntry[];
-    const checks = ['console', 'blank', 'sideways-scroll', 'cut-off', 'contrast', 'bar-overflow'];
+    const checks = ['console', 'blank', 'sideways-scroll', 'cut-off', 'contrast', 'overflow', 'bar-overflow'];
     for (const entry of baseline) {
       expect(Object.keys(entry).sort()).toEqual(['check', 'what', 'where']);
       expect(checks).toContain(entry.check);

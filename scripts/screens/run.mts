@@ -17,12 +17,17 @@ import {
   lowContrast,
   scrollsSideways,
   stable,
+  svgLabelCut,
   textContrast,
+  textOverflow,
   type BarMeasure,
   type BaselineEntry,
   type Finding,
   type Grouped,
   type Layer,
+  type OverflowVerdict,
+  type Rect,
+  type TextBoxes,
 } from './checks.mjs';
 import { seedScreens, type Seeded } from './seed.mjs';
 
@@ -95,9 +100,24 @@ interface Measure {
   buttons: Array<{ entry: string | null; region: string; label: string; text: string; content: number; box: number; readable: boolean }>;
   texts: Array<{ entry: string | null; region: string; label: string; text: string; color: string; layers: Layer[] }>;
   skipped: { hidden: number; svg: number; disabled: number };
+  overflow: {
+    html: Array<{ entry: string | null; region: string; label: string; text: string; rect: Rect } & Pick<TextBoxes, 'box' | 'clip'>>;
+    svg: Array<{ entry: string | null; region: string; label: string; text: string; rect: Rect; viewport: Rect }>;
+    inButton: number;
+  };
 }
 
 const skips = { checked: 0, image: 0, gradient: 0, unparsed: 0, svg: 0, disabled: 0 };
+const overflowCounts: Record<OverflowVerdict | 'svg-inside' | 'svg-cut' | 'in-button', number> = {
+  inside: 0,
+  spill: 0,
+  clipped: 0,
+  'readable-title': 0,
+  'readable-scroll': 0,
+  'svg-inside': 0,
+  'svg-cut': 0,
+  'in-button': 0,
+};
 
 /** Turns one measurement into findings for one screen at one size and theme. */
 function judge(screen: Screen, m: Measure, seen: string): Finding[] {
@@ -127,6 +147,20 @@ function judge(screen: Screen, m: Measure, seen: string): Finding[] {
     if (!lowContrast(result.ratio)) continue;
     out.push({ where: at(t.entry), check: 'contrast', what: `${region(t.region)}${t.label}`, seen, detail: `"${stable(t.text, 40)}" at ${result.ratio.toFixed(2)}:1` });
   }
+  for (const t of m.overflow.html) {
+    const verdict = textOverflow({ text: t.rect, box: t.box, clip: t.clip });
+    overflowCounts[verdict] += 1;
+    if (verdict !== 'spill' && verdict !== 'clipped') continue;
+    const edge = verdict === 'spill' ? t.box!.rect : t.clip!.rect;
+    const by = Math.round(Math.max(edge.left - t.rect.left, t.rect.right - edge.right));
+    out.push({ where: at(t.entry), check: 'overflow', what: `${region(t.region)}${t.label}`, seen, detail: `${verdict} by ${by}px: "${t.text.slice(0, 40)}"` });
+  }
+  for (const t of m.overflow.svg) {
+    const cut = svgLabelCut(t.rect, t.viewport);
+    overflowCounts[cut ? 'svg-cut' : 'svg-inside'] += 1;
+    if (cut) out.push({ where: at(t.entry), check: 'overflow', what: `${region(t.region)}${t.label}`, seen, detail: `svg label cut: "${t.text.slice(0, 40)}"` });
+  }
+  overflowCounts['in-button'] += m.overflow.inButton;
   skips.svg += m.skipped.svg;
   skips.disabled += m.skipped.disabled;
   return out;
@@ -294,6 +328,7 @@ async function main(): Promise<number> {
         known: verdict.known,
         stale: verdict.stale,
         contrast: skips,
+        overflow: overflowCounts,
       },
       null,
       2,
@@ -321,6 +356,10 @@ async function main(): Promise<number> {
     '## Text the contrast check measured and skipped',
     '',
     `Measured: ${skips.checked}. Over a picture: ${skips.image}. Over a gradient: ${skips.gradient}. SVG text: ${skips.svg}. Disabled: ${skips.disabled}. Unreadable colour: ${skips.unparsed}.`,
+    '',
+    '## Text the overflow check measured',
+    '',
+    `HTML text inside its box: ${overflowCounts.inside}. Spilled: ${overflowCounts.spill}. Clipped: ${overflowCounts.clipped}. Clipped but titled: ${overflowCounts['readable-title']}. Clipped by a box that scrolls: ${overflowCounts['readable-scroll']}. In a button (check 4's): ${overflowCounts['in-button']}. SVG labels inside: ${overflowCounts['svg-inside']}. Cut: ${overflowCounts['svg-cut']}.`,
     '',
   ].join('\n');
   writeFileSync(join(out.dir, 'report.md'), md);

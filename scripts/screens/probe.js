@@ -109,6 +109,62 @@
     return { texts: out, skipped };
   }
 
+  const plain = (r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+  const painted = (cs) => {
+    if (cs.backgroundImage !== 'none' || !/^rgba\(.*,\s*0\)$|^transparent$/.test(cs.backgroundColor)) return true;
+    return ['Top', 'Right', 'Bottom', 'Left'].some(
+      (side) => parseFloat(cs[`border${side}Width`]) > 0 && cs[`border${side}Style`] !== 'none' && !/^rgba\(.*,\s*0\)$|^transparent$/.test(cs[`border${side}Color`]),
+    );
+  };
+
+  /** HTML text with the nearest painted box and the nearest box that clips it sideways; SVG labels with their svg viewport. */
+  function overflows() {
+    const html = [];
+    const svg = [];
+    let inButton = 0;
+    for (const el of document.body.querySelectorAll('*')) {
+      if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'OPTION'].includes(el.tagName)) continue;
+      const own = ownText(el);
+      if (!own || !shown(el)) continue;
+      const rect = textRect(el);
+      if (!rect) continue;
+      if (el instanceof SVGElement) {
+        if (!['text', 'tspan'].includes(el.tagName.toLowerCase())) continue;
+        const port = el.closest('svg');
+        if (!port || style(port).overflow === 'visible') continue;
+        svg.push({ ...place(el), label: label(el), text: own.slice(0, 60), rect, viewport: plain(port.getBoundingClientRect()) });
+        continue;
+      }
+      if (el.closest('button, [role="button"], [role="tab"]')) {
+        inButton += 1;
+        continue;
+      }
+      let box = null;
+      let clip = null;
+      // An absolutely placed box escapes clips until its containing block; a fixed one escapes them all.
+      let escaping = false;
+      for (let n = el, depth = 0; n && n !== document.documentElement; n = n.parentElement, depth += 1) {
+        const cs = style(n);
+        const r = n.getBoundingClientRect();
+        if (!box && painted(cs)) box = { rect: plain(r), depth };
+        const clips = cs.overflowX !== 'visible' && (!escaping || cs.position !== 'static');
+        if (n !== el && escaping && cs.position !== 'static') escaping = false;
+        if (clips && !clip) {
+          const left = r.left + n.clientLeft;
+          const padding = { left, top: r.top + n.clientTop, right: left + n.clientWidth, bottom: r.top + n.clientTop + n.clientHeight };
+          if (rect.left < padding.left - 1 || rect.right > padding.right + 1) {
+            clip = { rect: padding, depth, scrolls: cs.overflowX === 'auto' || cs.overflowX === 'scroll', titled: Boolean(el.title || n.title) };
+          }
+        }
+        if (cs.position === 'fixed') break;
+        if (cs.position === 'absolute') escaping = true;
+        if (box && clip) break;
+      }
+      html.push({ ...place(el), label: label(el), text: own.slice(0, 60), rect, box, clip });
+    }
+    return { html, svg, inButton };
+  }
+
   function buttons() {
     const out = [];
     for (const b of document.querySelectorAll('button, [role="button"], [role="tab"]')) {
@@ -185,7 +241,7 @@
   window.__screens = {
     measure() {
       styles.clear();
-      return { page: page(), regions: regions(), buttons: buttons(), ...texts() };
+      return { page: page(), regions: regions(), buttons: buttons(), overflow: overflows(), ...texts() };
     },
     bar,
   };
