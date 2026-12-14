@@ -9,8 +9,10 @@ export interface PrefStorage {
 export const PREFIX = 'dnd-ai.';
 
 export type Theme = 'system' | 'light' | 'dark';
-export type RightTab = 'glossary' | 'codex' | 'map' | 'world';
 export type GlossaryTab = 'campaign' | 'srd';
+export type DrawerTab = 'sheet' | 'journal' | 'codex' | 'rules' | 'dice' | 'world';
+/** "auto" follows the window's width; "open" and "ribbons" are the player's own choice. */
+export type DrawerChoice = 'auto' | 'open' | 'ribbons';
 
 interface Pref<T> {
   /** The name in storage. */
@@ -47,10 +49,16 @@ export const PREFS = {
     },
     serialize: (id) => (id === null ? null : String(id)),
   }),
-  rightTab: pref<RightTab>({
-    name: `${PREFIX}right-tab`,
-    fallback: 'glossary',
-    parse: oneOf('glossary', 'codex', 'map', 'world'),
+  drawer: pref<DrawerChoice>({
+    name: `${PREFIX}drawer`,
+    fallback: 'auto',
+    parse: oneOf('auto', 'open', 'ribbons'),
+    serialize: String,
+  }),
+  drawerTab: pref<DrawerTab>({
+    name: `${PREFIX}drawer-tab`,
+    fallback: 'sheet',
+    parse: oneOf('sheet', 'journal', 'codex', 'rules', 'dice', 'world'),
     serialize: String,
   }),
   rhythmDismissed: flag('dndai.picker.rhythm_dismissed', false),

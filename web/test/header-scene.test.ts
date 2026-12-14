@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sceneLine } from '../src/components/Header.svelte';
+import { sceneLine } from '../src/shell/TopBar.svelte';
 import type { Scene, Snapshot } from '../src/lib/types';
 
 const scene = (title: string | null, location_name: string | null, summary: string | null = null): Scene => ({

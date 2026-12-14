@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'svelte/server';
-import Header from '../src/components/Header.svelte';
 import Story from '../src/components/Story.svelte';
 import { helpFor } from '../src/lib/rulesHelp';
-import { DEFAULT_SETTINGS } from '../src/lib/settings';
 import type { Snapshot } from '../src/lib/types';
+import TopBar from '../src/shell/TopBar.svelte';
 
 const now = {
   year: 1, month: 1, day: 1, hour: 8, minute: 0,
@@ -13,8 +12,8 @@ const now = {
 };
 
 const header = (snap: Snapshot): string =>
-  render(Header, {
-    props: { snapshot: snap, status: 'live', error: null, settings: DEFAULT_SETTINGS, onsettings: () => undefined, onswitch: () => undefined, onnew: () => undefined },
+  render(TopBar, {
+    props: { snapshot: snap, status: 'live', error: null, onsettings: () => undefined, onswitch: () => undefined, onnew: () => undefined },
   }).body;
 
 const snapshot = (extra: Partial<Snapshot> = {}): Snapshot => ({

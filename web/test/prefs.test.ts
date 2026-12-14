@@ -25,11 +25,11 @@ const throwing: PrefStorage = {
 
 describe('preferences', () => {
   it('reads the October keys under their old names and values', () => {
-    const store = memory({ 'dnd-ai.theme': 'dark', 'dnd-ai.campaign': '7', 'dnd-ai.right-tab': 'codex' });
+    const store = memory({ 'dnd-ai.theme': 'dark', 'dnd-ai.campaign': '7', 'dnd-ai.drawer-tab': 'codex' });
     const prefs = createPrefs(() => store);
     expect(prefs.read('theme')).toBe('dark');
     expect(prefs.read('campaign')).toBe(7);
-    expect(prefs.read('rightTab')).toBe('codex');
+    expect(prefs.read('drawerTab')).toBe('codex');
   });
 
   it('writes them back under the same names and values', () => {
@@ -37,8 +37,8 @@ describe('preferences', () => {
     const prefs = createPrefs(() => store);
     prefs.write('theme', 'light');
     prefs.write('campaign', 12);
-    prefs.write('rightTab', 'world');
-    expect(Object.fromEntries(store.map)).toEqual({ 'dnd-ai.theme': 'light', 'dnd-ai.campaign': '12', 'dnd-ai.right-tab': 'world' });
+    prefs.write('drawerTab', 'world');
+    expect(Object.fromEntries(store.map)).toEqual({ 'dnd-ai.theme': 'light', 'dnd-ai.campaign': '12', 'dnd-ai.drawer-tab': 'world' });
     prefs.write('campaign', null);
     expect(store.map.has('dnd-ai.campaign')).toBe(false);
   });
@@ -62,11 +62,11 @@ describe('preferences', () => {
   });
 
   it('falls back to the default for an unknown stored value', () => {
-    const store = memory({ 'dnd-ai.theme': 'sepia', 'dnd-ai.campaign': 'abc', 'dnd-ai.right-tab': 'inventory', 'dndai.glossary.open': 'maybe' });
+    const store = memory({ 'dnd-ai.theme': 'sepia', 'dnd-ai.campaign': 'abc', 'dnd-ai.drawer-tab': 'inventory', 'dndai.glossary.open': 'maybe' });
     const prefs = createPrefs(() => store);
     expect(prefs.read('theme')).toBe('system');
     expect(prefs.read('campaign')).toBeNull();
-    expect(prefs.read('rightTab')).toBe('glossary');
+    expect(prefs.read('drawerTab')).toBe('sheet');
     expect(prefs.read('glossaryOpen')).toBe(true);
   });
 
@@ -87,7 +87,7 @@ describe('preferences', () => {
     expect(unreachable.keyed()).toBeNull();
 
     const none = createPrefs(() => null);
-    expect(none.read('rightTab')).toBe('glossary');
+    expect(none.read('drawerTab')).toBe('sheet');
     expect(none.keyed()).toBeNull();
   });
 

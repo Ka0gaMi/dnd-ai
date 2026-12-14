@@ -1,5 +1,4 @@
 {
-  "src/App.svelte": 4,
   "src/components/Battle.svelte": 8,
   "src/components/BattleMap.svelte": 2,
   "src/components/BuildingPlan.svelte": 2,
@@ -16,7 +15,6 @@
   "src/components/EntityTree.svelte": 1,
   "src/components/FightLog.svelte": 11,
   "src/components/Glossary.svelte": 7,
-  "src/components/Header.svelte": 11,
   "src/components/Heard.svelte": 3,
   "src/components/Help.svelte": 1,
   "src/components/InitiativeBar.svelte": 1,
