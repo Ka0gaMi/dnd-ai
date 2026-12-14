@@ -1,4 +1,4 @@
-import { fill } from './format';
+import { fill, plural } from './format';
 
 /** The top bar's words: the crest's menu, the place and scene, the date, the connection and the gear. */
 export const topBar = {
@@ -14,6 +14,10 @@ export const topBar = {
   weather: (weather: string) => fill('Weather: {weather}', { weather }),
   date: 'The date in full',
   settings: 'Settings',
+  bell: (count: number) =>
+    count === 0
+      ? 'Nothing is waiting for you'
+      : plural(count, { one: '{count} card waits for your answer', other: '{count} cards wait for your answer' }),
   themeLabel: 'Colour theme',
   switchCampaign: 'Switch campaign',
   newStory: 'New story',

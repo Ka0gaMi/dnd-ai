@@ -153,13 +153,9 @@
     background: var(--surface-2);
   }
 
+  /* The same left inset as the view, so the dock's cards line up with the content above. */
   .dock:has(> :global(*)) {
-    padding: 0.5rem 0.8rem;
+    padding: 0.5rem 1.15rem;
     border-top: 1px solid var(--line);
-  }
-
-  /* The roll card's own reminder strip is fixed to the window's foot; room is kept for it so it never covers the card. */
-  .dock:has(:global(.waiting)) {
-    padding-bottom: 3.25rem;
   }
 </style>

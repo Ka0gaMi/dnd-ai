@@ -10,6 +10,9 @@ export const FOLD_STEPS = {
   timeControls: 8,
 } as const;
 
+/** The parts of the bar that never fold at any width; their widths make up `fixed`. */
+export const NEVER_FOLD = ['crest', 'place', 'date', 'status', 'bell', 'settings'] as const;
+
 export type FoldStep = (typeof FOLD_STEPS)[keyof typeof FOLD_STEPS];
 
 /** One foldable part of the bar: its step and its width unfolded and folded. */

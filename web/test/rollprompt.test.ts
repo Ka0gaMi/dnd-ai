@@ -333,24 +333,33 @@ describe('roll prompt', () => {
   });
 });
 
-describe('the waiting strip', () => {
+describe('the countdown on the card', () => {
   /** A card asked for a moment ago, so the rendered countdown is the full minute the tests ask for. */
   const justAsked = (id = 1): PendingRoll => ({ ...pending(id), created_at: new Date().toISOString() });
 
   const shown = (prompt: RollPromptStore, timeoutS = 60): string =>
     render(RollPrompt, { props: { prompt, cheat: false, timeoutS, onresolved: () => undefined } }).body;
 
-  /** Only the fixed strip: the card's own countdown must not stand in for the strip's. */
-  const stripOf = (body: string): string => /<div class="waiting[^"]*">([\s\S]*?)<button/.exec(body)?.[1] ?? '';
+  /** Only the card's head, where the frame keeps the timer. */
+  const headOf = (body: string): string => /<header class="cf-head[^"]*"[^>]*>([\s\S]*?)<\/header>/.exec(body)?.[1] ?? '';
 
   const counting = /\b(59|60)s</;
+
+  it('has no fixed strip any more: the dock keeps the card in view', () => {
+    const prompt = new RollPromptStore();
+    prompt.add(justAsked());
+    const body = shown(prompt);
+    expect(body).not.toContain('class="waiting');
+    expect(body).not.toContain('Waiting on your roll');
+    expect(body).not.toContain('Show the roll');
+  });
 
   it('counts down while the card is still the plain ask', () => {
     const prompt = new RollPromptStore();
     prompt.add(justAsked());
-    const strip = stripOf(shown(prompt));
-    expect(strip).toContain('Waiting on your roll');
-    expect(strip).toMatch(counting);
+    const head = headOf(shown(prompt));
+    expect(head).toContain('Time to roll');
+    expect(head).toMatch(counting);
   });
 
   it('keeps counting down through the preview and the edit form, where the card still awaits the player', () => {
@@ -358,27 +367,23 @@ describe('the waiting strip', () => {
     prompt.add(justAsked());
 
     prompt.showPreview(rolled(17, 20));
-    const previewed = stripOf(shown(prompt));
-    expect(previewed).toContain('Your roll is ready');
-    expect(previewed).toMatch(counting);
+    expect(headOf(shown(prompt))).toMatch(counting);
 
     prompt.editResult();
-    const editing = stripOf(shown(prompt));
-    expect(editing).toContain('Your roll is ready');
-    expect(editing).toMatch(counting);
+    expect(headOf(shown(prompt))).toMatch(counting);
   });
 
-  it('takes the strip and its clock down once the roll is resolved', () => {
+  it('takes the clock down once the roll is resolved', () => {
     const prompt = new RollPromptStore();
     prompt.add(justAsked());
     prompt.showResult(rolled(17));
     const body = shown(prompt);
-    expect(stripOf(body)).toBe('');
-    expect(body).not.toContain('Waiting on your roll');
-    expect(body).not.toContain('Your roll is ready');
+    expect(headOf(body)).toContain('Time to roll');
+    expect(headOf(body)).not.toMatch(counting);
+    expect(body).not.toContain('role="timer"');
   });
 
-  it('clears the strip when the server rolled it, and re-arms it for the next card', () => {
+  it('clears the clock when the server rolled it, and re-arms it for the next card', () => {
     const prompt = new RollPromptStore();
     prompt.add(justAsked(1));
     prompt.add(justAsked(2));
@@ -386,12 +391,11 @@ describe('the waiting strip', () => {
     prompt.resolvedElsewhere();
     const cleared = shown(prompt);
     expect(cleared).toContain('Rolled without you.');
-    expect(stripOf(cleared)).toBe('');
+    expect(headOf(cleared)).not.toMatch(counting);
 
     prompt.dismiss();
-    const strip = stripOf(shown(prompt));
-    expect(strip).toContain('Waiting on your roll');
-    expect(strip).toContain('Stealth check');
-    expect(strip).toMatch(counting);
+    const next = shown(prompt);
+    expect(headOf(next)).toMatch(counting);
+    expect(next).toContain('Stealth check');
   });
 });

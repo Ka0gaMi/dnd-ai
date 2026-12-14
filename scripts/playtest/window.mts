@@ -4,7 +4,7 @@ import { chromium, type Browser, type BrowserType, type Page } from 'playwright-
 
 export const BROWSER_CHANNELS = ['msedge', 'chrome'] as const;
 
-/** The roll card's own button (Roll, or Accept on a preview); the "Show the roll" strip button sits outside the section. */
+/** The roll card's first action in the dock (Roll, or Accept on a preview); the dice editor's Accept is not in `.buttons`. */
 const ROLL_BUTTON = 'section.prompt .buttons button.go:not([disabled])';
 
 /** The homebrew decision dialog's Accept; Reject and Edit carry no `go` class, and Accept edited sits in a form, not `.buttons`. */
