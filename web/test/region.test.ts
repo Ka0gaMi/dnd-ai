@@ -79,7 +79,7 @@ describe('summaryLine', () => {
       dangers: 2,
     });
     expect(summaryLine(many)).toBe(
-      'Realm Of Poss: 5 settlements, 3 areas, 2 dangers the DM keeps to themselves',
+      'Realm Of Poss: 5 settlements, 3 areas, 2 dangers kept hidden from you',
     );
     const one = summary({ name: 'Tiny', settlements: [{ name: 'One', size: 'hamlet' }], areas: 1, dangers: 0 });
     expect(summaryLine(one)).toBe('Tiny: 1 settlement, 1 area');
@@ -92,7 +92,7 @@ describe('RegionPanel', () => {
     expect(body).toContain('Realm Of Poss');
     expect(body).toContain('Port Vell');
     expect(body).toContain(
-      'The DM sets the story in this region. Dangers stay hidden from you until the story reveals them.',
+      'The story is set in this region. Dangers stay hidden from you until the story reveals them.',
     );
   });
 

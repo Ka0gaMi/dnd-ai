@@ -52,6 +52,7 @@
   import { canFilterByChapter, groupFacts, inChapter } from '../lib/story';
   import { dmTodoLine } from '../lib/wizard';
   import type { Snapshot } from '../lib/types';
+  import { strings } from '../shell/strings';
 
   let {
     snapshot,
@@ -131,7 +132,7 @@
 
   const facts = $derived(groupFacts(inChapter(allFacts, chapterId, thisChapter)));
 
-  /** "DM will: name the story, write the premise" - the wizard may leave every field empty. */
+  /** "Left for the chat: name the story, write the premise" - the wizard may leave every field empty. */
   const dmWorkLine = $derived(
     snapshot
       ? dmTodoLine({
@@ -238,7 +239,7 @@
     {/if}
     <div class="rewind">
       {#if snapshot.has_checkpoint === false}
-        <p class="muted">Nothing to rewind to yet — ask the DM to save first.</p>
+        <p class="muted">{strings.story.nothingToRewind}</p>
       {:else}
       <button type="button" class="label" aria-expanded={confirming} onclick={askRewind}>
         Rewind to last checkpoint…

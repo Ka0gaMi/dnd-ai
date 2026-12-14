@@ -20,12 +20,12 @@ export const STORY_SHAPES: Array<{ id: StoryShape; label: string; line: string }
   {
     id: 'structured',
     label: 'Structured with an ending',
-    line: 'A plotted story that builds towards a finish the DM is aiming at.',
+    line: 'A plotted story that builds towards a planned finish.',
   },
   {
     id: 'sandbox',
     label: 'Open sandbox',
-    line: 'A world to wander: the DM follows wherever you go, with no planned ending.',
+    line: 'A world to wander: the story follows wherever you go, with no planned ending.',
   },
 ];
 
@@ -111,10 +111,10 @@ export function dmTodo(row: DmWork): string[] {
   return todo;
 }
 
-/** "DM will: name the story, write the premise" - null when nothing is left over. */
+/** "Left for the chat: name the story, write the premise" - null when nothing is left over. */
 export function dmTodoLine(row: DmWork): string | null {
   const todo = dmTodo(row);
-  return todo.length ? `DM will: ${todo.join(', ')}` : null;
+  return todo.length ? `Left for the chat: ${todo.join(', ')}` : null;
 }
 
 /** The half-made character the server kept for the DM. */

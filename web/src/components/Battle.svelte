@@ -8,6 +8,7 @@
   import { actionHelpKey } from '../lib/rulesHelp';
   import { cardDistanceFt, conditionEffects, splitHint, surprisedIds, type Totals } from '../lib/combat.svelte';
   import type { BattleState, Combatant, CombatLogEntry } from '../lib/types';
+  import { strings } from '../shell/strings';
 
   let {
     battle,
@@ -124,7 +125,7 @@
         </li>
       {/each}
     </ul>
-    <p class="label ask">Tell the DM in chat which one you take.</p>
+    <p class="label ask">{strings.battle.pickOne}</p>
   {:else if battle.active}
     <p class="empty">Waiting for {battle.active.name}…</p>
   {:else}

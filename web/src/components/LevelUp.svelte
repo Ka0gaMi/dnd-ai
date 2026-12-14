@@ -27,6 +27,7 @@
     type SwapPick,
   } from '../lib/progression';
   import { featureHelpKey, helpFor, type Help as HelpEntry } from '../lib/rulesHelp';
+  import { strings } from '../shell/strings';
 
   let {
     characterId,
@@ -158,7 +159,7 @@
   {@const why = recommendedWhy(recommendations, kind, name)}
   {@const detail = details[name]}
   <Help text={name} help={optionHelp(name, detail, fallback, why, flavourText)} head={detailHeader(detail)} lead={why} />
-  {#if why}<span class="chip accent">DM recommends</span>{/if}
+  {#if why}<span class="chip accent">{strings.levelUp.recommended}</span>{/if}
   {#if badge}
     <span class="chip accent">
       <Help k={kind === 'subclass' ? 'custom_subclass' : 'custom_spell'} text="Homebrew" label />
@@ -262,12 +263,12 @@
               <label>
                 <input type="radio" name="hp" checked={picks.hp === 'average'} onchange={() => (picks.hp = 'average')} />
                 Average <span class="num">+{srd.hp.average}</span>
-                {#if recommendations?.hp === 'average'}<span class="chip accent">DM recommends</span>{/if}
+                {#if recommendations?.hp === 'average'}<span class="chip accent">{strings.levelUp.recommended}</span>{/if}
               </label>
               <label>
                 <input type="radio" name="hp" checked={picks.hp === 'roll'} onchange={() => (picks.hp = 'roll')} />
                 Roll <span class="num">{srd.hp.roll}</span>
-                {#if recommendations?.hp === 'roll'}<span class="chip accent">DM recommends</span>{/if}
+                {#if recommendations?.hp === 'roll'}<span class="chip accent">{strings.levelUp.recommended}</span>{/if}
               </label>
             </fieldset>
           {/if}
@@ -338,7 +339,7 @@
               <p class="prose muted hint">{srd.ability_score_improvement.rule}</p>
               {#if recommendations?.asi}
                 <p class="prose hint">
-                  <span class="chip accent">DM recommends</span>
+                  <span class="chip accent">{strings.levelUp.recommended}</span>
                   {recommendations.asi.why}
                 </p>
               {/if}
@@ -498,9 +499,9 @@
         </div>
 
         <div class="side">
-          <h3 class="label">DM suggestions</h3>
+          <h3 class="label">{strings.levelUp.suggestions}</h3>
           {#if suggestions.length === 0}
-            <p class="empty">The DM has not suggested anything this level.</p>
+            <p class="empty">{strings.levelUp.noSuggestions}</p>
           {:else}
             <label>
               <input

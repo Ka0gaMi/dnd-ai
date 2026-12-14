@@ -10,6 +10,7 @@
     type RollPromptStore,
   } from '../lib/rollprompt.svelte';
   import { groupDice, isD20, rollChips } from '../lib/store.svelte';
+  import { strings } from '../shell/strings';
   import type { DcDisclosure } from '../lib/settings';
   import type { Die } from '../lib/types';
   import Help from './Help.svelte';
@@ -191,7 +192,7 @@
 
 {#if roll}
   <section class="prompt" bind:this={card}>
-    <h2 class="section-title">The DM asks you to roll</h2>
+    <h2 class="section-title">{strings.roll.heading}</h2>
     <div class="ask">
       <span class="purpose">{roll.purpose}</span>
       {#if breakdown}

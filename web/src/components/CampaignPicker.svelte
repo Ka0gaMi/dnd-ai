@@ -4,6 +4,7 @@
   import { dmTodoLine } from '../lib/wizard';
   import type { CampaignListItem } from '../lib/types';
   import { prefs } from '../shell/prefs';
+  import { strings } from '../shell/strings';
 
   let {
     campaigns,
@@ -71,7 +72,7 @@
     <button class="new" onclick={onnew}>New story</button>
   </div>
   {#if live.length === 0}
-    <p class="empty prose">No campaigns yet. Start one with "New story", or ask the DM in chat.</p>
+    <p class="empty prose">{strings.campaigns.empty}</p>
     <p class="watching">Watching for new stories…</p>
   {:else}
     <ul>

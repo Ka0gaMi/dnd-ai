@@ -67,7 +67,7 @@ describe('CompanionSheet', () => {
     // Read-only: no hand-set pencils or clear button, and the player's own level-up never shows here.
     expect(body).not.toMatch(/aria-label="Hand-set/);
     expect(body).not.toContain('Level up available');
-    expect(body).not.toContain('ask the DM to prepare');
+    expect(body).not.toContain('Ask in the chat for your options');
   });
 
   it('ignores a response for a companion that is no longer the open one', async () => {

@@ -1,6 +1,7 @@
 <script lang="ts">
   import Help from './Help.svelte';
   import type { DialValue, SessionZeroField, ToneDial } from '../lib/presets';
+  import { strings } from '../shell/strings';
 
   let {
     dials,
@@ -29,8 +30,7 @@
 
 <div class="step">
   <p class="prose muted">
-    Six dials tell the DM how this story feels. A setting sets them for you; move whatever does not
-    match the game you want.
+    {strings.newStory.toneIntro}
   </p>
 
   <ul class="dials">

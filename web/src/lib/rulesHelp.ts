@@ -90,7 +90,7 @@ const HELP: Record<string, Help> = {
   },
   passive_perception: {
     title: 'Passive Perception',
-    text: 'What you notice without looking for it: 10 plus your Perception bonus. The DM compares it to how well something is hidden.',
+    text: 'What you notice without looking for it: 10 plus your Perception bonus. It is compared to how well something is hidden.',
     glossaryTerm: 'Perception (skill)',
   },
   xp: {
@@ -129,7 +129,7 @@ const HELP: Record<string, Help> = {
   'save.cha': { title: 'Charisma save', text: 'Holding on to yourself against banishment and possession.', glossaryTerm: 'Saving Throws' },
   skills: {
     title: 'Skills',
-    text: 'Narrower talents inside an ability. Roll a d20, add the skill bonus, and try to meet the number the DM sets.',
+    text: 'Narrower talents inside an ability. Roll a d20, add the skill bonus, and try to meet the difficulty of the task.',
     glossaryTerm: 'Skill Proficiencies',
   },
   'skill.acrobatics': {
@@ -190,7 +190,7 @@ const HELP: Record<string, Help> = {
   // --- counters and states ----------------------------------------------
   inspiration: {
     title: 'Heroic Inspiration',
-    text: 'A reward the DM hands out for good play. Spend it to reroll a d20 you just rolled and keep the new result.',
+    text: 'A reward for good play. Spend it to reroll a d20 you just rolled and keep the new result.',
   },
   exhaustion: {
     title: 'Exhaustion',
@@ -710,29 +710,29 @@ const HELP: Record<string, Help> = {
   },
   languages: {
     title: 'Languages',
-    text: 'The tongues you can speak, read and understand. Anything said in one you do not know is simply noise, and the DM narrates what you miss.',
+    text: 'The tongues you can speak, read and understand. Anything said in one you do not know is simply noise, and you are told only what you would notice.',
   },
   ruling: {
-    title: 'DM ruling',
-    text: 'The DM allowed something the rules do not spell out, and said why. It stands for this moment only.',
+    title: 'Ruling',
+    text: 'Something the rules do not spell out was allowed, with the reason given. It stands for this moment only.',
   },
 
   // --- progression --------------------------------------------------------
   power_budget: {
     title: 'Power budget',
-    text: 'What one feat is worth, priced in quarters: a +2 to an ability or an extra 1d6 on every hit each cost the whole of it. Anything the DM invents is measured against it.',
+    text: 'What one feat is worth, priced in quarters: a +2 to an ability or an extra 1d6 on every hit each cost the whole of it. Anything invented for you is measured against it.',
   },
   rules_mode: {
     title: 'Rules mode',
-    text: 'How far the DM may go beyond the rulebook: flexible asks you before anything too strong, freeform allows whatever you two like.',
+    text: 'How far the game may go beyond the rulebook: flexible asks you before anything too strong, freeform allows whatever you two like.',
   },
   xp_mode: {
     title: 'XP mode',
-    text: 'How you reach the next level: by adding up experience points, or when the story reaches the beat the DM has set for it.',
+    text: 'How you reach the next level: by adding up experience points, or when the story reaches its next milestone.',
   },
   milestone: {
     title: 'Milestone',
-    text: 'Levelling by story rather than by arithmetic: no points are counted and the DM says when the next level has been earned.',
+    text: 'Levelling by story rather than by arithmetic: no points are counted, and a level comes when the story has earned it.',
   },
   library: {
     title: 'Library',
@@ -740,15 +740,15 @@ const HELP: Record<string, Help> = {
   },
   custom_subclass: {
     title: 'Custom subclass',
-    text: 'A subclass the DM built for you rather than one from the rulebook. It is priced against the same power budget as any other option.',
+    text: 'A subclass built for you rather than one from the rulebook. It is priced against the same power budget as any other option.',
   },
   custom_spell: {
     title: 'Custom spell',
-    text: 'A spell the DM built for you rather than one from the rulebook. It is priced against the same power budget as any other option.',
+    text: 'A spell built for you rather than one from the rulebook. It is priced against the same power budget as any other option.',
   },
   session_rhythm: {
     title: 'Play rhythm',
-    text: 'One chat per play session. Start by asking the DM to continue your story, ask it to save before you stop, and open a new chat next time — long chats forget rules.',
+    text: 'One chat per play session. Start by asking to continue your story, ask for a save before you stop, and open a new chat next time — long chats forget rules.',
   },
 
   // --- the story and the codex -------------------------------------------
@@ -774,7 +774,7 @@ const HELP: Record<string, Help> = {
   },
   'story.journal': {
     title: 'Journal',
-    text: 'Your own notes, written by you and never by the DM. The DM can read them, so they are a fine way to say what you plan.',
+    text: 'Your own notes, written by you and by nothing else. The chat can read them, so they are a fine way to say what you plan.',
   },
   'codex.voice_card': {
     title: 'Voice card',

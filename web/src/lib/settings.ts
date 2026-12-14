@@ -81,7 +81,7 @@ export const ENCUMBRANCE_OPTIONS: Array<{ id: Encumbrance; label: string; hint: 
 ];
 
 export const RULES_MODE_OPTIONS: Array<{ id: RulesMode; label: string; hint: string }> = [
-  { id: 'flexible', label: 'Flexible', hint: 'the DM may invent things; anything too strong asks you first' },
+  { id: 'flexible', label: 'Flexible', hint: 'new things may be invented; anything too strong asks you first' },
   { id: 'freeform', label: 'Freeform', hint: 'anything goes, however strong — it will outshine the rules' },
 ];
 

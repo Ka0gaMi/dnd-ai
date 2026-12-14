@@ -49,8 +49,8 @@ const answered = (decision: DecisionResult['decision']): DecisionResult => ({
 
 describe('the decision dialog', () => {
   it('names the card after the kind and what is on offer', () => {
-    expect(decisionTitle(asked())).toBe('The DM proposes: Trapwright');
-    expect(decisionTitle(asked(2, { kind: 'something_new' }))).toBe('The DM asks about: Trapwright');
+    expect(decisionTitle(asked())).toBe('Proposed for you: Trapwright');
+    expect(decisionTitle(asked(2, { kind: 'something_new' }))).toBe('A question about: Trapwright');
   });
 
   it('queues the open questions oldest first, without duplicates or answered ones', () => {
@@ -230,7 +230,7 @@ const spellPayload = (): HomebrewSpellPayload => ({
 describe('a homebrew subclass decision', () => {
   it('names itself after the kind and the schema', () => {
     const decision = asked(1, { kind: 'homebrew_subclass', payload: subclassPayload() });
-    expect(decisionTitle(decision)).toBe('The DM proposes a subclass: Trapsmith');
+    expect(decisionTitle(decision)).toBe('A subclass is proposed: Trapsmith');
   });
 
   it('flattens the mechanics of every feature across every bundle for the Edit form', () => {
@@ -260,7 +260,7 @@ describe('a homebrew subclass decision', () => {
 describe('a homebrew spell decision', () => {
   it('names itself after the kind and the schema', () => {
     const decision = asked(1, { kind: 'homebrew_spell', payload: spellPayload() });
-    expect(decisionTitle(decision)).toBe('The DM proposes a spell: Starfall Bolt');
+    expect(decisionTitle(decision)).toBe('A spell is proposed: Starfall Bolt');
   });
 
   it('offers only the numeric fields in the spell\'s effect', () => {
