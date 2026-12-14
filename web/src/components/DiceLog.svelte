@@ -1,8 +1,7 @@
 <script lang="ts">
   import { groupDice, isD20, RECENT_ROLLS, rollChips, visibleRolls } from '../lib/store.svelte';
   import type { Die, RollEntry } from '../lib/types';
-
-  const EXPANDED_KEY = 'dndai.dice.expanded';
+  import { prefs } from '../shell/prefs';
 
   let { rolls, cheat = false }: { rolls: RollEntry[]; cheat?: boolean } = $props();
 
@@ -14,12 +13,12 @@
 
   /** Collapsed unless the player last expanded it (and on the server, where there is no storage). */
   function remembered(): boolean {
-    return typeof localStorage !== 'undefined' && localStorage.getItem(EXPANDED_KEY) === 'true';
+    return prefs.read('diceExpanded');
   }
 
   function setExpanded(value: boolean): void {
     expanded = value;
-    localStorage.setItem(EXPANDED_KEY, String(value));
+    prefs.write('diceExpanded', value);
   }
 </script>
 

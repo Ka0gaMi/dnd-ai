@@ -46,6 +46,7 @@
 
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { prefs } from '../shell/prefs';
 
   let {
     label,
@@ -53,7 +54,7 @@
     campaignId = null,
     block = null,
     filter,
-    store = (typeof localStorage === 'undefined' ? null : localStorage) as FoldStore | null,
+    store = prefs.keyed(),
     children,
   }: {
     label: string;

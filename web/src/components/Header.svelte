@@ -17,6 +17,7 @@
   import { deleteCampaign } from '../lib/api';
   import type { CampaignSettings } from '../lib/settings';
   import type { ConnectionStatus } from '../lib/store.svelte';
+  import { prefs } from '../shell/prefs';
 
   let {
     snapshot,
@@ -38,7 +39,6 @@
 
   type Theme = 'system' | 'light' | 'dark';
   const THEMES: Theme[] = ['system', 'light', 'dark'];
-  const THEME_KEY = 'dnd-ai.theme';
 
   let theme = $state<Theme>(storedTheme());
   let showSettings = $state(false);
@@ -49,8 +49,7 @@
   const scene = $derived(sceneLine(snapshot));
 
   function storedTheme(): Theme {
-    const saved = localStorage.getItem(THEME_KEY);
-    return saved === 'light' || saved === 'dark' ? saved : 'system';
+    return prefs.read('theme');
   }
 
   function askDelete(): void {
@@ -72,7 +71,7 @@
 
   function setTheme(next: Theme): void {
     theme = next;
-    localStorage.setItem(THEME_KEY, next);
+    prefs.write('theme', next);
     if (next === 'system') document.documentElement.removeAttribute('data-theme');
     else document.documentElement.setAttribute('data-theme', next);
   }

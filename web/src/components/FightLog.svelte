@@ -1,8 +1,8 @@
 <script lang="ts">
   import { fightLogChips, fightLogNotes, revertedLogIds, type Totals } from '../lib/combat.svelte';
   import type { Combatant, CombatLogEntry } from '../lib/types';
+  import { prefs } from '../shell/prefs';
 
-  const EXPANDED_KEY = 'dndai.fight.expanded';
   const RECENT = 8;
 
   let {
@@ -11,7 +11,7 @@
     totals,
   }: { log: CombatLogEntry[]; combatants: Combatant[]; totals: Map<number, Totals> } = $props();
 
-  let expanded = $state(typeof localStorage !== 'undefined' && localStorage.getItem(EXPANDED_KEY) === 'true');
+  let expanded = $state(prefs.read('fightExpanded'));
 
   const shown = $derived(expanded ? log : log.slice(0, RECENT));
   const reverted = $derived(revertedLogIds(log));
@@ -24,7 +24,7 @@
 
   function setExpanded(value: boolean): void {
     expanded = value;
-    localStorage.setItem(EXPANDED_KEY, String(value));
+    prefs.write('fightExpanded', value);
   }
 </script>
 
