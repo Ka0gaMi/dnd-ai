@@ -1044,6 +1044,8 @@ const INVOCATIONS = 'Eldritch Invocations';
 const WEAPON_MASTERY = 'Weapon Mastery';
 const HUNTERS_PREY = "Hunter's Prey";
 const HUNTERS_PREY_OPTIONS = ['Colossus Slayer', 'Horde Breaker'];
+const DEFENSIVE_TACTICS = 'Defensive Tactics';
+const DEFENSIVE_TACTICS_OPTIONS = ['Escape the Horde', 'Multiattack Defense'];
 const MASTERY_DESC = 'Weapons whose mastery property you can use; a long rest swaps them.';
 const SCHOLAR = 'Scholar';
 const BONUS_PROFICIENCIES = 'Bonus Proficiencies';
@@ -1266,16 +1268,25 @@ function featureChoiceSpecs(pc: PcState, cls: srd.ClassData, level: number): Fea
       });
     }
   }
-  // A subclass feature that is itself a choice: the Hunter's two Hunter's Prey options.
+  // A subclass feature that is itself a choice: the Hunter's two Hunter's Prey options, and its two Defensive Tactics.
   const subclassRow = subclassLevelRow(chosenSubclass(cls.index, pc.subclass)?.index ?? '', level);
   for (const feature of subclassRow?.features ?? []) {
-    if (feature.name !== HUNTERS_PREY) continue;
-    specs.push({
-      feature: HUNTERS_PREY,
-      choose: 1,
-      from: HUNTERS_PREY_OPTIONS,
-      desc: 'Colossus Slayer adds 1d8 once a turn against a wounded target; Horde Breaker gives one extra attack against a second creature beside the first.',
-    });
+    if (feature.name === HUNTERS_PREY) {
+      specs.push({
+        feature: HUNTERS_PREY,
+        choose: 1,
+        from: HUNTERS_PREY_OPTIONS,
+        desc: 'Colossus Slayer adds 1d8 once a turn against a wounded target; Horde Breaker gives one extra attack against a second creature beside the first.',
+      });
+    }
+    if (feature.name === DEFENSIVE_TACTICS) {
+      specs.push({
+        feature: DEFENSIVE_TACTICS,
+        choose: 1,
+        from: DEFENSIVE_TACTICS_OPTIONS,
+        desc: 'Escape the Horde: Opportunity Attacks have Disadvantage against you. Multiattack Defense: a creature that hits you has Disadvantage on its other attack rolls against you this turn.',
+      });
+    }
   }
   // The class and subclass features that are a choice of their own: Divine Order, Blessed Strikes, Scholar.
   specs.push(...optionFeatureSpecs(pc, [...row.features, ...(subclassRow?.features ?? [])], level));

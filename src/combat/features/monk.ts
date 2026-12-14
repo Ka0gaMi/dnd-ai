@@ -13,7 +13,7 @@ import {
   spentOf,
   epicBoon,
 } from './shared.js';
-import { leftOf, hasFeature } from './registry.js';
+import { leftOf, hasFeature, turnDone } from './registry.js';
 
 // --- Monk ---------------------------------------------------------------------
 
@@ -506,12 +506,32 @@ export const MONK: FeatureHandler[] = [
       cost: { resource: 'focus_points', amount: 3 },
       targets: 'self',
     }),
-    resolve: (ask) => ({
-      economy: 'free',
-      spend: { resource: 'focus_points', amount: 3 },
-      flags: { superior_defense: { rounds_left: MINUTE_ROUNDS } },
-      text: `${ask.actor.name} bolsters themselves: Resistance to all damage except Force for 1 minute (Superior Defense).`,
-    }),
+    resolve: (ask) => {
+      // "At the start of your turn": on the Monk's own turn, before it has moved, acted or rolled to attack.
+      if (ask.out_of_turn) {
+        throw new Error(
+          `Superior Defense is taken at the start of ${ask.actor.name}'s own turn, not out of turn. Call use_action {action_name: "superior_defense"} first thing on their next turn.`,
+        );
+      }
+      const done = turnDone(ask.actor);
+      const did = [
+        ...(done.move ? ['moved'] : []),
+        ...(done.action ? ['taken an action'] : []),
+        ...(done.bonus ? ['taken a Bonus Action'] : []),
+        ...(done.attack ? ['made an attack roll'] : []),
+      ];
+      if (did.length > 0) {
+        throw new Error(
+          `Superior Defense is taken at the start of ${ask.actor.name}'s turn, and they have already ${did.join(' and ')}. Call use_action {action_name: "superior_defense"} first thing on their next turn.`,
+        );
+      }
+      return {
+        economy: 'free',
+        spend: { resource: 'focus_points', amount: 3 },
+        flags: { superior_defense: { rounds_left: MINUTE_ROUNDS } },
+        text: `${ask.actor.name} bolsters themselves: Resistance to all damage except Force for 1 minute (Superior Defense).`,
+      };
+    },
   },
   epicBoon('monk'),
   {

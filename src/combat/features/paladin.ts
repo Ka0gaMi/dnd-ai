@@ -1,5 +1,6 @@
 // The Paladin features as engine mechanics; registry.ts files this array in FEATURES.
 import { distanceBetween } from '../grid.js';
+import type { CombatSheet } from '../sheet.js';
 import type { FeatureHandler } from './types.js';
 import { mod, featureDc, INCAPACITATING, TEN_MINUTES_ROUNDS, openSlotsAt, epicBoon } from './shared.js';
 import { auraFt, leftOf, hasFeature, fightingStylePassive } from './registry.js';
@@ -8,6 +9,11 @@ import { auraFt, leftOf, hasFeature, fightingStylePassive } from './registry.js'
 
 /** Restoring Touch: the conditions 5 points of Lay On Hands lift, on top of the Poisoned it always could. */
 export const RESTORING_TOUCH = ['blinded', 'charmed', 'deafened', 'frightened', 'paralyzed', 'stunned'];
+
+/** Abjure Foes: how far it reaches, how many it may target and the DC they save against. */
+const ABJURE_FT = 60;
+const abjureCount = (sheet: CombatSheet): number => Math.max(1, mod(sheet, 'cha'));
+const abjureDc = (sheet: CombatSheet): number => sheet.spells.save_dc ?? featureDc(sheet, 'cha');
 
 export const PALADIN: FeatureHandler[] = [
   {
@@ -184,24 +190,53 @@ export const PALADIN: FeatureHandler[] = [
       id: 'abjure_foes',
       kind: 'action',
       name: 'Abjure Foes',
-      hint: `Spend a Channel Divinity: up to ${Math.max(1, mod(sheet, 'cha'))} creatures within 60 ft make a WIS save against DC ${
-        sheet.spells.save_dc ?? featureDc(sheet, 'cha')
-      } or are Frightened for 1 minute.`,
+      hint: `Spend a Channel Divinity on up to ${abjureCount(sheet)} creatures you can see within ${ABJURE_FT} ft, named with target_ids: each makes a WIS save against DC ${abjureDc(
+        sheet,
+      )} or is Frightened for 1 minute or until it takes damage, and can only move, take an action or take a Bonus Action on its turns.`,
       cost: { resource: 'channel_divinity', amount: 1 },
       targets: 'creature',
     }),
-    resolve: (ask) => ({
-      economy: 'action',
-      spend: { resource: 'channel_divinity', amount: 1 },
-      text: `${ask.actor.name} presents their holy symbol and overwhelms their foes with awe (Abjure Foes).`,
-      notes: [
-        `Roll the WIS save against DC ${ask.sheet.spells.save_dc ?? featureDc(ask.sheet, 'cha')} for each of up to ${Math.max(
-          1,
-          mod(ask.sheet, 'cha'),
-        )} creatures within 60 ft.`,
-      ],
-      dm_note: 'Make the call with use_action {save_ability: "wis", save_dc, effect: {name: "frightened", kind: "condition"}}.',
-    }),
+    resolve: (ask) => {
+      const most = abjureCount(ask.sheet);
+      const ids = ask.target_ids ?? (ask.target ? [ask.target.id] : []);
+      if (ids.length === 0) {
+        throw new Error(
+          `Abjure Foes needs its targets: name up to ${most} creature${most === 1 ? '' : 's'} ${ask.actor.name} can see within ${ABJURE_FT} ft with target_ids.`,
+        );
+      }
+      if (ids.length > most) {
+        throw new Error(
+          `Abjure Foes reaches as many creatures as ${ask.actor.name}'s Charisma modifier (minimum one): ${most}, and ${ids.length} were named. Pass at most ${most} in target_ids.`,
+        );
+      }
+      for (const id of ids) {
+        const one = ask.combatants.find((c) => c.id === id);
+        if (!one) throw new Error(`No combatant ${id} in this encounter. Call get_battle_state for the ids, then pass them in target_ids.`);
+        if (one.id === ask.actor.id) throw new Error(`Abjure Foes overwhelms other creatures, not ${ask.actor.name}: leave their own id out of target_ids.`);
+        if (!one.alive) throw new Error(`${one.name} is already dead: leave them out of target_ids.`);
+        const away = distanceBetween(ask.actor, one);
+        if (away > ABJURE_FT) {
+          throw new Error(`${one.name} is ${away} ft away, and Abjure Foes reaches ${ABJURE_FT} ft. Leave them out of target_ids, or move_token closer first.`);
+        }
+        if (ask.sees && !ask.sees(one)) {
+          throw new Error(`${ask.actor.name} cannot see ${one.name}, and Abjure Foes targets creatures you can see. Leave them out of target_ids.`);
+        }
+      }
+      return {
+        economy: 'action',
+        spend: { resource: 'channel_divinity', amount: 1 },
+        save: {
+          ability: 'wis',
+          dc: abjureDc(ask.sheet),
+          target_ids: ids,
+          conditions: ['frightened'],
+          ends: 'minute',
+          ends_on_damage: true,
+          turn_limit: true,
+        },
+        text: `${ask.actor.name} presents their holy symbol and overwhelms their foes with awe (Abjure Foes).`,
+      };
+    },
   },
   {
     index: 'paladin-aura-of-courage',

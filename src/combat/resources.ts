@@ -1,7 +1,7 @@
 // Combat engine: turn ownership, action economy and resource spending.
 import { slotsLeft, spendFeatureResource } from '../core/character.js';
 import type { Db } from '../db/connection.js';
-import { resourceRow, resourceSpec, type FeatureCost } from './features.js';
+import { resourceRow, resourceSpec, turnDone, type FeatureCost } from './features.js';
 import { attacksPerAction, type CombatSheet } from './sheet.js';
 import { boostsFor, ROLL_HOOK, type ClauseCtx } from './homebrew.js';
 import { type ClauseWhen } from '../core/mechanics.js';
@@ -55,6 +55,46 @@ export function attacksAllowed(combatant: Combatant, sheet: CombatSheet | null):
   return multiattackParts(combatant).reduce((sum, part) => sum + part.count, 0) || 1;
 }
 
+// --- the turn limit -----------------------------------------------------------
+
+type TurnPart = 'move' | 'action' | 'bonus';
+
+const PART_WORDS: Record<TurnPart, { done: string; doing: string }> = {
+  move: { done: 'moved', doing: 'moving' },
+  action: { done: 'taken an action', doing: 'taking an action' },
+  bonus: { done: 'taken a Bonus Action', doing: 'taking a Bonus Action' },
+};
+
+/** The features holding this creature to one of move, action or Bonus Action right now: Daze, Abjure Foes. */
+export function turnLimits(actor: Combatant): string[] {
+  const live = (actor.flags.turn_limit ?? []).filter((one) =>
+    one.effect_id === undefined ? one.armed === true : actor.conditions.includes(one.condition ?? 'frightened'),
+  );
+  return [...new Set(live.map((one) => one.feature))];
+}
+
+/** Writes what a creature just did on its own turn onto the record the turn limit reads; the caller saves. */
+export function recordTurnDone(actor: Combatant, part: TurnPart): void {
+  const done = actor.flags.turn_done ?? [];
+  if (!done.includes(part)) actor.flags = { ...actor.flags, turn_done: [...done, part] };
+}
+
+/** Refuses, before anything is written, a move, action or Bonus Action a turn limit rules out. */
+export function requireTurnLimit(actor: Combatant, part: TurnPart, what: string): void {
+  const limits = turnLimits(actor);
+  if (limits.length === 0) return;
+  const done = turnDone(actor);
+  const first = (['move', 'action', 'bonus'] as TurnPart[]).find((one) => one !== part && done[one]);
+  if (!first) return;
+  throw new Error(
+    `${actor.name} can only move, take an action or take a Bonus Action this turn (${limits.join(', ')}), and has already ${
+      PART_WORDS[first].done
+    }, so ${what} (${PART_WORDS[part].doing}) is not open. Call advance_turn to end the turn${
+      first === 'move' ? ', or move_token to keep moving' : ''
+    }.`,
+  );
+}
+
 /** One Action, one Bonus Action and one Reaction a turn: this is what refuses the second one. */
 export function requireEconomy(
   actor: Combatant,
@@ -62,6 +102,7 @@ export function requireEconomy(
   what: string,
   swings = 1,
 ): void {
+  requireTurnLimit(actor, kind, what);
   const left = `${actor.bonus_used ? '' : 'a bonus action, '}${actor.movement_left} ft of movement${
     actor.reaction_used ? '' : ' and a reaction'
   }`;
@@ -93,8 +134,12 @@ export const midAttack = (actor: Combatant, swings: number): boolean => {
 
 /** Acting out of turn spends the reaction; in turn it spends the action or the bonus action. */
 export function spendResource(actor: Combatant, kind: 'action' | 'bonus', outOfTurn?: boolean, swings = 1): void {
-  if (outOfTurn) actor.reaction_used = true;
-  else if (kind === 'bonus') actor.bonus_used = true;
+  if (outOfTurn) {
+    actor.reaction_used = true;
+    return;
+  }
+  recordTurnDone(actor, kind);
+  if (kind === 'bonus') actor.bonus_used = true;
   else {
     // A second Action that is not the next swing of an open Attack action is the banked surge, with swings of its own.
     if (actor.action_used && actor.flags.surge_action_banked && !midAttack(actor, swings)) {

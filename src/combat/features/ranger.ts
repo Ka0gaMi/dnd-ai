@@ -1,7 +1,7 @@
 // The Ranger features as engine mechanics; registry.ts files this array in FEATURES.
 import type { FeatureHandler } from './types.js';
 import { resourceMax, mod, heavyArmor, signed, epicBoon } from './shared.js';
-import { fightingStylePassive } from './registry.js';
+import { fightingStylePassive, defensiveTactic } from './registry.js';
 
 // --- Ranger -------------------------------------------------------------------
 
@@ -110,8 +110,22 @@ export const RANGER: FeatureHandler[] = [
     name: 'Defensive Tactics',
     class: 'ranger',
     level: 7,
-    dm_applied:
-      'Escape the Horde needs an attack the engine knows is an opportunity attack (out-of-turn attacks are DM-declared), and Multiattack Defense needs a per-attacker disadvantage window the engine does not track.',
+    passive: (sheet) => ({
+      note:
+        defensiveTactic(sheet) === 'Multiattack Defense'
+          ? 'Defensive Tactics (Multiattack Defense): when a creature hits you with an attack roll, it has Disadvantage on all other attack rolls against you this turn.'
+          : 'Defensive Tactics (Escape the Horde): Opportunity Attacks have Disadvantage against you.',
+    }),
+    againstMe: (ask) => {
+      if (defensiveTactic(ask.sheet) === 'Multiattack Defense') {
+        return ask.attacker && (ask.actor.flags.multiattack_defense_from ?? []).includes(ask.attacker.id)
+          ? [{ advantage: 'disadvantage', note: `Multiattack Defense: ${ask.attacker.name} already hit ${ask.actor.name} this turn` }]
+          : [];
+      }
+      return ask.opportunity_attack
+        ? [{ advantage: 'disadvantage', note: `Escape the Horde: an Opportunity Attack against ${ask.actor.name}` }]
+        : [];
+    },
   },
   {
     index: 'ranger-expertise',

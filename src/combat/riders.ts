@@ -569,6 +569,30 @@ export async function applyHitRiders(
       );
       continue;
     }
+    if (rider.kind === 'save_turn_limit') {
+      const save = await rollSave(db, encounter, target, rider.ability, rider.dc, { tool: 'attack' });
+      extendRage(db, encounter, attacker, target);
+      const rolled = `${rider.ability.toUpperCase()} save ${save.total} vs DC ${rider.dc}`;
+      if (!save.success) {
+        const on = getCombatant(db, encounter.id, target.id);
+        on.flags = { ...on.flags, turn_limit: [...(on.flags.turn_limit ?? []), { feature: rider.limit }] };
+        saveCombatant(db, on);
+        target.flags = on.flags;
+      }
+      applied.push({ feature: rider.feature, save, applied: !save.success, turn_limit: rider.limit, note: rider.note });
+      log.push(
+        logCombat(db, encounter, {
+          actor_id: attacker.id,
+          target_id: target.id,
+          kind: 'feature_save',
+          payload: { feature: rider.feature, save, applied: !save.success, turn_limit: rider.limit },
+          text: save.success
+            ? `${target.name} shakes off ${rider.limit} (${rolled}).`
+            : `${rider.feature} (${rider.limit}): ${target.name} fails (${rolled}) and on its next turn can only move, take an action or take a Bonus Action.`,
+        }),
+      );
+      continue;
+    }
     if (rider.kind === 'hit_die_heal') {
       if (!attacker.character_id) continue;
       const spent = spendHitPointDie(db, { campaign_id: encounter.campaign_id, character_id: attacker.character_id });

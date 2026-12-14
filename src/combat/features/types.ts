@@ -33,9 +33,7 @@ export const CUNNING_STRIKE_COST: Record<CunningStrikeOption, number> = {
 export const DEVIOUS_STRIKES: CunningStrikeOption[] = ['daze', 'knock_out', 'obscure'];
 
 /** The Cunning Strike effects the SRD has no condition for: the engine states them, the DM enforces them. */
-export const CUNNING_STRIKE_DM_APPLIED: Partial<Record<CunningStrikeOption, string>> = {
-  daze: 'on its next turn it can move or take an action or a Bonus Action, not both. There is no Dazed condition in the SRD, so nothing lands on the creature and the limit is yours to hold it to.',
-};
+export const CUNNING_STRIKE_DM_APPLIED: Partial<Record<CunningStrikeOption, string>> = {};
 
 /**
  * A D20 Test stance, declared before the roll the way Uncanny Dodge is declared before the blow: the
@@ -153,6 +151,12 @@ export interface HitAsk extends AttackAsk {
   roll: { natural: number | null; total: number; dc: number; success: boolean };
 }
 
+/** An attack roll made against the holder: who makes it, and whether the engine knows it as an opportunity attack. */
+export interface DefenceAsk extends FeatureCtx {
+  attacker?: Combatant;
+  opportunity_attack?: boolean;
+}
+
 export interface SaveAsk extends FeatureCtx {
   ability: Ability;
   /** The save is the one that keeps a spell's Concentration up, which Eldritch Mind cares about. */
@@ -240,6 +244,8 @@ export type HitRider =
   | (RiderBase & { kind: 'save_push'; ability: Ability; dc: number; ft: number })
   /** Movement for the attacker; no_opportunity_attacks pays it into the budget that provokes none. */
   | (RiderBase & { kind: 'move'; ft: number; no_opportunity_attacks?: boolean })
+  /** A save that, failed, holds the target to one of move, action or Bonus Action on its next turn: Daze. */
+  | (RiderBase & { kind: 'save_turn_limit'; ability: Ability; dc: number; limit: string })
   /** One Hit Point Die spent, rolled and healed with the CON modifier, at least 1: Lifedrinker. */
   | (RiderBase & { kind: 'hit_die_heal' })
   | (RiderBase & { kind: 'note' });
@@ -367,6 +373,8 @@ export interface FeatureSave {
   ends?: 'start_of_next_turn' | 'minute' | 'manual';
   /** The conditions end the moment the creature takes damage, however long it had left: Turn Undead. */
   ends_on_damage?: boolean;
+  /** While the condition lasts, the creature may only move, take an action or take a Bonus Action on its turns: Abjure Foes. */
+  turn_limit?: boolean;
   /** The creature repeats the save at the end of each of its turns: Intimidating Presence. */
   repeat_save?: boolean;
   /** Damage every creature that failed takes on top of the save's own: Sear Undead. */
@@ -449,6 +457,12 @@ export interface ResolveAsk extends FeatureCtx {
   amount?: number;
   /** Which of a feature's options the DM chose: "dash", "poison", the weapon a Sacred Weapon blesses. */
   option?: string;
+  /** Every creature the call named, target first: Abjure Foes. */
+  target_ids?: number[];
+  /** Whether the actor can see that creature: line of sight, the actor not Blinded, the creature not Invisible. */
+  sees?: (other: Combatant) => boolean;
+  /** The use is taken out of turn, as a reaction or a DM ruling. */
+  out_of_turn?: boolean;
 }
 
 /** What a feature puts on the sheet rather than on a roll; the AC and the speed live in character.ts. */
@@ -486,7 +500,7 @@ export interface FeatureHandler {
   resolve?: (ask: ResolveAsk) => FeatureOutcome;
   beforeAttack?: (ask: AttackAsk) => RollSource[];
   /** What this feature does to an attack roll made against its holder. */
-  againstMe?: (ask: FeatureCtx) => RollSource[];
+  againstMe?: (ask: DefenceAsk) => RollSource[];
   onHit?: (ask: HitAsk) => HitRider[];
   onMiss?: (ask: HitAsk) => HitRider[];
   onDamageTaken?: (ask: DamageTakenAsk) => ReactionOffer | null;

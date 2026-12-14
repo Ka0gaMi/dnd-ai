@@ -655,8 +655,8 @@ describe('the Rogue above level 10', () => {
       rolls: { [String(foe().id)]: { total: 1, natural: 1 } },
     });
     expect(named(dazed, 'Sneak Attack')?.note).toMatch(/2d6 traded for daze/);
-    // There is no Dazed condition in the SRD: the engine states the limit and leaves it to the DM.
-    expect(named(dazed, 'Devious Strikes')?.note).toMatch(/move or take an action or a Bonus Action, not both/);
+    // There is no Dazed condition in the SRD: the limit lands as a turn limit, never as a condition.
+    expect(named(dazed, 'Devious Strikes')?.note).toMatch(/on its next turn it can only move, take an action or take a Bonus Action/);
     expect(byId(foe().id).conditions).toEqual(before);
     expect(byId(foe().id).conditions).not.toContain('dazed');
     // Six dice of Knock Out is more than a level 14 Rogue can pay and still deal damage.

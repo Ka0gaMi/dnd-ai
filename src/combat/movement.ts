@@ -29,7 +29,7 @@ import {
   type EncounterRow,
 } from './state.js';
 import { finish, sheetOf } from './engine-core.js';
-import { requireTurn, requireReaction, reactionText } from './resources.js';
+import { requireTurn, requireReaction, reactionText, recordTurnDone, requireTurnLimit } from './resources.js';
 import { frighteners } from './d20.js';
 
 // --- finding a place to stand ----------------------------------------------
@@ -246,6 +246,8 @@ function runMoveToken(
     );
   }
   const reaction = requireReaction(mover, input.out_of_turn, input.reason);
+  // Daze and Abjure Foes: a creature that took an action or a Bonus Action first has no move left this turn.
+  if (!input.out_of_turn) requireTurnLimit(mover, 'move', 'move_token');
   // Moving on ends the opportunity the last pause offered: whoever let it go has no record of it left.
   forgetOpportunities(db, encounter, mover);
   const combatants = listCombatants(db, encounter.id);
@@ -408,6 +410,7 @@ function runMoveToken(
     moved_this_turn: true,
     ...(freeFt > 0 ? { no_oa_move_ft: freeFt - freeSpent > 0 ? freeFt - freeSpent : undefined } : {}),
   };
+  if (!input.out_of_turn) recordTurnDone(mover, 'move');
   // An out-of-turn move that paused has not happened yet: spend the reaction only when it completes.
   if (reaction && !pausedFor) mover.reaction_used = true;
   saveCombatant(db, mover);

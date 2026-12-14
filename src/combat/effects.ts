@@ -138,18 +138,24 @@ function endTurning(db: Db, encounter: EncounterRow, target: Combatant, damage: 
   const fresh = getCombatant(db, encounter.id, target.id);
   fresh.flags = { ...fresh.flags, turned: undefined };
   saveCombatant(db, fresh);
-  for (const effect of listEffects(db, encounter.id)) {
-    if (turned.effect_ids.includes(effect.id)) endEffect(db, encounter, effect);
-  }
+  const running = listEffects(db, encounter.id).filter((effect) => turned.effect_ids.includes(effect.id));
+  for (const effect of running) endEffect(db, encounter, effect);
   const after = getCombatant(db, encounter.id, target.id);
   target.flags = after.flags;
   target.conditions = after.conditions;
+  // Effects that already ended some other way have nothing left for the damage to end.
+  if (running.length === 0) return [];
   return [
     logCombat(db, encounter, {
       target_id: target.id,
       kind: 'feature_note',
       payload: { feature: turned.feature, ended: true },
-      text: `${target.name} is no longer turned: ${turned.feature} ends the moment it takes damage.`,
+      text:
+        turned.feature === 'Turn Undead'
+          ? `${target.name} is no longer turned: ${turned.feature} ends the moment it takes damage.`
+          : turned.feature.includes(' and ')
+            ? `${target.name} is no longer turned or frightened: ${turned.feature} end the moment it takes damage.`
+            : `${target.name} is no longer frightened: ${turned.feature} ends the moment it takes damage.`,
     }),
   ];
 }
@@ -333,6 +339,20 @@ function removeEffectCondition(db: Db, encounter: EncounterRow, effectId: number
 export function endEffect(db: Db, encounter: EncounterRow, effect: Effect): void {
   db.prepare('UPDATE effect SET active = 0 WHERE id = ?').run(effect.id);
   removeEffectCondition(db, encounter, effect.id);
+  // A turn limit bound to this effect (Abjure Foes) ends with it, and so does its place on the ends-on-damage list.
+  const holder = listCombatants(db, encounter.id).find((c) => c.id === effect.target_id);
+  const limited = holder?.flags.turn_limit?.some((one) => one.effect_id === effect.id) === true;
+  const turned = holder?.flags.turned?.effect_ids.includes(effect.id) === true;
+  if (holder && (limited || turned)) {
+    const kept = (holder.flags.turn_limit ?? []).filter((one) => one.effect_id !== effect.id);
+    const ids = (holder.flags.turned?.effect_ids ?? []).filter((id) => id !== effect.id);
+    holder.flags = {
+      ...holder.flags,
+      turn_limit: kept.length ? kept : undefined,
+      turned: ids.length ? { ...holder.flags.turned!, effect_ids: ids } : undefined,
+    };
+    saveCombatant(db, holder);
+  }
 }
 
 /** Rolls every effect due on this combatant's turn: damage, save-ends saves, round countdowns. */
