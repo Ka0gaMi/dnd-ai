@@ -26,6 +26,7 @@ import {
 import { CUNNING_STRIKE_DM_APPLIED, DEVIOUS_STRIKES, FEATURES } from '../src/combat/features.js';
 import type { BattleMap } from '../src/combat/map.js';
 import { pushToken } from '../src/combat/movement.js';
+import { dropCondition } from '../src/combat/hp.js';
 import { legalActions } from '../src/combat/actions.js';
 import { combatSheet } from '../src/combat/sheet.js';
 import { activeEncounter, getBattleState, listCombatants, listEffects, saveCombatant, type Combatant } from '../src/combat/state.js';
@@ -762,6 +763,38 @@ describe('Defensive Tactics', () => {
     const opportunity = await reactSwing(foe().id, pc().id, 'Scimitar');
     expect(opportunity.advantage).toBe('none');
   });
+
+  it('a paused mover that attacks instead of moving on provoked nothing: a readied swing is no opportunity attack', async () => {
+    ranger('Escape the Horde');
+    await ambush();
+    startTurn(pc().id);
+    move(pc().id, { x: 0, y: 5 });
+    expect(foe().flags.opportunity_against).toEqual([pc().id]);
+    await swing(pc().id, foe().id, 'Longsword', { roll: miss });
+    expect(foe().flags.opportunity_against).toBeUndefined();
+    const readied = await swing(foe().id, pc().id, 'Scimitar', { out_of_turn: true, reason: 'readied action: when the ranger swings' });
+    expect(readied.advantage).toBe('none');
+    expect((readied as unknown as Logged).log.find((e) => e.kind === 'attack')!.payload.opportunity_attack).toBeUndefined();
+  });
+
+  it('a paused mover that takes a use_action instead of moving on leaves no record either', async () => {
+    ranger('Escape the Horde');
+    await ambush();
+    startTurn(pc().id);
+    move(pc().id, { x: 0, y: 5 });
+    expect(foe().flags.opportunity_against).toEqual([pc().id]);
+    await use(pc().id, 'dash');
+    expect(foe().flags.opportunity_against).toBeUndefined();
+  });
+
+  it('a refused action keeps the record', async () => {
+    ranger('Escape the Horde');
+    await ambush();
+    startTurn(pc().id);
+    move(pc().id, { x: 0, y: 5 });
+    await expect(use(pc().id, 'no_such_thing')).rejects.toThrow();
+    expect(foe().flags.opportunity_against).toEqual([pc().id]);
+  });
 });
 
 // --- homebrew -----------------------------------------------------------------
@@ -844,6 +877,120 @@ describe('legal_actions under a turn limit', () => {
     move(pc().id, { x: 3, y: 4 });
     place(foe().id, 4, 4);
     expect(ids()).toEqual(expect.arrayContaining(['move', 'attack:Longsword', 'dash', 'feature:second_wind']));
+  });
+});
+
+// --- review fixes, 2026-12-14 -------------------------------------------------
+
+describe('A turn limit allows one action only (owner ruling 2026-12-14)', () => {
+  async function dazedFighter(level: number): Promise<number> {
+    const id = hero('fighter', level, { subclass: 'Champion' });
+    await ambush();
+    startTurn(pc().id);
+    dazed(pc().id);
+    return id;
+  }
+
+  it('refuses Action Surge after the action, at no cost, and the second attack it would have bought', async () => {
+    const id = await dazedFighter(2);
+    await swing(pc().id, foe().id, 'Longsword', { roll: miss });
+    const before = snap(pc().id);
+    const uses = counters(id);
+    await expect(use(pc().id, 'action_surge')).rejects.toThrow(/only move, take an action or take a Bonus Action[^]*\(Daze\)[^]*nothing was spent[^]*advance_turn/);
+    untouched(pc().id, before);
+    expect(counters(id)).toBe(uses);
+    expect(pc().flags.action_surged).toBeUndefined();
+    await expect(swing(pc().id, foe().id, 'Longsword', { roll: miss })).rejects.toThrow(/already taken their Action|second one/);
+    untouched(pc().id, before);
+  });
+
+  it('refuses Action Surge declared before the action, at no cost', async () => {
+    const id = await dazedFighter(2);
+    const before = snap(pc().id);
+    const uses = counters(id);
+    await expect(use(pc().id, 'action_surge')).rejects.toThrow(/\(Daze\)[^]*nothing was spent/);
+    untouched(pc().id, before);
+    expect(counters(id)).toBe(uses);
+    expect(pc().flags.surge_action_banked).toBeUndefined();
+  });
+
+  it('refuses a second action however it was bought', async () => {
+    await dazedFighter(2);
+    await swing(pc().id, foe().id, 'Longsword', { roll: miss });
+    // A surge banked before the limit went live: the limit still allows one action.
+    setFlags(pc().id, { surge_action_banked: true });
+    const before = snap(pc().id);
+    await expect(swing(pc().id, foe().id, 'Longsword', { roll: miss })).rejects.toThrow(/already taken an action, so Longsword would be a second one[^]*advance_turn/);
+    await expect(use(pc().id, 'dash')).rejects.toThrow(/would be a second one/);
+    untouched(pc().id, before);
+    // And one handed back outright, as the extra_action clause does.
+    db.prepare('UPDATE combatant SET action_used = 0 WHERE id = ?').run(pc().id);
+    await expect(swing(pc().id, foe().id, 'Longsword', { roll: miss })).rejects.toThrow(/would be a second one/);
+  });
+
+  it("keeps Extra Attack's swings inside the one Attack action", async () => {
+    await dazedFighter(5);
+    await swing(pc().id, foe().id, 'Longsword', { roll: miss });
+    const second = await swing(pc().id, foe().id, 'Longsword', { roll: miss });
+    expect(second.hit).toBe(false);
+    await expect(swing(pc().id, foe().id, 'Longsword', { roll: miss })).rejects.toThrow(/all 2 attacks|second one/);
+  });
+
+  it('keeps a second stretch of movement', async () => {
+    await dazedFighter(2);
+    move(pc().id, { x: 2, y: 5 }, { waive_reactions: true });
+    move(pc().id, { x: 2, y: 4 });
+    expect(pc().y).toBe(4);
+  });
+
+  it('takes Action Surge off legal_actions, and leaves it on without the limit', async () => {
+    await dazedFighter(2);
+    const offered = () => legalActions(pc(), combatSheet(db, pc().character_id!)).map((a) => a.id);
+    expect(offered()).not.toContain('feature:action_surge');
+    await swing(pc().id, foe().id, 'Longsword', { roll: miss });
+    expect(offered()).not.toContain('feature:action_surge');
+    expect(offered()).not.toContain('attack:Longsword');
+    setFlags(pc().id, { turn_limit: undefined });
+    expect(offered()).toContain('feature:action_surge');
+  });
+});
+
+describe('Abjure Foes: the limit goes with its condition, however the condition ends', () => {
+  async function abjured(): Promise<number> {
+    hero('paladin', 9, { subclass: 'Oath of Devotion' });
+    await ambush();
+    await turnOf(pc().id);
+    Math.random = LOW;
+    await use(pc().id, 'abjure_foes', { target_ids: [foe().id] });
+    Math.random = () => 0.5;
+    expect(foe().flags.turn_limit).toHaveLength(1);
+    expect(foe().flags.turned).toBeDefined();
+    return foe().id;
+  }
+
+  async function unlimitedTurn(goblin: number): Promise<void> {
+    await turnOf(goblin);
+    move(goblin, { x: 4, y: 4 });
+    const free = await swing(goblin, pc().id, 'Scimitar', { roll: miss });
+    expect(free.hit).toBe(false);
+  }
+
+  it('ends with Frightened turned off by the condition tool, and does not come back with a new Frightened', async () => {
+    const goblin = await abjured();
+    await setCombatCondition(db, { campaign_id: campaignId, combatant_id: goblin, condition: 'frightened', active: false });
+    expect(byId(goblin).flags.turn_limit).toBeUndefined();
+    expect(byId(goblin).flags.turned).toBeUndefined();
+    await setCombatCondition(db, { campaign_id: campaignId, combatant_id: goblin, condition: 'frightened', active: true });
+    await unlimitedTurn(goblin);
+  });
+
+  it('ends with Frightened dropped by the engine', async () => {
+    const goblin = await abjured();
+    dropCondition(db, activeEncounter(db, campaignId)!, byId(goblin), 'frightened');
+    expect(byId(goblin).flags.turn_limit).toBeUndefined();
+    expect(byId(goblin).flags.turned).toBeUndefined();
+    db.prepare("UPDATE combatant SET conditions_json = '[\"frightened\"]' WHERE id = ?").run(goblin);
+    await unlimitedTurn(goblin);
   });
 });
 

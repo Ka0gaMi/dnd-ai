@@ -427,7 +427,9 @@ export function legalActions(combatant: Combatant, sheet: CombatSheet | null, fo
   const remaining = surged ? swings : Math.max(0, swings - taken);
   // The same rule requireEconomy applies: an Attack action keeps its remaining swings after the first.
   const attackActionOpen = !combatant.action_used || midAttack || surged;
-  if (attackActionOpen && open('action')) {
+  // Under a turn limit the one action is one Action: once it is taken, only its own swings are left.
+  const secondBarred = limited && done.action && !midAttack;
+  if (attackActionOpen && open('action') && !secondBarred) {
     for (const action of attacks) {
       const weapon = sheet ? weaponOfAction(action.name, sheet) : undefined;
       const unskilled = weapon && sheet && !weaponProficient(sheet, weapon) ? ' Not proficient: no proficiency bonus.' : '';
@@ -451,7 +453,7 @@ export function legalActions(combatant: Combatant, sheet: CombatSheet | null, fo
       });
     }
   }
-  if ((!combatant.action_used || combatant.flags.surge_action_banked) && open('action')) {
+  if ((!combatant.action_used || combatant.flags.surge_action_banked) && open('action') && !secondBarred) {
     for (const action of actions.filter((a) => a.kind === 'action' && !isAttack(a))) {
       list.push({ id: `action:${action.name}`, label: action.name, hint: action.text.slice(0, 160) });
     }
@@ -474,8 +476,8 @@ export function legalActions(combatant: Combatant, sheet: CombatSheet | null, fo
     list.push(...classFeatureActions(sheet, ['action']));
   }
   // These spend no economy, so a spent Action cannot put them out of reach: this is the Action Surge
-  // shape, and the extra_action clause that buys the Action back.
-  list.push(...classFeatureActions(sheet, ['free']));
+  // shape, and the extra_action clause that buys the Action back. Under a turn limit Action Surge has nothing to buy.
+  list.push(...classFeatureActions(sheet, ['free']).filter((one) => !limited || one.id !== 'feature:action_surge'));
 
   if (!combatant.bonus_used && open('bonus')) {
     for (const action of actions.filter((a) => a.kind === 'bonus_action')) {

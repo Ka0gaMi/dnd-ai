@@ -89,7 +89,7 @@ import {
 import { isDowned, damageCombatant, refreshVitals } from './hp.js';
 import { afterDamage } from './effects.js';
 import { droppedToZero, afterKill, applyOutcome, remindersOf } from './outcome.js';
-import { crowdedShot, opportunityAttackOn } from './movement.js';
+import { crowdedShot, forgetOpportunities, opportunityAttackOn } from './movement.js';
 import {
   type MasteryEffect,
   masteryFor,
@@ -256,13 +256,16 @@ async function runAttack(
 ) {
   const encounter = requireEncounter(db, input.campaign_id);
   const attacker = getCombatant(db, encounter.id, input.attacker_id);
+  // A paused mover that attacks instead of moving on never left the reach, so its pause provoked nothing.
+  forgetOpportunities(db, encounter, attacker);
   const target = getCombatant(db, encounter.id, input.target_id);
   if (!attacker.alive || attacker.hp_current === 0) throw new Error(`${attacker.name} is down and cannot attack.`);
   if (!target.alive) throw new Error(`${target.name} is already dead.`);
   requireTurn(db, encounter, attacker, input.out_of_turn);
   // Addle and Staggering Blow: a creature barred from opportunity attacks has none to make.
   const barred = attacker.flags.no_opportunity_attacks;
-  if (barred && input.out_of_turn && /opportunit/i.test(input.reason ?? '')) {
+  const barredOn = attacker.flags.opportunity_barred_against?.includes(target.id) === true;
+  if (barred && input.out_of_turn && (barredOn || /opportunit/i.test(input.reason ?? ''))) {
     const until = barred.until_start_of === attacker.id ? 'its own next turn' : `${getCombatant(db, encounter.id, barred.until_start_of).name}'s next turn`;
     throw new Error(
       `${attacker.name} cannot make Opportunity Attacks until the start of ${until} (${barred.feature}). No opportunity attack is owed: call move_token again to let the move go on.`,
@@ -938,7 +941,9 @@ async function runAttack(
     attacker.flags = { ...attacker.flags, flurry_strikes: Math.max(0, (attacker.flags.flurry_strikes ?? 1) - 1) };
   }
   // Attacking spends whatever opportunity a paused move had offered this creature.
-  if (attacker.flags.opportunity_against) attacker.flags = { ...attacker.flags, opportunity_against: undefined };
+  if (attacker.flags.opportunity_against || attacker.flags.opportunity_barred_against) {
+    attacker.flags = { ...attacker.flags, opportunity_against: undefined, opportunity_barred_against: undefined };
+  }
   if (!free) {
     // Spent before the swing is counted: a swing that opens the surged Action starts that Action's own count.
     spendResource(attacker, action.kind === 'bonus_action' ? 'bonus' : 'action', input.out_of_turn, swings);

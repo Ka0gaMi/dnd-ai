@@ -242,6 +242,17 @@ describe('Tactical Mind through the roll tool', () => {
     expect(count('roll')).toBe(rolls);
   });
 
+  it('is refused with no dc, before any die and with Second Wind kept', async () => {
+    const fighter = hero('fighter', 2);
+    const before = secondWindLeft(fighter);
+    const rolls = count('roll');
+    await expect(roll({ character_id: fighter, skill: 'athletics', tactical_mind: true })).rejects.toThrow(
+      /only if the check then succeeds[^]*pass dc with tactical_mind/,
+    );
+    expect(count('roll')).toBe(rolls);
+    expect(secondWindLeft(fighter)).toBe(before);
+  });
+
   it('rolls no die when the check already succeeds', async () => {
     const fighter = hero('fighter', 2);
     const before = secondWindLeft(fighter);

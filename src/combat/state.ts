@@ -81,6 +81,8 @@ export interface CombatFlags {
   multiattack_defense_from?: number[];
   /** The movers whose paused move left this creature's reach: its out-of-turn attack on one is an opportunity attack. */
   opportunity_against?: number[];
+  /** The movers whose paused move left this creature's reach while it was barred: no attack of its on one goes out of turn. */
+  opportunity_barred_against?: number[];
   /** Addle or Staggering Blow: no opportunity attacks until the start of that combatant's next turn. */
   no_opportunity_attacks?: { feature: string; until_start_of: number };
   /** Movement that provokes no opportunity attacks, spent before the rest of movement_left; it ends with the turn. */
@@ -449,6 +451,25 @@ export function setCombatantPortrait(db: Db, id: number, path: string): void {
  */
 export function setCombatantStatBlock(db: Db, id: number, block: CreatureStatBlock | null): void {
   db.prepare('UPDATE combatant SET stat_block_json = ? WHERE id = ?').run(block ? JSON.stringify(block) : null, id);
+}
+
+/**
+ * Every way an effect ends runs this on its holder: a turn limit bound to the effect (Abjure Foes) and its
+ * place on the ends-on-damage list go with it. Returns whether anything changed; the caller saves.
+ */
+export function releaseEffectHolds(holder: Combatant, effectIds: number[]): boolean {
+  const bound = (id: number | undefined): boolean => id !== undefined && effectIds.includes(id);
+  const limited = holder.flags.turn_limit?.some((one) => bound(one.effect_id)) === true;
+  const turned = holder.flags.turned?.effect_ids.some(bound) === true;
+  if (!limited && !turned) return false;
+  const kept = (holder.flags.turn_limit ?? []).filter((one) => !bound(one.effect_id));
+  const ids = (holder.flags.turned?.effect_ids ?? []).filter((id) => !bound(id));
+  holder.flags = {
+    ...holder.flags,
+    turn_limit: kept.length ? kept : undefined,
+    turned: ids.length ? { ...holder.flags.turned!, effect_ids: ids } : undefined,
+  };
+  return true;
 }
 
 export function saveCombatant(db: Db, c: Combatant): void {

@@ -95,6 +95,24 @@ export function requireTurnLimit(actor: Combatant, part: TurnPart, what: string)
   );
 }
 
+/** Under a turn limit the one action is one Action: an open Attack action keeps its swings, and nothing buys a second. */
+function requireOneLimitedAction(actor: Combatant, what: string, swings: number): void {
+  const limits = turnLimits(actor);
+  if (limits.length === 0 || !turnDone(actor).action || midAttack(actor, swings)) return;
+  throw new Error(
+    `${actor.name} can only move, take an action or take a Bonus Action this turn (${limits.join(', ')}), and has already taken an action, so ${what} would be a second one, which the limit does not allow. Call advance_turn to end the turn.`,
+  );
+}
+
+/** Action Surge and the extra_action clause buy a second action, which a turn limit never allows: refused before the use is spent. */
+export function refuseSurgeUnderLimit(actor: Combatant, what: string): void {
+  const limits = turnLimits(actor);
+  if (limits.length === 0) return;
+  throw new Error(
+    `${actor.name} can only move, take an action or take a Bonus Action this turn (${limits.join(', ')}), so ${what} has no second action to give; nothing was spent. Keep ${what} for a later turn, or call advance_turn to end this one.`,
+  );
+}
+
 /** One Action, one Bonus Action and one Reaction a turn: this is what refuses the second one. */
 export function requireEconomy(
   actor: Combatant,
@@ -103,6 +121,7 @@ export function requireEconomy(
   swings = 1,
 ): void {
   requireTurnLimit(actor, kind, what);
+  if (kind === 'action') requireOneLimitedAction(actor, what, swings);
   const left = `${actor.bonus_used ? '' : 'a bonus action, '}${actor.movement_left} ft of movement${
     actor.reaction_used ? '' : ' and a reaction'
   }`;

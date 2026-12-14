@@ -119,6 +119,10 @@ function tacticalMindLeft(
   if (args.roll_type !== 'check') {
     throw new Error('Tactical Mind adds to an ability check, not to a save, an attack or damage. Pass tactical_mind only with skill, ability or roll_type "check".');
   }
+  // Second Wind is spent only if the check then succeeds, which nothing but a DC can tell.
+  if (args.dc === undefined) {
+    throw new Error('Tactical Mind spends its Second Wind only if the check then succeeds, so it needs the DC to know: pass dc with tactical_mind. Nothing was rolled or spent.');
+  }
   const campaignId = requireCampaign(args, "Tactical Mind's Second Wind");
   const id = requirePc(db, campaignId, args.character_id);
   const sheet = combatSheet(db, id);
@@ -902,7 +906,7 @@ export function registerDiceTools(server: McpServer, db: Db): void {
           .boolean()
           .optional()
           .describe("Dark One's Own Luck: +1d10 to check/save on failure (needs dc)."),
-        tactical_mind: z.boolean().optional().describe('Tactical Mind: +1d10 to a failed check; Second Wind spent only on success.'),
+        tactical_mind: z.boolean().optional().describe('Tactical Mind: +1d10 to a failed check; needs dc; Second Wind spent only on success.'),
         boosts: z
           .array(z.string())
           .optional()

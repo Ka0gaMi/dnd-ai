@@ -105,14 +105,15 @@ turn).
 
 **The engine knows an opportunity attack.** When `move_token` pauses at the edge of a creature's
 reach, that creature is recorded, and its `attack {out_of_turn: true}` on the mover is logged as an
-opportunity attack. The record goes when the mover moves on or at the next turn boundary; any other
-out-of-turn attack is an ordinary reaction.
+opportunity attack. The record goes when the mover moves on, attacks or takes a `use_action` instead,
+or at the next turn boundary; any other out-of-turn attack is an ordinary reaction.
 
 **No opportunity attacks:** a Staggering Blow target until the start of the Barbarian's next turn, an
-Addled one until the start of its own. The move does not pause for it and its attack is refused, at
-no cost. **Movement that provokes none** - Forceful Blow's follow-up, Withdraw, Tactical Shift, and
-Remarkable Athlete's half Speed after a Critical Hit - goes into one budget that `move_token` spends
-first and that ends with the turn.
+Addled one until the start of its own. The move does not pause for it, and its out-of-turn attack is
+refused at no cost: on a mover whose paused move left its reach whatever the `reason` says, and on
+anyone when the `reason` names an opportunity attack. **Movement that provokes none** - Forceful
+Blow's follow-up, Withdraw, Tactical Shift, and Remarkable Athlete's half Speed after a Critical Hit -
+goes into one budget that `move_token` spends first and that ends with the turn.
 
 **Defensive Tactics** (Hunter 7) is chosen at level-up, `feature_options: {"Defensive Tactics":
 ["Escape the Horde"]}` or `["Multiattack Defense"]`; Escape the Horde when none is stored. Escape the
@@ -122,7 +123,8 @@ creature that hit them Disadvantage on its other attack rolls against them that 
 **A turn limit** holds a creature to one of move, action or Bonus Action on its turn: Daze's failed
 save for its next turn, Abjure Foes for each turn it lasts. Once it does one, the engine refuses the
 other two and `legal_actions` drops them; standing up from Prone is the move, and forced movement and
-reactions are untouched.
+reactions are untouched. The action is one action: Extra Attack's swings stay, but Action Surge and
+any second action are refused, at no cost.
 
 ## Rage and Wild Shape
 
