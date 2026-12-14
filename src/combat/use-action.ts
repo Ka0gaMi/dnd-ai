@@ -100,6 +100,7 @@ import {
   requireSlotLevel,
   requireResource,
   grantSurgedAction,
+  refuseSurgeUnderLimit,
   attacksAllowed,
   midAttack,
   multiattackParts,
@@ -155,7 +156,7 @@ import {
   setWildShapeRecord,
   summonFamiliar,
 } from './spells.js';
-import { crowdedShot } from './movement.js';
+import { crowdedShot, forgetOpportunities } from './movement.js';
 import { spendSapVex } from './mastery.js';
 import {
   refuseIfIncapacitated,
@@ -227,6 +228,12 @@ async function runFeatureActionCall(
     });
   // Rage is entered once and extended after that, so a second use spends nothing.
   const extending = handler.index === 'barbarian-rage' && isRaging(actor);
+  // The Bonus Action that keeps a Rage going is the Barbarian's own; a reaction cannot stand in for it.
+  if (extending && input.out_of_turn) {
+    throw new Error(
+      `${actor.name}'s Rage is extended only on their own turn, so it cannot be kept going out of turn; nothing was spent. Call use_action {action_name: "rage"} on ${actor.name}'s turn, or attack an enemy or force it to save then.`,
+    );
+  }
   const outcome: FeatureOutcome = extending
     ? {
         economy: 'bonus_action',
@@ -261,6 +268,7 @@ async function runFeatureActionCall(
   }
 
   // Nothing is written before the refusals: the economy first, then the resource.
+  if (outcome.flags?.action_surged) refuseSurgeUnderLimit(actor, action.name);
   if (outcome.economy === 'action' || outcome.economy === 'bonus_action') {
     if (!input.out_of_turn) requireEconomy(actor, outcome.economy === 'bonus_action' ? 'bonus' : 'action', action.name);
   }
@@ -1195,6 +1203,8 @@ async function runUseAction(
 ) {
   const encounter = requireEncounter(db, input.campaign_id);
   const actor = getCombatant(db, encounter.id, input.actor_id);
+  // A paused mover that acts instead of moving on never left the reach, so its pause provoked nothing.
+  forgetOpportunities(db, encounter, actor);
   if (!actor.alive || actor.hp_current === 0) throw new Error(`${actor.name} is down and cannot act; heal them first with hp {op: heal}, or advance_turn past them.`);
   refuseIfIncapacitated(actor);
   requireTurn(db, encounter, actor, input.out_of_turn);

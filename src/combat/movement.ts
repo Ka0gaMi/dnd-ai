@@ -307,6 +307,18 @@ function runMoveToken(
   // Movement that provokes no opportunity attacks (Forceful Blow, Withdraw, Tactical Shift, Remarkable Athlete) goes first.
   const freeFt = mover.flags.no_oa_move_ft ?? 0;
 
+  // Where along the path the mover first leaves this creature's reach, on movement that provokes.
+  const leaveAt = (c: Combatant): { combatant: Combatant; index: number } | null => {
+    const reach = reachOf(db, c);
+    let inReach = distanceBetween(mover, c) <= reach;
+    for (let i = 0; i < plan.path.length; i += 1) {
+      const step = plan.path[i]!;
+      const here = distanceBetween({ ...mover, x: step.x, y: step.y }, c);
+      if (here > reach && inReach && step.cost > freeFt) return { combatant: c, index: i };
+      inReach = here <= reach;
+    }
+    return null;
+  };
   // Opportunity attacks interrupt the move: stop at the edge of the first reach the mover would leave,
   // so the reaction can be resolved while it is still in reach.
   const pending = mover.flags.disengaged
@@ -326,17 +338,7 @@ function runMoveToken(
             !c.conditions.includes('blinded') &&
             hasLineOfSight(map, c, mover),
         )
-        .map((c) => {
-          const reach = reachOf(db, c);
-          let inReach = distanceBetween(mover, c) <= reach;
-          for (let i = 0; i < plan.path.length; i += 1) {
-            const step = plan.path[i]!;
-            const here = distanceBetween({ ...mover, x: step.x, y: step.y }, c);
-            if (here > reach && inReach && step.cost > freeFt) return { combatant: c, index: i };
-            inReach = here <= reach;
-          }
-          return null;
-        })
+        .map(leaveAt)
         .filter((p): p is { combatant: Combatant; index: number } => p !== null);
   let pausedFor: Array<{ id: number; name: string; hint: string }> | null = null;
   if (!input.waive_reactions && pending.length > 0) {
@@ -348,6 +350,13 @@ function runMoveToken(
       hint: `${c.name} may take an opportunity attack against ${mover.name} as they leave its reach; resolve it with attack {out_of_turn: true, reason: ...} or pass waive_reactions to move_token to let it go, then call move_token again to continue.`,
     }));
     recordOpportunities(db, encounter, leaving, mover);
+    // Addle and Staggering Blow: one barred whose reach this move leaves is named too, so its swing is refused whatever the reason says.
+    const barred = combatants
+      .filter((c) => c.id !== mover.id && c.alive && c.team !== mover.team && c.flags.no_opportunity_attacks && !dragged.includes(c))
+      .map(leaveAt)
+      .filter((p): p is { combatant: Combatant; index: number } => p !== null && p.index <= firstIndex)
+      .map((p) => p.combatant);
+    recordBarred(db, encounter, barred, mover);
     // The stop cell must be one the mover can end on: back off past anyone standing there (the plan let
     // the mover pass through them, never finish on them), down to not moving at all.
     let stopIndex = firstIndex - 1;
@@ -504,13 +513,30 @@ function recordOpportunities(db: Db, encounter: EncounterRow, leaving: Combatant
   }
 }
 
-/** The mover moves on, so no record of an opportunity attack against it survives. */
-function forgetOpportunities(db: Db, encounter: EncounterRow, mover: Combatant): void {
+/** A barred creature a paused move is leaving holds a record too, so its out-of-turn attack on the mover is refused. */
+function recordBarred(db: Db, encounter: EncounterRow, barred: Combatant[], mover: Combatant): void {
+  for (const one of barred) {
+    const fresh = getCombatant(db, encounter.id, one.id);
+    const held = fresh.flags.opportunity_barred_against ?? [];
+    if (held.includes(mover.id)) continue;
+    fresh.flags = { ...fresh.flags, opportunity_barred_against: [...held, mover.id] };
+    saveCombatant(db, fresh);
+  }
+}
+
+/** The mover moves on or does something else, so no record of an opportunity attack against it survives. */
+export function forgetOpportunities(db: Db, encounter: EncounterRow, mover: Combatant): void {
   for (const one of listCombatants(db, encounter.id)) {
     const held = one.flags.opportunity_against;
-    if (!held?.includes(mover.id)) continue;
-    const left = held.filter((id) => id !== mover.id);
-    one.flags = { ...one.flags, opportunity_against: left.length ? left : undefined };
+    const barred = one.flags.opportunity_barred_against;
+    if (!held?.includes(mover.id) && !barred?.includes(mover.id)) continue;
+    const left = (held ?? []).filter((id) => id !== mover.id);
+    const stillBarred = (barred ?? []).filter((id) => id !== mover.id);
+    one.flags = {
+      ...one.flags,
+      opportunity_against: left.length ? left : undefined,
+      opportunity_barred_against: stillBarred.length ? stillBarred : undefined,
+    };
     saveCombatant(db, one);
   }
 }

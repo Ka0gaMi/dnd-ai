@@ -306,6 +306,62 @@ describe('Opportunity attacks the engine recognises', () => {
     expect(foe().flags.opportunity_against).toBeUndefined();
   });
 
+  it('refuses a barred creature’s out-of-turn attack on the mover it was recorded against, whatever the reason says', async () => {
+    const moverId = hero('fighter', 1, { name: 'Mover' });
+    const rivalId = hero('fighter', 1, { name: 'Rival' });
+    const allyId = hero('fighter', 1, { name: 'Ally' });
+    await ambush([moverId, rivalId, allyId]);
+    const rival = combatants().find((c) => c.character_id === rivalId)!.id;
+    const ally = combatants().find((c) => c.character_id === allyId)!.id;
+    const mover = combatants().find((c) => c.character_id === moverId)!.id;
+    db.prepare("UPDATE combatant SET team = 'enemy' WHERE id = ?").run(rival);
+    place(mover, 3, 5);
+    place(foe().id, 4, 5);
+    place(rival, 4, 6);
+    place(ally, 5, 5);
+    startTurn(mover);
+    setFlags(foe().id, { no_opportunity_attacks: { feature: 'Open Hand Technique (Addle)', until_start_of: foe().id } });
+    const held = move(mover, { x: 0, y: 5 });
+    expect(held.paused_for_reactions?.map((p) => p.id)).toEqual([rival]);
+    expect(foe().flags.opportunity_barred_against).toEqual([mover]);
+    const before = logCount();
+    for (const reason of ['AoO', 'reaction']) {
+      await expect(swing(foe().id, mover, 'Scimitar', { out_of_turn: true, reason })).rejects.toThrow(
+        /cannot make Opportunity Attacks[^]*move_token/,
+      );
+    }
+    expect(foe().reaction_used).toBe(false);
+    expect(logCount()).toBe(before);
+    // On a creature that is no recorded mover, the same swing is an ordinary reaction.
+    const other = await swing(foe().id, ally, 'Scimitar', { out_of_turn: true, reason: 'AoO', roll: miss });
+    expect(other.hit).toBe(false);
+    expect(foe().flags.opportunity_barred_against).toBeUndefined();
+  });
+
+  it('forgets the barred record as it forgets the plain one', async () => {
+    const moverId = hero('fighter', 1, { name: 'Mover' });
+    const rivalId = hero('fighter', 1, { name: 'Rival' });
+    await ambush([moverId, rivalId]);
+    const rival = combatants().find((c) => c.character_id === rivalId)!.id;
+    const mover = combatants().find((c) => c.character_id === moverId)!.id;
+    db.prepare("UPDATE combatant SET team = 'enemy' WHERE id = ?").run(rival);
+    place(mover, 3, 5);
+    place(foe().id, 4, 5);
+    place(rival, 4, 6);
+    startTurn(mover);
+    setFlags(foe().id, { no_opportunity_attacks: { feature: 'Staggering Blow', until_start_of: mover } });
+    move(mover, { x: 0, y: 5 });
+    expect(foe().flags.opportunity_barred_against).toEqual([mover]);
+    move(mover, { x: 0, y: 5 }, { waive_reactions: true });
+    expect(foe().flags.opportunity_barred_against).toBeUndefined();
+    place(mover, 3, 5);
+    db.prepare('UPDATE combatant SET movement_left = speed WHERE id = ?').run(mover);
+    move(mover, { x: 0, y: 5 });
+    expect(foe().flags.opportunity_barred_against).toEqual([mover]);
+    await advanceTurn(db, campaignId);
+    expect(foe().flags.opportunity_barred_against).toBeUndefined();
+  });
+
   it('pauses for nobody on movement from the no-opportunity-attack budget, and spends that first', async () => {
     hero('fighter', 1);
     await ambush();
@@ -743,6 +799,24 @@ describe('Rage upkeep, on the Barbarian own turn only', () => {
     const brute = await ragingNextRound();
     await advanceTurn(db, campaignId);
     expect(raging(brute)).toBeUndefined();
+  });
+
+  it('is not extended out of turn by its Bonus Action: refused, at no cost', async () => {
+    const id = hero('barbarian', 3, { subclass: 'Path of the Berserker', gear: ['Greataxe'], name: 'Brute' });
+    await ambush();
+    const brute = combatants().find((c) => c.character_id === id)!.id;
+    await turnOf(brute);
+    await use(brute, 'rage');
+    const entered = raging(brute)!.extended_round;
+    await turnOf(foe().id);
+    expect(getBattleState(db, campaignId)!.encounter.round).toBeGreaterThan(entered);
+    const before = logCount();
+    await expect(use(brute, 'rage', { out_of_turn: true, reason: 'DM ruling' })).rejects.toThrow(
+      /only on their own turn[^]*nothing was spent[^]*use_action/,
+    );
+    expect(raging(brute)!.extended_round).toBe(entered);
+    expect(byId(brute).reaction_used).toBe(false);
+    expect(logCount()).toBe(before);
   });
 
   it('keeps the turn it was entered', async () => {

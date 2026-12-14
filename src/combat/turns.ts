@@ -122,6 +122,7 @@ function clearOncePerTurn(db: Db, encounter: EncounterRow): void {
       flags.steady_aim,
       flags.steadied,
       flags.opportunity_against,
+      flags.opportunity_barred_against,
       flags.no_oa_move_ft,
       flags.multiattack_defense_from,
     ];
@@ -158,6 +159,7 @@ function clearOncePerTurn(db: Db, encounter: EncounterRow): void {
       steadied: undefined,
       // An opportunity a paused move offered, and movement that provokes none, belong to the turn they came in.
       opportunity_against: undefined,
+      opportunity_barred_against: undefined,
       no_oa_move_ft: undefined,
       // Multiattack Defense holds against the creature that hit "this turn", and no longer.
       multiattack_defense_from: undefined,

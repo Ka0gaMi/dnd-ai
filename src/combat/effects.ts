@@ -19,6 +19,7 @@ import {
   listCombatants,
   listEffects,
   logCombat,
+  releaseEffectHolds,
   requireEncounter,
   saveCombatant,
   type Combatant,
@@ -37,6 +38,7 @@ import {
   addCondition,
   damageCombatant,
   dropCondition,
+  endConditionEffects,
   healCombatant,
 } from './hp.js';
 
@@ -341,18 +343,7 @@ export function endEffect(db: Db, encounter: EncounterRow, effect: Effect): void
   removeEffectCondition(db, encounter, effect.id);
   // A turn limit bound to this effect (Abjure Foes) ends with it, and so does its place on the ends-on-damage list.
   const holder = listCombatants(db, encounter.id).find((c) => c.id === effect.target_id);
-  const limited = holder?.flags.turn_limit?.some((one) => one.effect_id === effect.id) === true;
-  const turned = holder?.flags.turned?.effect_ids.includes(effect.id) === true;
-  if (holder && (limited || turned)) {
-    const kept = (holder.flags.turn_limit ?? []).filter((one) => one.effect_id !== effect.id);
-    const ids = (holder.flags.turned?.effect_ids ?? []).filter((id) => id !== effect.id);
-    holder.flags = {
-      ...holder.flags,
-      turn_limit: kept.length ? kept : undefined,
-      turned: ids.length ? { ...holder.flags.turned!, effect_ids: ids } : undefined,
-    };
-    saveCombatant(db, holder);
-  }
+  if (holder && releaseEffectHolds(holder, [effect.id])) saveCombatant(db, holder);
 }
 
 /** Rolls every effect due on this combatant's turn: damage, save-ends saves, round countdowns. */
@@ -609,11 +600,7 @@ function runSetCombatCondition(
     if (input.active) addCondition(target, condition);
     else {
       target.conditions = target.conditions.filter((c) => c !== condition);
-      db.prepare("UPDATE effect SET active = 0 WHERE encounter_id = ? AND target_id = ? AND kind = 'condition' AND name = ?").run(
-        encounter.id,
-        target.id,
-        condition,
-      );
+      endConditionEffects(db, encounter.id, target, condition);
     }
     saveCombatant(db, target);
     const characterId = characterOf(target);
