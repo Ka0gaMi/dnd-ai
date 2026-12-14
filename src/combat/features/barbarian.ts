@@ -1,4 +1,7 @@
 // The Barbarian features as engine mechanics; registry.ts files this array in FEATURES.
+import type { Advantage } from '../../core/dice.js';
+import type { Combatant } from '../state.js';
+import type { CombatSheet } from '../sheet.js';
 import type { HitRider, FeatureHandler } from './types.js';
 import {
   resourceMax,
@@ -118,8 +121,7 @@ export const BARBARIAN: FeatureHandler[] = [
     name: 'Primal Knowledge',
     class: 'barbarian',
     level: 3,
-    dm_applied:
-      'Rolling Stealth or Perception as a Strength check is an out-of-combat ability check, and the engine does not own that roll flow.',
+    // Applied where a check is rolled: rollCheck in a fight, and the roll tool while the Barbarian rages in one.
   },
   {
     index: 'berserker-frenzy',
@@ -390,3 +392,41 @@ export const BARBARIAN: FeatureHandler[] = [
         : null,
   },
 ];
+
+/** Primal Knowledge's five skills, which a raging holder may make as a Strength check. */
+export const PRIMAL_KNOWLEDGE_SKILLS = ['acrobatics', 'intimidation', 'perception', 'stealth', 'survival'];
+
+/** Whether Primal Knowledge offers this check as a Strength check: a raging holder, one of the five skills. */
+export const primalKnowledgeOffers = (sheet: CombatSheet, actor: Combatant, skill: string | undefined, ability: string): boolean =>
+  ability !== 'str' &&
+  skill !== undefined &&
+  PRIMAL_KNOWLEDGE_SKILLS.includes(skill) &&
+  isRaging(actor) &&
+  hasFeature(sheet, 'barbarian-primal-knowledge');
+
+/** One way to make a check: its flat bonus, its Advantage state, and a total it cannot fall below (Indomitable Might). */
+export interface CheckOdds {
+  bonus: number;
+  advantage: Advantage;
+  floor?: number;
+}
+
+/** The exact chance a check meets the DC, or its expected total when there is no DC. */
+function checkWorth(odds: CheckOdds, dc: number | undefined): number {
+  let worth = 0;
+  for (let face = 1; face <= 20; face += 1) {
+    const weight =
+      odds.advantage === 'advantage' ? (2 * face - 1) / 400 : odds.advantage === 'disadvantage' ? (41 - 2 * face) / 400 : 1 / 20;
+    const total = Math.max(face + odds.bonus, odds.floor ?? -Infinity);
+    worth += weight * (dc === undefined ? total : total >= dc ? 1 : 0);
+  }
+  return worth;
+}
+
+/** Primal Knowledge's pick: Strength only when it is strictly the better chance; a tie keeps the skill's own ability. */
+export const strengthIsBetter = (own: CheckOdds, str: CheckOdds, dc: number | undefined): boolean =>
+  checkWorth(str, dc) > checkWorth(own, dc) + 1e-9;
+
+/** The line the log carries when Primal Knowledge switched the check: "Primal Knowledge: Stealth as a Strength check". */
+export const primalKnowledgeNote = (skill: string): string =>
+  `Primal Knowledge: ${skill.charAt(0).toUpperCase()}${skill.slice(1)} as a Strength check`;

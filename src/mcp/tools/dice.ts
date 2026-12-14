@@ -18,7 +18,16 @@ import { netAdvantage, recordPassiveCheck, rollForTool, type ModifierPart } from
 import { getSettings } from '../../core/settings.js';
 import { abilityMod, SKILL_KEYS, type Ability } from '../../core/rules.js';
 import { autoFailSenseBy, type CheckSense } from '../../combat/conditions.js';
-import { hasFeature, resourceSpec } from '../../combat/features.js';
+import {
+  hasFeature,
+  isRaging,
+  primalKnowledgeNote,
+  primalKnowledgeOffers,
+  resourceSpec,
+  strengthIsBetter,
+  type ResourcePeriod,
+} from '../../combat/features.js';
+import { activeCombatantOf } from '../../combat/state.js';
 import type { RollBoost } from '../../combat/homebrew.js';
 import { combatSheet } from '../../combat/sheet.js';
 import { ABILITY_NAMES } from '../../srd/glossary.js';
@@ -93,14 +102,41 @@ interface ToolArgs {
   language?: string;
   bardic_inspiration?: boolean;
   dark_ones_luck?: boolean;
+  tactical_mind?: boolean;
   /** Homebrew clauses spent on this roll, by boost id; the reply lists what is on offer. */
   boosts?: string[];
 }
 
+/** What is left of Second Wind for Tactical Mind, refused before any die when the feature or a use is missing. */
+function tacticalMindLeft(
+  db: Db,
+  args: ToolArgs,
+): { character_id: number; label: string; max: number; per: ResourcePeriod } | null {
+  if (!args.tactical_mind) return null;
+  if (args.bardic_inspiration || args.dark_ones_luck) {
+    throw new Error('Tactical Mind rides alone on a roll: pass tactical_mind without bardic_inspiration or dark_ones_luck.');
+  }
+  if (args.roll_type !== 'check') {
+    throw new Error('Tactical Mind adds to an ability check, not to a save, an attack or damage. Pass tactical_mind only with skill, ability or roll_type "check".');
+  }
+  const campaignId = requireCampaign(args, "Tactical Mind's Second Wind");
+  const id = requirePc(db, campaignId, args.character_id);
+  const sheet = combatSheet(db, id);
+  if (!hasFeature(sheet, 'fighter-tactical-mind')) {
+    throw new Error(`${sheet.name} has no Tactical Mind; it is a Fighter feature taken at level 2. Leave tactical_mind out.`);
+  }
+  const spec = resourceSpec(sheet, 'second_wind');
+  const used = sheet.features.find((f) => f.mechanics?.resource === 'second_wind')?.mechanics?.used ?? 0;
+  if (!spec || spec.max - used <= 0) {
+    throw new Error(`${sheet.name} has no Second Wind left for Tactical Mind; call rest to get it back, then roll without tactical_mind.`);
+  }
+  return { character_id: id, label: spec.label, max: spec.max, per: spec.per };
+}
+
 /**
  * The dice a class feature adds to a d20 test the player has declared it on: the Bardic Inspiration die
- * they are holding, and Dark One's Own Luck. Both are rolled only when the test would otherwise fail, but
- * a Bardic Inspiration die is expended when it is rolled unless the roller has Peerless Skill.
+ * they are holding, Dark One's Own Luck and Tactical Mind. All are rolled only when the test would otherwise
+ * fail, but a Bardic Inspiration die is expended when it is rolled unless the roller has Peerless Skill.
  */
 async function addOnDie(
   db: Db,
@@ -108,7 +144,9 @@ async function addOnDie(
   result: { total: number },
 ): Promise<{ total: number; note: string; spent: boolean } | null> {
   const campaignId = args.campaign_id;
-  if (campaignId === undefined || (!args.bardic_inspiration && !args.dark_ones_luck)) return null;
+  if (campaignId === undefined || (!args.bardic_inspiration && !args.dark_ones_luck && !args.tactical_mind)) return null;
+  // Tactical Mind was checked before the d20 was rolled; this is the Second Wind it would spend.
+  const mind = tacticalMindLeft(db, args);
   // Dark One's Own Luck adds to an ability check or a saving throw, never to an attack or damage roll.
   if (args.dark_ones_luck && args.roll_type !== 'check' && args.roll_type !== 'save') {
     throw new Error("Dark One's Own Luck adds to an ability check or a saving throw, not to this roll. Pass dark_ones_luck only with roll_type check or save.");
@@ -119,7 +157,7 @@ async function addOnDie(
       'Nobody has handed this character a Bardic Inspiration die. A Bard gives one out with use_action {action_name: "bardic_inspiration", target_id}.',
     );
   }
-  const feature = args.bardic_inspiration ? 'Bardic Inspiration' : "Dark One's Own Luck";
+  const feature = args.bardic_inspiration ? 'Bardic Inspiration' : args.dark_ones_luck ? "Dark One's Own Luck" : 'Tactical Mind';
   // Dark One's Own Luck is spent off the sheet, so what is left is checked before the die is rolled.
   const luck = args.dark_ones_luck ? luckLeft(db, campaignId, args.character_id) : null;
   if (luck && luck.left <= 0) {
@@ -158,7 +196,10 @@ async function addOnDie(
     };
   }
   if (args.bardic_inspiration) spendInspirationDie(db, campaignId, args.character_id);
-  else {
+  else if (mind) {
+    // A use of Second Wind, and no hit points: the die stands in for the healing.
+    spendFeatureResource(db, { campaign_id: campaignId, resource: 'second_wind', ...mind });
+  } else {
     spendFeatureResource(db, {
       campaign_id: campaignId,
       character_id: luck!.character_id,
@@ -342,6 +383,44 @@ interface SheetRoll {
 }
 
 /**
+ * Rage on a roll: Advantage on a Strength check or save, and Primal Knowledge's Strength for one of its five
+ * skills when that is the better chance. Rage lives on a combatant, so only a running fight holds it.
+ */
+function applyRage(
+  db: Db,
+  campaignId: number,
+  modifier: CheckModifier,
+  sources: Advantage[],
+  extra: number,
+  dc: number | undefined,
+): string[] {
+  const actor = activeCombatantOf(db, campaignId, modifier.character_id);
+  if (!actor || !isRaging(actor)) return [];
+  if (modifier.kind === 'save') {
+    if (modifier.ability !== 'str') return [];
+    sources.push('advantage');
+    return [`${modifier.name} is raging: Advantage on Strength saving throws.`];
+  }
+  const notes: string[] = [];
+  if (modifier.skill && primalKnowledgeOffers(combatSheet(db, modifier.character_id), actor, modifier.skill, modifier.ability)) {
+    const strMod = checkModifier(db, campaignId, modifier.character_id, { ability: 'str' }).ability_mod;
+    const own = { bonus: modifier.total_modifier + extra, advantage: netAdvantage(sources) };
+    const str = { bonus: own.bonus - modifier.ability_mod + strMod, advantage: netAdvantage([...sources, 'advantage']) };
+    if (strengthIsBetter(own, str, dc)) {
+      modifier.total_modifier += strMod - modifier.ability_mod;
+      modifier.ability_mod = strMod;
+      modifier.ability = 'str';
+      notes.push(`${primalKnowledgeNote(modifier.skill)}.`);
+    }
+  }
+  if (modifier.ability === 'str') {
+    sources.push('advantage');
+    notes.push(`${modifier.name} is raging: Advantage on Strength checks.`);
+  }
+  return notes;
+}
+
+/**
  * The 2024 rules on a check or a save: the ability modifier, the proficiency bonus when they are
  * proficient (doubled by Expertise) and the exhaustion penalty, all read off the sheet. Whatever
  * modifier the DM wrote into expr is ignored and named in the reply.
@@ -373,6 +452,7 @@ function composeFromSheet(db: Db, args: ToolArgs, target: SheetTarget, character
   const boosts = applyBoosts(args, modifier);
   if (boosts.advantage) advantageSources.push(boosts.advantage);
   if (boosts.note) notes.push(boosts.note);
+  notes.push(...applyRage(db, campaignId, modifier, advantageSources, boosts.bonus, args.dc));
   const advantage = netAdvantage(advantageSources);
   // Never silently dropped: a clause this roll cannot answer is handed back with the result.
   for (const one of modifier.reminders ?? []) notes.push(`${one.feature}: ${one.text} - ${one.reason}`);
@@ -822,6 +902,7 @@ export function registerDiceTools(server: McpServer, db: Db): void {
           .boolean()
           .optional()
           .describe("Dark One's Own Luck: +1d10 to check/save on failure (needs dc)."),
+        tactical_mind: z.boolean().optional().describe('Tactical Mind: +1d10 to a failed check; Second Wind spent only on success.'),
         boosts: z
           .array(z.string())
           .optional()
@@ -842,6 +923,8 @@ export function registerDiceTools(server: McpServer, db: Db): void {
       refusePlayersOwnBoosts(db, args as ToolArgs);
       // A named skill, ability or save is the server's to resolve; the exhaustion penalty is in it already.
       const composed = namesATest(target) ? composeFromSheet(db, args as ToolArgs, target) : null;
+      // Tactical Mind is refused before any die: the wrong roll, no feature, or no Second Wind left.
+      tacticalMindLeft(db, composed?.args ?? (args as ToolArgs));
       // A condition that makes the save or check fail outright: no die is rolled, exactly as the combat path does.
       if (composed?.autoFail) {
         const testWord = composed.args.roll_type === 'save' ? 'save' : 'check';
@@ -916,7 +999,7 @@ export function registerDiceTools(server: McpServer, db: Db): void {
       if (composed?.spent.length) {
         spendComposed(db, args.campaign_id!, requirePc(db, args.campaign_id!, args.character_id), composed.spent);
       }
-      // A Bardic Inspiration die or Dark One's Own Luck declared on this test, added after it is seen.
+      // A Bardic Inspiration die, Dark One's Own Luck or Tactical Mind declared on this test, added after it is seen.
       const addOn = await addOnDie(db, tired.args, result);
       if (addOn) rules.push(addOn.note);
       const outcome = addOn && args.dc !== undefined ? (addOn.total >= args.dc ? 'success' : 'failure') : result.outcome;

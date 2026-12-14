@@ -884,7 +884,7 @@ const INVOCATION_MECHANICS: Array<{ name: string; text: string; mechanics?: Invo
   { name: 'Gift of the Depths', text: 'You breathe underwater, gain a Swim Speed and cast Water Breathing without a slot once per long rest.', mechanics: { free_spell: 'Water Breathing', free_spell_resource: 'gift_of_the_depths' } },
   { name: 'Gift of the Protectors', text: 'A creature named in your Book of Shadows drops to 1 Hit Point instead of 0, once per Long Rest.', mechanics: { dm_applied: 'Leaving a creature on 1 Hit Point needs a seam on the blow that drops it, and the names in the Book of Shadows are the DM’s to keep.' } },
   { name: 'Investment of the Chain Master', text: 'Your Pact of the Chain familiar gains a speed, your spell save DC and more.', mechanics: { dm_applied: 'It upgrades a familiar, and summoning a creature out of a spell waits for its own package.' } },
-  { name: 'Lessons of the First Ones', text: 'You gain one Origin feat of your choice.', mechanics: { dm_applied: 'It hands out an Origin feat, which grant_feature applies with its own numbers.' } },
+  { name: 'Lessons of the First Ones', text: 'You gain one Origin feat of your choice.' },
   { name: 'Lifedrinker', text: 'Your pact weapon deals extra Necrotic, Psychic or Radiant damage.' },
   { name: 'Mask of Many Faces', text: 'You always have Disguise Self prepared and cast it without a slot.', mechanics: { free_spell: 'Disguise Self' } },
   { name: 'Master of Myriad Forms', text: 'You always have Alter Self prepared and cast it without a slot.', mechanics: { free_spell: 'Alter Self' } },

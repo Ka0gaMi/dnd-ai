@@ -4,18 +4,16 @@ import type { CombatSheet } from '../src/combat/sheet.js';
 import { feats, invocations } from '../src/srd/data.js';
 
 // Derived from the code, not scraped. The A2b (class features) and A8c (items) waves of the master plan shrink this list.
-const PINNED_COUNT = 28;
+const PINNED_COUNT = 23;
 const PINNED: string[] = [
   'epic boon: Boon of Dimensional Travel',
   'epic boon: Boon of Truesight',
   'epic boon: Boon of the Night Spirit',
-  'feature: barbarian-primal-knowledge',
   'feature: bard-countercharm',
   'feature: devotion-sacred-weapon',
   'feature: draconic-sorcery-dragon-companion',
   'feature: draconic-sorcery-dragon-wings',
   'feature: druid-druidic',
-  'feature: fighter-tactical-mind',
   'feature: monk-acrobatic-movement',
   'feature: monk-slow-fall',
   'feature: paladin-faithful-steed',
@@ -24,14 +22,11 @@ const PINNED: string[] = [
   'feature: thief-second-story-work',
   'feature: thief-thiefs-reflexes',
   'feature: warlock-contact-patron',
-  'feature: warlock-eldritch-master',
-  'feature: warlock-magical-cunning',
   'feature: wizard-ritual-adept',
   'invocation: Devil’s Sight',
   'invocation: Gaze of Two Minds',
   'invocation: Gift of the Protectors',
   'invocation: Investment of the Chain Master',
-  'invocation: Lessons of the First Ones',
   'invocation: Pact of the Tome',
   'invocation: Witch Sight',
 ];

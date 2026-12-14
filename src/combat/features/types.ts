@@ -73,6 +73,8 @@ export interface FeatureAction {
    * Nimbus's level 5 spell slot. The action stays on offer at 0 uses for as long as this is affordable.
    */
   fallback?: { label: string; affordable: boolean };
+  /** Taken only with no fight running (Magical Cunning's rite), so a fight's legal actions leave it out. */
+  outside_combat?: boolean;
 }
 
 /** The flags the player sets on one attack; everything unconditional applies itself. */
@@ -427,6 +429,8 @@ export interface FeatureOutcome {
   d20_stance?: D20Stance;
   /** Every expended Focus Point back: Uncanny Metabolism, and nothing else. */
   restore_focus?: boolean;
+  /** Expended Pact Magic slots back outside a fight: half the maximum rounded up, or all (Magical Cunning). */
+  pact_slots?: 'half' | 'all';
   /** Heroic Inspiration for the player character: Heroic Warrior, and nothing else. */
   grant_inspiration?: boolean;
   /** The target's damage traits, read out: Hunter's Lore. */
