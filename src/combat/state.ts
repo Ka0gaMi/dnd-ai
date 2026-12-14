@@ -53,13 +53,21 @@ export interface CombatFlags {
   raging?: { extended_round: number; rounds_left: number };
   /** Reckless Attack: Advantage on Strength attacks, and Advantage on attacks against you until your next turn. */
   reckless?: boolean;
+  /** An attack roll made on this creature's own turn; Reckless Attack is decided on the first of them. */
+  attack_rolled_this_turn?: boolean;
+  /** Brutal Strike is once on a turn, spent when its roll is made, hit or miss. */
+  brutal_strike_used?: boolean;
   /** Frenzy, Sneak Attack, Stunning Strike and Colossus Slayer are each once on a turn. */
   frenzy_used?: boolean;
   sneak_attack_used?: boolean;
   stunning_strike_used?: boolean;
   colossus_slayer_used?: boolean;
-  /** Steady Aim: Advantage on the next attack this turn, bought with the turn's movement. */
+  /** Steady Aim: Advantage on the next attack roll this turn, spent by that roll, bought with the turn's movement. */
   steady_aim?: boolean;
+  /** Steady Aim: Speed 0 until this turn ends, whatever movement the turn hands out after it. */
+  steadied?: boolean;
+  /** Supreme Sneak: a Stealth Attack left this creature hidden, and the end of the turn tests its cover. */
+  supreme_sneak?: boolean;
   /** Any movement this creature made itself this turn; Steady Aim needs it clear. Forced movement is not it. */
   moved_this_turn?: boolean;
   /** Uncanny Dodge and Deflect Attacks, declared ahead of the blow they soften. */

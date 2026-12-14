@@ -384,15 +384,15 @@ export function registerCombatTools(server: McpServer, db: Db): void {
         reckless: z
           .boolean()
           .optional()
-          .describe('Barbarian Reckless Attack: Advantage on Strength attacks, and against you, until your next turn; declared once, it rides on the rest of the turn.'),
+          .describe('Barbarian Reckless Attack, decided on the first attack roll of your own turn: Advantage on Strength attacks, and against you, until your next turn.'),
         sneak_attack: z
           .boolean()
           .optional()
           .describe("Rogue Sneak Attack applies itself when the rules allow; false keeps the turn's one use for a better swing."),
         cunning_strike: z
-          .array(openKind('Cunning Strike effect', ['poison', 'trip', 'withdraw', 'daze', 'knock_out', 'obscure']))
+          .array(openKind('Cunning Strike effect', ['poison', 'trip', 'withdraw', 'stealth_attack', 'daze', 'knock_out', 'obscure']))
           .optional()
-          .describe('Rogue 5 Cunning Strike, paid in Sneak Attack dice with one left to deal damage; daze, obscure, knock_out from 14. One a hit, two from 11.'),
+          .describe('Rogue 5 Cunning Strike in Sneak Attack dice, one left to deal damage; stealth_attack Thief 9, daze, obscure, knock_out 14. Two at 11.'),
         stunning_strike: z
           .boolean()
           .optional()
@@ -408,7 +408,7 @@ export function registerCombatTools(server: McpServer, db: Db): void {
         brutal_strike: z
           .union([BRUTAL_STRIKE, z.array(BRUTAL_STRIKE)])
           .optional()
-          .describe("Barbarian 9: trade Reckless Attack's Advantage on this swing for 1d10 (2d10 at 17) and an effect; staggering, sundering from 13; two at 17."),
+          .describe('Barbarian 9, own turn, once a turn, Strength: forgo all Advantage for 1d10 and an effect; refused under Disadvantage. 13: staggering, sundering; 17: two, 2d10.'),
         quivering_palm: z
           .boolean()
           .optional()

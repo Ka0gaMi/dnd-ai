@@ -68,11 +68,13 @@ export const ROGUE: FeatureHandler[] = [
       }
       return {
         economy: 'bonus_action',
-        flags: { steady_aim: true },
+        flags: { steady_aim: true, steadied: true },
         text: `${ask.actor.name} steadies their aim: Advantage on their next attack roll this turn, and Speed 0 until the turn ends.`,
       };
     },
-    beforeAttack: (ask) => (ask.actor.flags.steady_aim ? [{ advantage: 'advantage', note: 'Steady Aim' }] : []),
+    // The attack roll it rides on spends it; the turn edge clears it unused, so it never reaches another turn.
+    beforeAttack: (ask) =>
+      ask.actor.flags.steady_aim && !ask.out_of_turn ? [{ advantage: 'advantage', note: 'Steady Aim' }] : [],
   },
   {
     index: 'thief-fast-hands',
@@ -151,7 +153,10 @@ export const ROGUE: FeatureHandler[] = [
     name: 'Supreme Sneak',
     class: 'rogue',
     level: 9,
-    dm_applied: 'Staying unseen behind cover after a strike needs the vision and cover rules R7 brings.',
+    // Applied by Sneak Attack and at the turn edge: a Stealth Attack keeps the Hide until the turn's cover test.
+    passive: () => ({
+      note: 'Supreme Sneak: attack {cunning_strike: ["stealth_attack"]} costs 1d6 while you are hidden, and that hit does not end the Hide; you are seen at the end of the turn unless every enemy finds you behind Three-Quarters or Total Cover.',
+    }),
   },
   {
     index: 'rogue-improved-cunning-strike',

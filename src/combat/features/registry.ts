@@ -208,11 +208,23 @@ export function sneakAttackRiders(ask: HitAsk): HitRider[] {
       });
     }
     if (effect === 'withdraw') {
+      // Steady Aim set the Speed to 0 for the rest of the turn, so half of it is nothing.
       riders.push({
         kind: 'move',
         feature: 'Cunning Strike',
-        ft: Math.floor(ask.actor.speed / 2),
-        note: 'Cunning Strike (Withdraw): half your Speed without provoking Opportunity Attacks.',
+        ft: ask.actor.flags.steadied ? 0 : Math.floor(ask.actor.speed / 2),
+        note: `Cunning Strike (Withdraw): half your Speed without provoking Opportunity Attacks${
+          ask.actor.flags.steadied ? ', and Steady Aim has made that 0 this turn' : ''
+        }.`,
+      });
+    }
+    if (effect === 'stealth_attack') {
+      riders.push({
+        kind: 'stance',
+        feature: 'Supreme Sneak',
+        on: 'self',
+        flags: { supreme_sneak: true },
+        note: 'Supreme Sneak (Stealth Attack, 1d6): this attack does not end the Hide; ending the turn without Three-Quarters or Total Cover from every enemy does.',
       });
     }
     if (effect === 'daze') {
@@ -255,6 +267,7 @@ export const cunningStrikeCount = (sheet: CombatSheet): number =>
 /** The Cunning Strike effects this Rogue may name, with what each costs in Sneak Attack dice. */
 export function cunningStrikeOptions(sheet: CombatSheet): CunningStrikeOption[] {
   const base: CunningStrikeOption[] = ['poison', 'trip', 'withdraw'];
+  if (hasFeature(sheet, 'thief-supreme-sneak')) base.push('stealth_attack');
   return hasFeature(sheet, 'rogue-devious-strikes') ? [...base, ...DEVIOUS_STRIKES] : base;
 }
 

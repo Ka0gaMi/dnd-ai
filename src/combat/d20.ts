@@ -59,6 +59,8 @@ export interface D20Context {
   reroll_ones: string | null;
   /** Effect ids with `bonus_die.once` that should be ended once this d20 roll actually resolves. */
   once_bonus_effects?: number[];
+  /** Each Advantage and Disadvantage counted in `advantage_sources`, with the note that names it. */
+  named_sources: Array<{ advantage: 'advantage' | 'disadvantage'; note: string }>;
 }
 
 interface D20Ask {
@@ -205,10 +207,15 @@ function bonusDice(
  */
 export function d20Context(db: Db, encounter: EncounterRow, roller: Combatant, ask: D20Ask): D20Context {
   const sources: Advantage[] = [ask.advantage ?? 'none'];
+  const named: D20Context['named_sources'] =
+    ask.advantage && ask.advantage !== 'none'
+      ? [{ advantage: ask.advantage, note: `${ask.advantage} passed on the call` }]
+      : [];
   const notes: string[] = [];
   let autoFail: string | null = null;
   const add = (advantage: Advantage, note: string): void => {
     sources.push(advantage);
+    if (advantage !== 'none') named.push({ advantage, note });
     notes.push(note);
   };
   // What an automatic homebrew clause costs, paid here because this is where its source is read. Only
@@ -328,6 +335,7 @@ export function d20Context(db: Db, encounter: EncounterRow, roller: Combatant, a
     return {
       advantage: netAdvantage(limited),
       advantage_sources: limited,
+      named_sources: named.filter((source) => source.advantage !== 'advantage'),
       penalty,
       bonus,
       dice,
@@ -340,6 +348,7 @@ export function d20Context(db: Db, encounter: EncounterRow, roller: Combatant, a
   return {
     advantage: netAdvantage(sources),
     advantage_sources: sources,
+    named_sources: named,
     penalty,
     bonus,
     dice,
