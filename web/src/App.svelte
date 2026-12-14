@@ -32,9 +32,8 @@
   } from './lib/portraits.svelte';
   import { GameStore } from './lib/store.svelte';
   import type { CampaignListItem, Combatant, GlossaryEntry } from './lib/types';
+  import { prefs } from './shell/prefs';
 
-  const STORAGE_KEY = 'dnd-ai.campaign';
-  const RIGHT_KEY = 'dnd-ai.right-tab';
   const TABS = [
     { id: 'battle', label: 'Battle' },
     { id: 'story', label: 'Story' },
@@ -92,21 +91,19 @@
   }
 
   function rememberedRightTab(): RightTab {
-    const saved = localStorage.getItem(RIGHT_KEY);
-    return RIGHT_TABS.some((option) => option.id === saved) ? (saved as RightTab) : 'glossary';
+    return prefs.read('rightTab');
   }
 
   function setRightTab(next: RightTab): void {
     rightTab = next;
-    localStorage.setItem(RIGHT_KEY, next);
+    prefs.write('rightTab', next);
   }
 
   /** ?campaign=<id> wins over the remembered choice; neither means "show the picker". */
   function initialCampaignId(): number | null {
     const fromQuery = Number(new URLSearchParams(location.search).get('campaign'));
     if (Number.isInteger(fromQuery) && fromQuery > 0) return fromQuery;
-    const remembered = Number(localStorage.getItem(STORAGE_KEY));
-    return Number.isInteger(remembered) && remembered > 0 ? remembered : null;
+    return prefs.read('campaign');
   }
 
   /** After a delete or restore, so the list does not wait for the next poll. */
@@ -130,7 +127,7 @@
   $effect(() => {
     const id = campaignId;
     if (id === null) {
-      localStorage.removeItem(STORAGE_KEY);
+      prefs.write('campaign', null);
       // While the wizard is up it owns the screen: no polling, no auto-pick behind it.
       if (wizard) return;
       return watchCampaigns((list) => {
@@ -139,7 +136,7 @@
         if (auto !== null) campaignId = auto;
       });
     }
-    localStorage.setItem(STORAGE_KEY, String(id));
+    prefs.write('campaign', id);
     getGlossary(id)
       .then((list) => (glossary = list))
       .catch(() => (glossary = []));
