@@ -453,7 +453,7 @@ describe('Divine Spark with no fight running', () => {
     climbTo(id, 2);
     const left = poolLeft(id, 'cleric-channel-divinity');
     await expect(call(client, { actor_id: id, action_name: 'turn_undead' })).rejects.toThrow(
-      /no active encounter, and turn_undead needs one: call start_encounter.*lay_on_hands, divine_spark or a healing potion/,
+      /no active encounter, and turn_undead needs one: call start_encounter.*lay_on_hands, divine_spark, magical_cunning or a healing potion/,
     );
     expect(poolLeft(id, 'cleric-channel-divinity')).toBe(left);
   });

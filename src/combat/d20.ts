@@ -15,6 +15,10 @@ import {
   hasReliableTalent,
   naturalOneReroll,
   saveSources,
+  primalKnowledgeOffers,
+  primalKnowledgeNote,
+  strengthIsBetter,
+  type CheckOdds,
   type RollSource,
 } from './features.js';
 import { hasLineOfSight } from './grid.js';
@@ -84,6 +88,8 @@ interface D20Ask {
   advantage?: Advantage;
   /** Sources only the caller knows: long range, a DM ruling, a homebrew clause. */
   extra?: RollSource[];
+  /** Read the Advantage state only: nothing a source costs is paid. */
+  dry?: boolean;
 }
 
 /** Frightened only bites while the creature that caused it is in sight. */
@@ -322,7 +328,7 @@ export function d20Context(db: Db, encounter: EncounterRow, roller: Combatant, a
     }
   }
   for (const source of paid) {
-    if (!sheet || !roller.character_id) continue;
+    if (!sheet || !roller.character_id || ask.dry) continue;
     spendFeatureCost(db, encounter, roller, sheet, source.spend!, source.feature ?? source.note);
   }
   const { dice, notes: diceNotes, onceIds } = bonusDice(db, encounter, roller, ask);
@@ -770,6 +776,10 @@ export async function rollSave(
   };
 }
 
+/** A skill's bonus made with another ability than its own (Primal Knowledge): that ability's modifier swapped in. */
+const skillWith = (sheet: CombatSheet, skill: string, own: Ability, ability: Ability): number =>
+  sheetSkillBonus(sheet, skill, own) + (ability === own ? 0 : sheetAbilityMod(sheet, ability) - sheetAbilityMod(sheet, own));
+
 /** An ability check the engine rolls itself: the escape from a grapple, a Stealth check for Hide. */
 export async function rollCheck(
   db: Db,
@@ -779,36 +789,45 @@ export async function rollCheck(
 ): Promise<{ total: number; natural: number | null; bonus: number; success: boolean; advantage: Advantage; notes: string[] }> {
   const sheet = sheetOf(db, combatant);
   const statSkill = combatant.stat_block?.skills[input.skill ?? ''];
-  const bonusFromSheet = sheet
-    ? input.skill
-      ? sheetSkillBonus(sheet, input.skill, input.ability)
-      : sheetAbilityMod(sheet, input.ability)
-    : abilityMod(combatant.stat_block?.abilities[input.ability] ?? 10);
   const proficient = input.skill !== undefined && sheet?.skills[input.skill]?.proficient === true;
   // Jack of All Trades and its like: a flat bonus a feature puts on the check itself. Read before the
   // d20 context, which is where a rationed homebrew clause pays for the number this just took.
-  const fromFeatures = sheet
-    ? checkBonuses(sheet, {
-        actor: combatant,
-        ability: input.ability,
-        proficient,
-        ...(input.skill ? { skill: input.skill } : {}),
-      })
-    : [];
-  const featureBonus = fromFeatures.reduce((sum, entry) => sum + entry.bonus, 0);
-  const ctx = d20Context(db, encounter, combatant, {
-    kind: 'check',
-    ability: input.ability,
+  const bonusesWith = (ability: Ability) =>
+    sheet
+      ? checkBonuses(sheet, { actor: combatant, ability, proficient, ...(input.skill ? { skill: input.skill } : {}) })
+      : [];
+  const askWith = (ability: Ability) => ({
+    kind: 'check' as const,
+    ability,
     ...(input.skill ? { skill: input.skill } : {}),
     proficient,
-    str_or_dex: input.ability === 'str' || input.ability === 'dex',
+    str_or_dex: ability === 'str' || ability === 'dex',
   });
+  // Primal Knowledge: a raging holder makes one of five skills as a Strength check when that is the better chance.
+  const oddsWith = (ability: Ability): CheckOdds => ({
+    bonus: skillWith(sheet!, input.skill!, input.ability, ability) + bonusesWith(ability).reduce((sum, entry) => sum + entry.bonus, 0),
+    advantage: d20Context(db, encounter, combatant, { ...askWith(ability), dry: true }).advantage,
+    ...(ability === 'str' && hasFeature(sheet!, 'barbarian-indomitable-might') ? { floor: sheet!.abilities.str?.score ?? 10 } : {}),
+  });
+  const primal =
+    sheet !== null &&
+    primalKnowledgeOffers(sheet, combatant, input.skill, input.ability) &&
+    strengthIsBetter(oddsWith(input.ability), oddsWith('str'), input.dc);
+  const ability: Ability = primal ? 'str' : input.ability;
+  const bonusFromSheet = sheet
+    ? input.skill
+      ? skillWith(sheet, input.skill, input.ability, ability)
+      : sheetAbilityMod(sheet, ability)
+    : abilityMod(combatant.stat_block?.abilities[ability] ?? 10);
+  const fromFeatures = bonusesWith(ability);
+  const featureBonus = fromFeatures.reduce((sum, entry) => sum + entry.bonus, 0);
+  const ctx = d20Context(db, encounter, combatant, askWith(ability));
   // A Druid in a Beast form keeps their mental scores and their proficiencies, the Beast's own when higher.
   const shifted = wildShapeSheet(db, combatant);
-  const beastBonus = statSkill ?? abilityMod(combatant.stat_block?.abilities[input.ability] ?? 10);
+  const beastBonus = statSkill ?? abilityMod(combatant.stat_block?.abilities[ability] ?? 10);
   const base =
     shifted && combatant.stat_block
-      ? wildShapeBonus(combatant.stat_block, shifted, input.ability, bonusFromSheet, proficient, beastBonus)
+      ? wildShapeBonus(combatant.stat_block, shifted, ability, bonusFromSheet, proficient, beastBonus)
       : (statSkill ?? bonusFromSheet);
   const bonus = base + ctx.penalty + featureBonus;
   const pre =
@@ -841,13 +860,14 @@ export async function rollCheck(
   let total = (talented ? rolled.total - rolled.natural! + 10 : rolled.total) + (luck?.bonus ?? 0);
   let natural = rolled.natural;
   const notes = [
+    ...(primal ? [primalKnowledgeNote(input.skill!)] : []),
     ...ctx.notes,
     ...fromFeatures.map((entry) => entry.note),
     ...(lucky ? [lucky] : []),
     ...(talented ? [`Reliable Talent: the ${rolled.natural} on the die counts as a 10`] : []),
     ...(luck ? [luck.note] : []),
   ];
-  const might = indomitableMight(db, combatant, input.ability, total);
+  const might = indomitableMight(db, combatant, ability, total);
   if (might) {
     total = might.total;
     notes.push(might.note);

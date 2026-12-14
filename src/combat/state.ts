@@ -362,6 +362,16 @@ export function listCombatants(db: Db, encounterId: number): Combatant[] {
   ).map(toCombatant);
 }
 
+/** This character's combatant in the campaign's active encounter, or null when no fight holds them. */
+export function activeCombatantOf(db: Db, campaignId: number, characterId: number): Combatant | null {
+  const encounter = activeEncounter(db, campaignId);
+  if (!encounter) return null;
+  const row = db.prepare('SELECT * FROM combatant WHERE encounter_id = ? AND character_id = ?').get(encounter.id, characterId) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? toCombatant(row) : null;
+}
+
 export function getCombatant(db: Db, encounterId: number, id: number): Combatant {
   const row = db.prepare('SELECT * FROM combatant WHERE id = ? AND encounter_id = ?').get(id, encounterId) as
     | Record<string, unknown>

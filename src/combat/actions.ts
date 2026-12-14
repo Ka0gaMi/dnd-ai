@@ -508,7 +508,7 @@ function classFeatureActions(sheet: CombatSheet | null, kinds: FeatureActionKind
   if (!sheet) return [];
   const out: LegalAction[] = [];
   for (const { action, left } of featureActions(sheet)) {
-    if (!kinds.includes(action.kind)) continue;
+    if (!kinds.includes(action.kind) || action.outside_combat) continue;
     const spent = left !== null && left <= 0;
     const fallback = spent && action.fallback?.affordable ? action.fallback : null;
     if (spent && !fallback) continue;

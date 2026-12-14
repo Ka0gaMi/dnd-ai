@@ -5,6 +5,7 @@ import {
   grantInspiration,
   grantInspirationDie,
   heal as healPc,
+  regainPactSlots,
   removeItem,
   restoreFeatureResource,
   restoreSpellSlot,
@@ -233,6 +234,12 @@ async function runFeatureActionCall(
         flags: { raging: { ...actor.flags.raging!, extended_round: encounter.round } },
       }
     : resolveOn(target);
+  // Magical Cunning is a one-minute rite, which no turn in a fight has room for.
+  if (outcome.pact_slots) {
+    throw new Error(
+      `${action.name} is a 1-minute rite and cannot be performed in a fight; nothing was spent. Call end_encounter first, then use_action {action_name: "${action.id}"} with no fight running.`,
+    );
+  }
 
   if (outcome.action_effect) {
     // The clause's `if` holds for every named target, not just the first: resolve refuses the one it rules out.
@@ -884,8 +891,8 @@ function drinkPotionInCombat(
   });
 }
 
-/** What use_action takes with no fight running: these healing features, Wild Shape, and a healing potion by name. */
-const OUTSIDE_COMBAT = ['second_wind', 'wholeness_of_body', 'lay_on_hands', 'divine_spark'];
+/** What use_action takes with no fight running: these healing features, Magical Cunning, Wild Shape, and a healing potion by name. */
+const OUTSIDE_COMBAT = ['second_wind', 'wholeness_of_body', 'lay_on_hands', 'divine_spark', 'magical_cunning'];
 
 /** Outside a fight a feature reads only a creature's id, name, speed and conditions, and everyone stands within reach. */
 const standIn = (sheet: CombatSheet): Combatant =>
@@ -997,6 +1004,40 @@ function wildShapeOutsideCombat(
   })();
 }
 
+/** Magical Cunning with no fight running: the use and the slots come off and back on the sheet together. */
+function pactRiteOutsideCombat(
+  db: Db,
+  campaignId: number,
+  sheet: CombatSheet,
+  actor: Combatant,
+  action: FeatureAction,
+  outcome: FeatureOutcome,
+): Record<string, unknown> {
+  const cost = outcome.spend as FeatureCost;
+  requireResource(sheet, actor, cost, action.name);
+  const spec = resourceSpec(sheet, cost.resource);
+  return db.transaction(() => {
+    // The slots first: with none expended this refuses, and the transaction keeps the use unspent.
+    const back = regainPactSlots(db, { campaign_id: campaignId, character_id: sheet.id, all: outcome.pact_slots === 'all' });
+    const spent = spendFeatureResource(db, {
+      campaign_id: campaignId,
+      character_id: sheet.id,
+      resource: cost.resource,
+      amount: cost.amount,
+      ...(spec ? { label: spec.label, max: spec.max, per: spec.per } : {}),
+    });
+    return {
+      name: sheet.name,
+      action: action.id,
+      text: outcome.text,
+      slots_regained: back.regained,
+      spell_slots: back.spell_slots,
+      uses_left: spent.left,
+      uses_max: spent.max,
+    };
+  })();
+}
+
 /** A healing feature, Wild Shape or a potion taken with no encounter: the cost comes off the sheet and the effect lands on a character. */
 export function useFeatureOutsideCombat(
   db: Db,
@@ -1041,6 +1082,7 @@ export function useFeatureOutsideCombat(
     ...(found.option ?? input.option ? { option: found.option ?? input.option! } : {}),
   });
   if (outcome.shape) return wildShapeOutsideCombat(db, input.campaign_id, sheet, actor, found.action, outcome);
+  if (outcome.pact_slots) return pactRiteOutsideCombat(db, input.campaign_id, sheet, actor, found.action, outcome);
   if (outcome.save) {
     throw new Error(`With no fight running ${found.action.name} only heals (option "heal"); a saving throw needs start_encounter first.`);
   }

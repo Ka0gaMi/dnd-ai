@@ -3,7 +3,7 @@ import { findInvocation } from '../../srd/data.js';
 import type { CombatSheet } from '../sheet.js';
 import type { AttackAsk, HitRider, SpellInfo, FeatureHandler } from './types.js';
 import { mod, chosenOptions, heldInvocations, hasInvocation, spellDc, onClassList, epicBoon } from './shared.js';
-import { leftOf } from './registry.js';
+import { leftOf, hasFeature } from './registry.js';
 
 // --- Warlock ------------------------------------------------------------------
 
@@ -177,8 +177,27 @@ export const WARLOCK: FeatureHandler[] = [
     name: 'Magical Cunning',
     class: 'warlock',
     level: 2,
-    dm_applied:
-      'A 1-minute rite, which cannot happen in a fight and has no seam outside one: give back half the Pact Magic slots, rounded up, once per long rest.',
+    resource: { key: 'magical_cunning', label: 'Magical Cunning', per: 'long', max: () => 1 },
+    // A one-minute rite: use_action takes it only with no fight running, which useFeatureOutsideCombat is.
+    action: (sheet) => ({
+      id: 'magical_cunning',
+      kind: 'action',
+      name: 'Magical Cunning',
+      hint: `A 1-minute rite outside a fight: ${
+        hasFeature(sheet, 'warlock-eldritch-master') ? 'every' : 'half your'
+      } expended Pact Magic slots come back${hasFeature(sheet, 'warlock-eldritch-master') ? '' : ', rounded up'}. Once per Long Rest.`,
+      cost: { resource: 'magical_cunning', amount: 1 },
+      targets: 'self',
+      outside_combat: true,
+    }),
+    resolve: (ask) => ({
+      economy: 'action',
+      spend: { resource: 'magical_cunning', amount: 1 },
+      pact_slots: hasFeature(ask.sheet, 'warlock-eldritch-master') ? 'all' : 'half',
+      text: `${ask.actor.name} performs an esoteric rite, and Pact Magic answers (Magical Cunning${
+        hasFeature(ask.sheet, 'warlock-eldritch-master') ? ', Eldritch Master' : ''
+      }).`,
+    }),
   },
   {
     index: 'warlock-contact-patron',
@@ -315,8 +334,7 @@ export const WARLOCK: FeatureHandler[] = [
     name: 'Eldritch Master',
     class: 'warlock',
     level: 20,
-    dm_applied:
-      'It rides on Magical Cunning, which is a one-minute rite outside a fight; the engine has no seam for a feature taken between encounters, so give back every Pact Magic slot at the rest yourself.',
+    // Applied by Magical Cunning: the rite gives back every expended Pact Magic slot.
   },
 ];
 

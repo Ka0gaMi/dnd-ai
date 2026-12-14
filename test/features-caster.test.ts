@@ -1572,8 +1572,9 @@ describe('the Warlock', () => {
     expect((burned.targets[0] as { damage: { resistance: string | null } }).damage.resistance).toBe('resistant');
   });
 
-  it('leaves Magical Cunning and Contact Patron to the DM, with the reason', () => {
-    expect(FEATURES['warlock-magical-cunning']!.dm_applied).toMatch(/1-minute rite/);
+  it('leaves Contact Patron to the DM with the reason, and takes Magical Cunning as an action outside a fight', () => {
+    expect(FEATURES['warlock-magical-cunning']!.dm_applied).toBeUndefined();
+    expect(FEATURES['warlock-magical-cunning']!.resolve).toBeTypeOf('function');
     expect(FEATURES['warlock-contact-patron']!.dm_applied).toMatch(/1 minute to cast/);
   });
 });

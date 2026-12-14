@@ -210,7 +210,7 @@ describe('Second Wind with no fight running', () => {
     ).rejects.toThrow(/no active encounter, and action_surge needs one/);
     await expect(
       call(client, 'use_action', { campaign_id: campaignId, actor_id: id, action_name: 'dash' }),
-    ).rejects.toThrow(/takes only second_wind, wholeness_of_body, lay_on_hands, divine_spark or a healing potion/);
+    ).rejects.toThrow(/takes only second_wind, wholeness_of_body, lay_on_hands, divine_spark, magical_cunning or a healing potion/);
   });
 });
 

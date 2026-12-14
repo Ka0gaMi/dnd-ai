@@ -78,8 +78,27 @@ export const FIGHTER: FeatureHandler[] = [
     name: 'Tactical Mind',
     class: 'fighter',
     level: 2,
-    dm_applied:
-      'It adds 1d10 to an ability check that has already failed; the engine has no reroll seam on a resolved check, and those checks mostly happen outside combat.',
+    // Outside a fight the roll tool's tactical_mind adds the die; in one it is declared as a stance.
+    action: () => ({
+      id: 'tactical_mind',
+      kind: 'free',
+      name: 'Tactical Mind',
+      hint: 'Declare it and the next ability check you fail carries 1d10. The Second Wind use is spent only if the die turns the failure into a success, and no hit points come back.',
+      cost: { resource: 'second_wind', amount: 1 },
+      targets: 'self',
+    }),
+    resolve: (ask) => ({
+      economy: 'free',
+      d20_stance: {
+        feature: 'Tactical Mind',
+        mode: 'add',
+        on: ['check'],
+        dice: '1d10',
+        spend: { resource: 'second_wind', amount: 1 },
+        keep_on_failure: true,
+      },
+      text: `${ask.actor.name} reads the situation: 1d10 goes on their next failed ability check, and a use of Second Wind is spent only if it turns one (Tactical Mind).`,
+    }),
   },
   {
     index: 'champion-improved-critical',

@@ -326,7 +326,6 @@ describe('the feature registry at levels 11 to 20', () => {
       'draconic-sorcery-dragon-wings',
       'ranger-feral-senses',
       'thief-thiefs-reflexes',
-      'warlock-eldritch-master',
     ]);
     for (const handler of handed) expect(handler.dm_applied!.length, handler.index).toBeGreaterThan(20);
   });
@@ -1324,8 +1323,8 @@ describe('the Warlock above level 10', () => {
     expect(byId(foe().id).conditions).not.toContain('incapacitated');
   });
 
-  it('leaves Eldritch Master to the DM, with a reason', () => {
-    expect(FEATURES['warlock-eldritch-master']!.dm_applied).toMatch(/Magical Cunning/);
+  it('applies Eldritch Master through Magical Cunning, so it is no longer left to the DM', () => {
+    expect(FEATURES['warlock-eldritch-master']!.dm_applied).toBeUndefined();
   });
 });
 

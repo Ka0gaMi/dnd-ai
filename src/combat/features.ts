@@ -130,6 +130,13 @@ export {
   irresistibleOffense,
 } from './features/shared.js';
 export { RESTORING_TOUCH } from './features/paladin.js';
+export {
+  PRIMAL_KNOWLEDGE_SKILLS,
+  primalKnowledgeOffers,
+  type CheckOdds,
+  strengthIsBetter,
+  primalKnowledgeNote,
+} from './features/barbarian.js';
 export { WORDS_OF_CREATION, WORDS_OF_CREATION_FT } from './features/bard.js';
 export { SLOT_COSTS, STACKING_METAMAGIC, metamagicCost, TRANSMUTABLE, arcaneApotheosisFree } from './features/sorcerer.js';
 export { pactSlotLevel, mysticArcanumLevels } from './features/warlock.js';
