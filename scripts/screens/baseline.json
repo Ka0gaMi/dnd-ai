@@ -1,0 +1,17 @@
+[
+  {
+    "where": "fight",
+    "check": "console",
+    "what": "Failed to load resource: the server responded with a status of # (Not Found) (/api/portraits/creature/Goblin%#Warrior)"
+  },
+  {
+    "where": "gallery: CampaignPicker (stress: long)",
+    "check": "cut-off",
+    "what": "div.card > button.open \"The Ashen Road to The Drowned Abbey of …\""
+  },
+  {
+    "where": "gallery: CampaignPicker (stress: long)",
+    "check": "cut-off",
+    "what": "div.card > button.open \"The Drowned Abbey of Saint Wendreth, Be…\""
+  }
+]

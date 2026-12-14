@@ -4,6 +4,10 @@ import { chromium, type Browser, type BrowserType, type Page } from 'playwright-
 
 export const BROWSER_CHANNELS = ['msedge', 'chrome'] as const;
 
+/** The channel order for a platform: Chrome first on Linux, where CI runners ship it, else `BROWSER_CHANNELS`. */
+export const channelsFor = (platform: string): readonly string[] =>
+  platform === 'linux' ? ['chrome', 'msedge'] : BROWSER_CHANNELS;
+
 /** The roll card's first action in the dock (Roll, or Accept on a preview); the dice editor's Accept is not in `.buttons`. */
 const ROLL_BUTTON = 'section.prompt .buttons button.go:not([disabled])';
 
