@@ -16,6 +16,7 @@
     type RegionSize,
     type TagChoice,
   } from '../lib/region';
+  import { strings } from '../shell/strings';
 
   let {
     campaignId,
@@ -123,7 +124,7 @@
 
 <section class="panel">
   <h2 class="section-title">Region</h2>
-  <p class="muted hint">The DM sets the story in this region. Dangers stay hidden from you until the story reveals them.</p>
+  <p class="muted hint">{strings.region.intro}</p>
 
   {#if region}
     <p class="summary">{summaryLine(region)}</p>

@@ -25,6 +25,7 @@
     type FieldId,
     type Scores,
   } from '../lib/wizard';
+  import { strings } from '../shell/strings';
 
   let {
     campaignId,
@@ -158,9 +159,9 @@
 {#if mode === 'ask'}
   <div class="paths">
     <button type="button" class="path" onclick={onskip}>
-      <span class="head">Let the DM build it with me in chat</span>
+      <span class="head">{strings.newStory.chatPath}</span>
       <span class="prose muted">
-        The DM asks you what you want to play and fills the sheet in as you answer. Nothing to do here.
+        {strings.newStory.chatPathHint}
       </span>
     </button>
     <button type="button" class="path" onclick={() => (mode = 'build')}>
@@ -240,7 +241,7 @@
       <section>
         <h3 class="label">Lineage</h3>
         <p class="prose muted note">
-          Which kind of {draft.species} you are. Leave it and the DM picks it with you.
+          {strings.newStory.lineageHint(draft.species)}
         </p>
         <ul class="grid">
           {#each lineages as lineage, i (i)}
@@ -522,7 +523,7 @@
               value={draft.equipment_picks[i] ?? ''}
               onchange={(event) => setPick(i, event.currentTarget.value)}
             >
-              <option value="">Let the DM choose</option>
+              <option value="">{strings.newStory.chooseForMe}</option>
               {#each slot.options as option (option)}
                 <option value={option}>{option}</option>
               {/each}
@@ -536,7 +537,7 @@
       <section>
         <h3 class="label">{options.background_detail?.feat.name ?? 'Background feat'} (optional)</h3>
         <p class="prose muted note">
-          The free feat your background grants still has a choice or two in it. Leave them to the DM if you like.
+          {strings.newStory.featHint}
         </p>
         {#each featFields as field (field.key)}
           <div class="pickrow">
@@ -546,7 +547,7 @@
               value={draft.feat_choices[field.key] ?? ''}
               onchange={(event) => setFeatChoice(field.key, event.currentTarget.value)}
             >
-              <option value="">Let the DM choose</option>
+              <option value="">{strings.newStory.chooseForMe}</option>
               {#each field.options as option (option)}
                 <option value={option}>{optionLabel(option)}</option>
               {/each}
@@ -620,9 +621,9 @@
 
     <div class="submit">
       <button type="submit" class="primary" disabled={sending}>
-        {sending ? 'Creating…' : isCompleteCharacter(draft, options) ? 'Create this character' : 'Save this — the DM finishes it'}
+        {sending ? 'Creating…' : isCompleteCharacter(draft, options) ? 'Create this character' : strings.newStory.saveDraft}
       </button>
-      <button type="button" onclick={onskip}>Skip — the DM will do it in chat</button>
+      <button type="button" onclick={onskip}>{strings.newStory.skipToChat}</button>
     </div>
   </form>
 {/if}

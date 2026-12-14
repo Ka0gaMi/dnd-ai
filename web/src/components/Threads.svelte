@@ -3,6 +3,7 @@
   import Help from './Help.svelte';
   import { cluesByThread } from '../lib/story';
   import type { Clue, PlotThread, Rumour, ThreadStatus } from '../lib/types';
+  import { prefs } from '../shell/prefs';
 
   let {
     threads,
@@ -10,7 +11,7 @@
     rumours,
     campaignId,
     showSecrets,
-    store = (typeof localStorage === 'undefined' ? null : (localStorage as Store)) ?? null,
+    store = prefs.keyed(),
   }: {
     threads: PlotThread[];
     clues: Clue[];

@@ -1,18 +1,73 @@
+<script module lang="ts">
+  import { ApiError, resolveDecision } from '../lib/api';
+  import { buildDecisionEdit, type DecisionChoice, type DecisionStore } from '../lib/decisions.svelte';
+
+  type Resolve = typeof resolveDecision;
+
+  function fail(decisions: DecisionStore, problem: unknown): void {
+    if (problem instanceof ApiError && problem.status === 409) {
+      decisions.alreadyAnswered();
+      return;
+    }
+    decisions.fail(problem instanceof Error ? problem.message : String(problem));
+  }
+
+  /** Accept or Reject: sends the answer for the card on screen; a reply for a card that has moved on is dropped. */
+  export async function answerDecision(
+    decisions: DecisionStore,
+    choice: DecisionChoice,
+    onresolved: () => void,
+    resolve: Resolve = resolveDecision,
+  ): Promise<void> {
+    const current = decisions.current;
+    if (!current || decisions.busy) return;
+    decisions.start();
+    try {
+      const result = await resolve(current.id, choice);
+      if (decisions.current?.id === current.id) decisions.showResult(result);
+      onresolved();
+    } catch (problem) {
+      if (decisions.current?.id === current.id) fail(decisions, problem);
+    }
+  }
+
+  /** "Edit" sends the numbers the player typed; the server prices them again before applying. */
+  export async function answerEdited(
+    decisions: DecisionStore,
+    onresolved: () => void,
+    resolve: Resolve = resolveDecision,
+  ): Promise<void> {
+    const current = decisions.current;
+    if (!current || decisions.busy) return;
+    const edited = buildDecisionEdit(current, decisions.edit);
+    if ('error' in edited) {
+      decisions.fail(edited.error);
+      return;
+    }
+    decisions.start();
+    try {
+      const result = await resolve(current.id, 'edit', edited.edits);
+      if (decisions.current?.id === current.id) decisions.showResult(result);
+      onresolved();
+    } catch (problem) {
+      if (decisions.current?.id === current.id) fail(decisions, problem);
+    }
+  }
+</script>
+
 <script lang="ts">
   import PowerReport from './PowerReport.svelte';
-  import { ApiError, resolveDecision } from '../lib/api';
   import {
-    buildDecisionEdit,
     decisionNumericFields,
     decisionTitle,
-    type DecisionChoice,
-    type DecisionStore,
     type HomebrewDecisionPayload,
     type HomebrewSpellPayload,
     type HomebrewSubclassPayload,
   } from '../lib/decisions.svelte';
   import { clauseStatusChip, mechanicsWords, spellEffectWords, spellHeader, type ClauseStatus } from '../lib/progression';
   import { secondsLeft } from '../lib/rollprompt.svelte';
+  import CardFrame from '../shell/CardFrame.svelte';
+  import { strings } from '../shell/strings';
 
   let {
     decisions,
@@ -24,6 +79,10 @@
     /** Accepted homebrew goes on the sheet: the window asks for a fresh snapshot. */
     onresolved: () => void;
   } = $props();
+
+  const words = strings.decision;
+  /** Ties the number boxes in the body to the Accept edited button in the actions. */
+  const formId = $props.id();
 
   let now = $state(Date.now());
 
@@ -56,45 +115,8 @@
     return Array.isArray(sent) ? sent.filter(isClauseStatus) : [];
   }
 
-  async function answer(choice: DecisionChoice): Promise<void> {
-    const current = decisions.current;
-    if (!current || decisions.busy) return;
-    decisions.start();
-    try {
-      const result = await resolveDecision(current.id, choice);
-      if (decisions.current?.id === current.id) decisions.showResult(result);
-      onresolved();
-    } catch (problem) {
-      if (decisions.current?.id === current.id) fail(problem);
-    }
-  }
-
-  /** "Edit" sends the numbers the player typed; the server prices them again before applying. */
-  async function acceptEdited(): Promise<void> {
-    const current = decisions.current;
-    if (!current || decisions.busy) return;
-    const edited = buildDecisionEdit(current, decisions.edit);
-    if ('error' in edited) {
-      decisions.fail(edited.error);
-      return;
-    }
-    decisions.start();
-    try {
-      const result = await resolveDecision(current.id, 'edit', edited.edits);
-      if (decisions.current?.id === current.id) decisions.showResult(result);
-      onresolved();
-    } catch (problem) {
-      if (decisions.current?.id === current.id) fail(problem);
-    }
-  }
-
-  function fail(problem: unknown): void {
-    if (problem instanceof ApiError && problem.status === 409) {
-      decisions.alreadyAnswered();
-      return;
-    }
-    decisions.fail(problem instanceof Error ? problem.message : String(problem));
-  }
+  const answer = (choice: DecisionChoice): Promise<void> => answerDecision(decisions, choice, onresolved);
+  const acceptEdited = (): Promise<void> => answerEdited(decisions, onresolved);
 
   /** An answered card shows its confirmation briefly and then closes on its own. */
   $effect(() => {
@@ -118,9 +140,7 @@
 </script>
 
 {#if decision}
-  <section class="decision">
-    <h2 class="title">{decisionTitle(decision)}</h2>
-
+  {#snippet more()}
     {#if decision.kind === 'homebrew_subclass'}
       {@const payload = decision.payload as HomebrewSubclassPayload}
       <p class="prose">{payload.schema.flavour_text}</p>
@@ -129,9 +149,9 @@
         {@const features = payload.schema.features[level] ?? []}
         {@const bundle = payload.report.bundles.find((b) => String(b.level) === level)}
         <div class="bundle">
-          <h3 class="label">Level {level}</h3>
+          <h3 class="label">{words.level(level)}</h3>
           {#if features.length === 0}
-            <p class="muted note">Nothing new at this level.</p>
+            <p class="muted note">{words.nothingAtLevel}</p>
           {:else}
             {#each features as feature (feature.name)}
               <div class="feature">
@@ -170,12 +190,12 @@
       <PowerReport report={payload.report} open={payload.report.verdict === 'over_budget'} />
     {:else}
       {@const payload = decision.payload as HomebrewDecisionPayload}
-      {@const words = mechanicsWords(payload.mechanics)}
+      {@const mechanics = mechanicsWords(payload.mechanics)}
       <p class="prose">{payload.text}</p>
 
-      {#if words.length > 0}
+      {#if mechanics.length > 0}
         <ul class="mechanics">
-          {#each words as word, index (index)}
+          {#each mechanics as word, index (index)}
             <li>{word}</li>
           {/each}
         </ul>
@@ -190,7 +210,7 @@
 
     <!-- Each clause's status in the server's own words: clause_status rides beside the payload. -->
     {#if clauses.length > 0}
-      <div class="clauses" aria-label="Clause status">
+      <div class="clauses" aria-label={words.clauseStatus}>
         {#each clauses as clause, index (index)}
           {@const status = clauseStatusChip(clause.status)}
           <div class="clause">
@@ -203,17 +223,14 @@
     {/if}
 
     {#if decisions.timedOut && decisions.phase !== 'answered'}
-      <p class="muted note">The DM stopped waiting and moved on. Your answer still counts.</p>
+      <p class="muted note">{words.timedOut}</p>
     {/if}
     {#if decisions.note}<p class="muted note">{decisions.note}</p>{/if}
     {#if decisions.error}<p class="chip bad">{decisions.error}</p>{/if}
 
-    {#if decisions.phase === 'answered'}
-      <div class="buttons">
-        <button type="button" onclick={() => decisions.dismiss()}>Close</button>
-      </div>
-    {:else if decisions.phase === 'editing'}
+    {#if decisions.phase === 'editing'}
       <form
+        id={formId}
         class="edit"
         onsubmit={(event) => {
           event.preventDefault();
@@ -234,40 +251,46 @@
           </label>
         {/each}
         {#if fields.length === 0}
-          <p class="muted note">Nothing here has a number to change.</p>
+          <p class="muted note">{words.noNumbers}</p>
         {/if}
-        <button type="submit" class="go" disabled={decisions.busy || fields.length === 0}>Accept edited</button>
-        <button type="button" onclick={() => decisions.cancelEdit()}>Cancel</button>
       </form>
+    {/if}
+  {/snippet}
+
+  {#snippet actions()}
+    {#if decisions.phase === 'answered'}
+      <div class="closing">
+        <button type="button" onclick={() => decisions.dismiss()}>{words.close}</button>
+      </div>
+    {:else if decisions.phase === 'editing'}
+      <div class="edit-actions">
+        <button type="submit" form={formId} class="go" disabled={decisions.busy || fields.length === 0}>{words.acceptEdited}</button>
+        <button type="button" onclick={() => decisions.cancelEdit()}>{words.cancel}</button>
+      </div>
     {:else}
       <div class="buttons">
-        <button type="button" class="go" disabled={decisions.busy} onclick={() => answer('accept')}>Accept</button>
-        <button type="button" disabled={decisions.busy} onclick={() => answer('reject')}>Reject</button>
-        <button type="button" disabled={decisions.busy} onclick={() => decisions.startEdit()}>Edit</button>
-        {#if !decisions.timedOut}
-          <span class="count num" class:soon={left <= 10}>{left}s</span>
-        {/if}
+        <button type="button" class="go" disabled={decisions.busy} onclick={() => answer('accept')}>{words.accept}</button>
+        <button type="button" disabled={decisions.busy} onclick={() => answer('reject')}>{words.reject}</button>
+        <button type="button" disabled={decisions.busy} onclick={() => decisions.startEdit()}>{words.edit}</button>
       </div>
     {/if}
+  {/snippet}
+
+  <section class="decision">
+    <CardFrame
+      kind={words.kind}
+      seconds={decisions.phase === 'asking' && !decisions.timedOut ? left : null}
+      what={decisionTitle(decision)}
+      body={more}
+      {actions}
+    />
   </section>
 {/if}
 
 <style>
-  .decision {
+  .decision :global(.cf-more) {
     display: grid;
     gap: 0.4rem;
-    border: 1px solid var(--accent);
-    border-left: 3px solid var(--accent);
-    background: var(--surface-raised);
-    padding: 0.5rem 0.7rem 0.6rem;
-  }
-
-  .title {
-    font-family: var(--font-display);
-    font-size: var(--t-18);
-    color: var(--accent);
-    padding-bottom: 0.35rem;
-    border-bottom: 1px solid var(--rule);
   }
 
   p {
@@ -336,7 +359,6 @@
     font-size: var(--t-13);
   }
 
-  .buttons,
   .edit {
     display: flex;
     flex-wrap: wrap;
@@ -360,23 +382,21 @@
     padding: 0.1rem 0.3rem;
   }
 
-  .count {
-    margin-left: auto;
-    font-size: var(--t-13);
-    color: var(--ink-faint);
-  }
-
-  .count.soon {
-    color: var(--warn);
-  }
-
+  /* The first action is filled, so it reads as the one Enter presses without relying on colour alone. */
   .go {
-    color: var(--accent);
+    color: var(--on-accent);
+    background: var(--accent);
     border-color: var(--accent);
+    font-weight: 600;
+  }
+
+  .go:hover {
+    color: var(--on-accent);
   }
 
   button:disabled {
     color: var(--ink-faint);
+    background: none;
     border-color: var(--rule);
     cursor: not-allowed;
   }

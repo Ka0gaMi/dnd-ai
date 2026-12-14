@@ -3,9 +3,7 @@
   import { clearGlossaryRequest, glossaryRequest } from '../lib/glossary.svelte';
   import { canFilterByChapter, inChapter } from '../lib/story';
   import type { GlossaryEntry } from '../lib/types';
-
-  const OPEN_KEY = 'dndai.glossary.open';
-  const TAB_KEY = 'dndai.glossary.tab';
+  import { prefs } from '../shell/prefs';
 
   type Tab = GlossaryEntry['source'];
   const TAB_NAMES: Record<Tab, string> = { campaign: 'Campaign', srd: 'Rules' };
@@ -57,24 +55,22 @@
 
   /** Open unless the player last closed it (and on the server, where there is no storage). */
   function remembered(): boolean {
-    return typeof localStorage === 'undefined' || localStorage.getItem(OPEN_KEY) !== 'false';
+    return prefs.read('glossaryOpen');
   }
 
   /** Null until the player picks a tab, so the default can follow the entries as they load. */
   function rememberedTab(): Tab | null {
-    if (typeof localStorage === 'undefined') return null;
-    const saved = localStorage.getItem(TAB_KEY);
-    return saved === 'campaign' || saved === 'srd' ? saved : null;
+    return prefs.read('glossaryTab');
   }
 
   function setTab(value: Tab): void {
     chosen = value;
-    localStorage.setItem(TAB_KEY, value);
+    prefs.write('glossaryTab', value);
   }
 
   function setOpen(value: boolean): void {
     open = value;
-    localStorage.setItem(OPEN_KEY, String(value));
+    prefs.write('glossaryOpen', value);
   }
 
   /** A "More in glossary" link in a help tooltip: open the Rules tab on that term. */

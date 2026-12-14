@@ -31,6 +31,7 @@ import {
   type CharacterOptions,
   type Scores,
 } from '../src/lib/wizard';
+import { strings } from '../src/shell/strings';
 
 const SRD_CLASSES = [
   'Barbarian',
@@ -484,7 +485,7 @@ describe('what the DM still owes', () => {
       'write the premise',
     ]);
     expect(dmTodoLine({ needs_ai_fill: { name: true, premise: true } })).toBe(
-      'DM will: name the story, write the premise',
+      'Left for the chat: name the story, write the premise',
     );
     expect(dmTodo({ needs_ai_fill: false, character_draft: { name: 'Nell' } })).toEqual([
       "finish Nell's sheet",
@@ -550,5 +551,14 @@ describe('server errors', () => {
 describe('WizardCharacter options request', () => {
   it('passes its campaign id to getCharacterOptions', () => {
     expect(wizardSource).toContain('getCharacterOptions(query, campaignId)');
+  });
+});
+
+describe('the chat-finishes-it lines (owner, 2026-12-14)', () => {
+  it('offers "Decide it in the chat" in the equipment and feat dropdowns, and "Save this; the chat finishes it" on the save button', () => {
+    expect(strings.newStory.chooseForMe).toBe('Decide it in the chat');
+    expect(strings.newStory.saveDraft).toBe('Save this; the chat finishes it');
+    expect(wizardSource.match(/strings\.newStory\.chooseForMe/g)).toHaveLength(2);
+    expect(wizardSource).toContain('strings.newStory.saveDraft');
   });
 });

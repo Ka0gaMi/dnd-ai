@@ -186,7 +186,7 @@ export function fightLogChips(entry: CombatLogEntry): LogChip[] {
 export function fightLogNotes(entry: CombatLogEntry): string[] {
   const p = (entry.payload ?? {}) as Record<string, unknown>;
   const lines: string[] = [];
-  if (typeof p.ruling === 'string' && p.ruling.trim()) lines.push(`DM ruling: ${p.ruling}`);
+  if (typeof p.ruling === 'string' && p.ruling.trim()) lines.push(`Ruling: ${p.ruling}`);
   if (entry.kind === 'attack') for (const note of (p.notes ?? []) as string[]) lines.push(note);
   return lines;
 }

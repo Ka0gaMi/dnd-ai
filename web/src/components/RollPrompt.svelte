@@ -10,8 +10,10 @@
     type RollPromptStore,
   } from '../lib/rollprompt.svelte';
   import { groupDice, isD20, rollChips } from '../lib/store.svelte';
+  import { strings } from '../shell/strings';
   import type { DcDisclosure } from '../lib/settings';
   import type { Die } from '../lib/types';
+  import CardFrame from '../shell/CardFrame.svelte';
   import Help from './Help.svelte';
 
   let {
@@ -35,10 +37,11 @@
   /** How long the result stays on the card before it collapses into the ledger. */
   const SHOW_MS = 2000;
 
-  let now = $state(Date.now());
-  let card = $state<HTMLElement | null>(null);
+  const words = strings.roll;
+  /** Ties the dice boxes in the body to the Accept button in the actions. */
+  const formId = $props.id();
 
-  const reduceMotion = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let now = $state(Date.now());
 
   const roll = $derived(prompt.current);
   const result = $derived(prompt.result);
@@ -137,7 +140,7 @@
     const current = prompt.current;
     if (!current || prompt.busy) return;
     if (typedTotal === null) {
-      prompt.fail(`Set every die: ${dice.map((sides) => `1 to ${sides}`).join(', ')}.`);
+      prompt.fail(words.setEveryDie(dice));
       return;
     }
     prompt.start();
@@ -148,22 +151,7 @@
     }
   }
 
-  /** Brings the card itself back in front of the player, with the keyboard on its own button. */
-  function reveal(): void {
-    const target = card;
-    if (!target) return;
-    target.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' });
-    target.querySelector<HTMLButtonElement>('button.go')?.focus({ preventScroll: true });
-  }
-
-  /** Enter does whatever the card's brass button does. */
-  function onkeydown(event: KeyboardEvent): void {
-    if (event.key !== 'Enter' || !roll || event.target instanceof HTMLInputElement) return;
-    if (prompt.phase === 'waiting') rollIt();
-    else if (prompt.phase === 'preview') accept();
-  }
-
-  // The clock runs in every phase that still awaits the player, so the strip never freezes mid-countdown.
+  // The clock runs in every phase that still awaits the player, so the head never freezes mid-countdown.
   $effect(() => {
     if (!roll || !awaitingPlayer(prompt.phase)) return;
     const waiting = roll;
@@ -187,32 +175,21 @@
   });
 </script>
 
-<svelte:window {onkeydown} />
-
 {#if roll}
-  <section class="prompt" bind:this={card}>
-    <h2 class="section-title">The DM asks you to roll</h2>
-    <div class="ask">
-      <span class="purpose">{roll.purpose}</span>
-      {#if breakdown}
-        <span class="expr num"><Help text={roll.expr} help={{ title: `Modifier ${modifier}`, text: breakdown }} /></span>
-      {:else}
-        <span class="expr num">{roll.expr}</span>
-      {/if}
-      {#if dcDisclosure === 'shown' && roll.dc !== null}<span class="chip">{roll.roll_type === 'attack' ? 'AC' : 'DC'} {roll.dc}</span>{/if}
-      {#if label}
-        <span class="chip" class:accent={prompt.context !== null}>{label}</span>
-      {/if}
-      {#if roll.advantage !== 'none'}<span class="chip accent">{roll.advantage}</span>{/if}
-      {#if awaitingPlayer(prompt.phase)}
-        <span class="count num" class:soon={left <= 10}>{left}s</span>
-      {/if}
-    </div>
-
-    {#if roll.dice_notes?.length}
-      <p class="muted note">{roll.dice_notes.join(' · ')}</p>
+  {#snippet odds()}
+    {#if breakdown}
+      <span class="expr num"><Help text={roll.expr} help={{ title: words.modifier(modifier), text: breakdown }} /></span>
+    {:else}
+      <span class="expr num">{roll.expr}</span>
     {/if}
+    {#if dcDisclosure === 'shown' && roll.dc !== null}<span class="chip">{words.target(roll.roll_type === 'attack', roll.dc)}</span>{/if}
+    {#if label}
+      <span class="chip" class:accent={prompt.context !== null}>{label}</span>
+    {/if}
+    {#if roll.advantage !== 'none'}<span class="chip accent">{roll.advantage}</span>{/if}
+  {/snippet}
 
+  {#snippet more()}
     {#if result}
       <div class="result">
         <span class="dice">
@@ -232,11 +209,11 @@
         <span class="total num">{result.total}</span>
         {#if chips && chips.natural !== null}
           <span class="chip" class:accent={chips.natural === 20} class:bad={chips.natural === 1}>
-            Natural {chips.natural}
+            {words.natural(chips.natural)}
           </span>
         {/if}
         {#if chips?.outcome}<span class="chip {chips.outcome.tone}">{chips.outcome.label}</span>{/if}
-        {#if prompt.phase === 'preview'}<span class="label">not sent yet</span>{/if}
+        {#if prompt.phase === 'preview'}<span class="label">{words.notSent}</span>{/if}
       </div>
     {/if}
 
@@ -244,7 +221,7 @@
     {#if prompt.error}<p class="chip bad">{prompt.error}</p>{/if}
 
     {#if prompt.phase === 'waiting' && boosts.length > 0}
-      <div class="boosts" aria-label="Available homebrew boosts">
+      <div class="boosts" aria-label={words.boosts}>
         {#each boosts as boost (boost.id)}
           {@const chosen = roll.boosts_chosen?.includes(boost.id) ?? false}
           <button
@@ -257,7 +234,7 @@
           >
             <span>{boost.name}</span>
             <span class="boost-description">{boost.describe}</span>
-            <span class="num">{boost.uses_left} left</span>
+            <span class="num">{words.usesLeft(boost.uses_left)}</span>
           </button>
         {/each}
       </div>
@@ -265,19 +242,20 @@
 
     {#if prompt.phase === 'editing'}
       <form
+        id={formId}
         class="edit"
         onsubmit={(event) => {
           event.preventDefault();
           acceptEdited();
         }}
       >
-        <span class="label">Dice</span>
+        <span class="label">{words.dice}</span>
         {#each dice as sides, index (index)}
           <input
             type="number"
             min="1"
             max={sides}
-            aria-label={`d${sides}`}
+            aria-label={words.die(sides)}
             value={prompt.edit[index] ?? ''}
             oninput={(event) => (prompt.edit[index] = event.currentTarget.value)}
           />
@@ -285,111 +263,67 @@
         {#if modifier}
           <span class="num">
             {#if breakdown}
-              <Help text={modifier} help={{ title: `Modifier ${modifier}`, text: breakdown }} />
+              <Help text={modifier} help={{ title: words.modifier(modifier), text: breakdown }} />
             {:else}
               {modifier}
             {/if}
           </span>
         {/if}
-        <span class="num">= {typedTotal ?? '?'}</span>
-        <button type="submit" class="go" disabled={prompt.busy || typedTotal === null}>Accept</button>
-        <button type="button" onclick={() => (result ? prompt.showPreview(result) : prompt.dismiss())}>
-          Cancel
-        </button>
+        <span class="num">{words.total(typedTotal)}</span>
       </form>
+    {/if}
+  {/snippet}
+
+  {#snippet actions()}
+    {#if prompt.phase === 'editing'}
+      <div class="edit-actions">
+        <button type="submit" form={formId} class="go" disabled={prompt.busy || typedTotal === null}>{words.accept}</button>
+        <button type="button" onclick={() => (result ? prompt.showPreview(result) : prompt.dismiss())}>{words.cancel}</button>
+      </div>
     {:else if prompt.phase === 'preview'}
       <div class="buttons">
-        <button type="button" class="go" disabled={prompt.busy} onclick={accept}>Accept</button>
+        <button type="button" class="go" disabled={prompt.busy} onclick={accept}>{words.accept}</button>
         {#if inspirable}
           <button type="button" disabled={prompt.busy} onclick={useInspiration}>
-            Reroll with Heroic Inspiration <span aria-hidden="true">★</span>
+            {words.inspire} <span aria-hidden="true">{words.star}</span>
           </button>
         {/if}
         {#if cheat}
-          <button type="button" disabled={prompt.busy} onclick={() => prompt.editResult()}>Change</button>
+          <button type="button" disabled={prompt.busy} onclick={() => prompt.editResult()}>{words.change}</button>
         {/if}
       </div>
     {:else if prompt.phase === 'waiting'}
       <div class="buttons">
-        <button type="button" class="go" disabled={prompt.busy} onclick={rollIt}>Roll</button>
+        <button type="button" class="go" disabled={prompt.busy} onclick={rollIt}>{words.roll}</button>
         {#if cheat}
-          <button type="button" disabled={prompt.busy} onclick={() => prompt.editResult()}>Set result…</button>
+          <button type="button" disabled={prompt.busy} onclick={() => prompt.editResult()}>{words.setResult}</button>
         {/if}
-        <span class="label hint">Enter</span>
       </div>
     {/if}
-  </section>
+  {/snippet}
 
-  <!-- The card scrolls away with its column; this strip does not, so a roll waiting is never a surprise. -->
-  {#if prompt.awaiting}
-    <div class="waiting">
-      <span class="label" role="status">
-        {prompt.phase === 'waiting' ? 'Waiting on your roll' : 'Your roll is ready'}
-      </span>
-      <span class="muted">{roll.purpose}</span>
-      {#if awaitingPlayer(prompt.phase)}
-        <span class="count num" class:soon={left <= 10}>{left}s</span>
-      {/if}
-      <button type="button" class="go" onclick={reveal}>Show the roll</button>
-    </div>
-  {/if}
+  {#snippet why()}
+    <p class="muted note">{roll.dice_notes?.join(' · ')}</p>
+  {/snippet}
+
+  <section class="prompt">
+    <CardFrame
+      kind={words.heading}
+      enter
+      seconds={awaitingPlayer(prompt.phase) ? left : null}
+      what={roll.purpose}
+      {odds}
+      body={result || prompt.note || prompt.error || prompt.phase === 'editing' || (prompt.phase === 'waiting' && boosts.length > 0) ? more : undefined}
+      actions={awaitingPlayer(prompt.phase) ? actions : undefined}
+      why={roll.dice_notes?.length ? why : undefined}
+    />
+  </section>
 {/if}
 
 <style>
-  .prompt {
-    border: 1px solid var(--accent);
-    border-left: 3px solid var(--accent);
-    background: var(--surface-raised);
-    padding: 0.5rem 0.7rem 0.6rem;
-  }
-
-  /* Fixed, so it escapes the column's own scrolling: a slim strip, sized to fit the column's foot. */
-  .waiting {
-    position: fixed;
-    left: 50%;
-    bottom: 0.5rem;
-    transform: translateX(-50%);
-    z-index: 15;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.45rem;
-    max-width: calc(100vw - 1.5rem);
-    padding: 0.3rem 0.7rem;
-    background: var(--surface-raised);
-    border: 1px solid var(--accent);
-    border-left: 3px solid var(--accent);
-    box-shadow: 0 0.4rem 1.4rem rgb(0 0 0 / 40%);
-  }
-
-  .ask {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.45rem;
-  }
-
-  .purpose {
-    font-size: var(--t-18);
-    font-weight: 500;
-    /* A long reason wraps inside the card instead of pushing past its edge. */
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
   .expr {
     font-size: var(--t-13);
     color: var(--ink-faint);
-  }
-
-  .count {
-    margin-left: auto;
-    font-size: var(--t-13);
-    color: var(--ink-faint);
-  }
-
-  .count.soon {
-    color: var(--warn);
   }
 
   .result {
@@ -397,7 +331,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.4rem;
-    margin-top: 0.45rem;
   }
 
   .dice {
@@ -442,14 +375,13 @@
     font-size: var(--t-13);
   }
 
-  .buttons,
   .edit,
   .boosts {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.4rem;
-    margin-top: 0.5rem;
+    margin-top: 0.3rem;
   }
 
   .boosts {
@@ -485,20 +417,23 @@
     margin-left: 0.3rem;
   }
 
+  /* The first action is filled, so it reads as the one Enter presses without relying on colour alone. */
   .go {
-    color: var(--accent);
+    color: var(--on-accent);
+    background: var(--accent);
     border-color: var(--accent);
+    font-weight: 600;
+  }
+
+  .go:hover {
+    color: var(--on-accent);
   }
 
   button:disabled {
     color: var(--ink-faint);
+    background: none;
     border-color: var(--rule);
     cursor: not-allowed;
-  }
-
-  .hint {
-    border: 1px solid var(--rule);
-    padding: 0 0.3rem;
   }
 
   @media (prefers-reduced-motion: no-preference) {

@@ -74,8 +74,8 @@ most once, and only after a fix that added new logic.
 
 ## Gates
 
-`npm run typecheck`, `npm test`, `npm --prefix web run check`, `npm --prefix web test` — all four must
-pass before a pull request, and CI repeats them. Never weaken or delete an existing test to pass; if a
-test encodes the old behaviour, update it and say so explicitly.
+`npm run typecheck`, `npm test`, `npm --prefix web run check`, `npm --prefix web test`, `npm run screens`
+— all five must pass before a pull request, and CI repeats them. Never weaken or delete an existing test
+to pass; if a test encodes the old behaviour, update it and say so explicitly.
 
 Keep comments and docstrings to at most two sentences. Long-form history belongs in the vault.

@@ -3,6 +3,8 @@
   import { helpFor } from '../lib/rulesHelp';
   import { dmTodoLine } from '../lib/wizard';
   import type { CampaignListItem } from '../lib/types';
+  import { prefs } from '../shell/prefs';
+  import { strings } from '../shell/strings';
 
   let {
     campaigns,
@@ -29,27 +31,18 @@
   let error = $state<string | null>(null);
   let showDeleted = $state(false);
 
-  const RHYTHM_KEY = 'dndai.picker.rhythm_dismissed';
   const rhythmText = helpFor('session_rhythm')?.text ?? '';
 
   /** Dismissed unless the player last hid it (and on the server, where there is no storage). */
   function rhythmDismissed(): boolean {
-    try {
-      return typeof localStorage !== 'undefined' && localStorage.getItem(RHYTHM_KEY) === 'true';
-    } catch {
-      return false;
-    }
+    return prefs.read('rhythmDismissed');
   }
 
   let rhythmHidden = $state(rhythmDismissed());
 
   function setRhythmHidden(value: boolean): void {
     rhythmHidden = value;
-    try {
-      localStorage.setItem(RHYTHM_KEY, String(value));
-    } catch {
-      /* private mode or storage disabled: the choice just won't persist */
-    }
+    prefs.write('rhythmDismissed', value);
   }
 
   const live = $derived(campaigns.filter((campaign) => !campaign.deleted_at));
@@ -79,7 +72,7 @@
     <button class="new" onclick={onnew}>New story</button>
   </div>
   {#if live.length === 0}
-    <p class="empty prose">No campaigns yet. Start one with "New story", or ask the DM in chat.</p>
+    <p class="empty prose">{strings.campaigns.empty}</p>
     <p class="watching">Watching for new stories…</p>
   {:else}
     <ul>

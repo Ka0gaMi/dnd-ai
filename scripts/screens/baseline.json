@@ -1,0 +1,62 @@
+[
+  {
+    "where": "fight",
+    "check": "console",
+    "what": "Failed to load resource: the server responded with a status of # (Not Found) (/api/portraits/creature/Goblin%#Warrior)"
+  },
+  {
+    "where": "gallery: CampaignPicker (stress: long)",
+    "check": "cut-off",
+    "what": "div.card > button.open \"The Ashen Road to The Drowned Abbey of …\""
+  },
+  {
+    "where": "gallery: CampaignPicker (stress: long)",
+    "check": "cut-off",
+    "what": "div.card > button.open \"The Drowned Abbey of Saint Wendreth, Be…\""
+  },
+  {
+    "where": "gallery: CharacterSheet (stress: long)",
+    "check": "overflow",
+    "what": "dl.vitals > dd.num"
+  },
+  {
+    "where": "gallery: Desk (stress: long)",
+    "check": "overflow",
+    "what": "dl.vitals > dd.num"
+  },
+  {
+    "where": "gallery: Drawer (stress: long)",
+    "check": "overflow",
+    "what": "dl.vitals > dd.num"
+  },
+  {
+    "where": "gallery: RegionMap (stress: long)",
+    "check": "overflow",
+    "what": "figure.region-map > text.place-label"
+  },
+  {
+    "where": "gallery: RegionMap (stress: long)",
+    "check": "overflow",
+    "what": "figure.region-map > text.place-label.area"
+  },
+  {
+    "where": "gallery: RegionMap (stress: long)",
+    "check": "overflow",
+    "what": "figure.region-map > text.region-label.county"
+  },
+  {
+    "where": "gallery: RegionMapPanel (stress: long)",
+    "check": "overflow",
+    "what": "figure.region-map > text.place-label"
+  },
+  {
+    "where": "gallery: RegionMapPanel (stress: long)",
+    "check": "overflow",
+    "what": "figure.region-map > text.place-label.area"
+  },
+  {
+    "where": "gallery: RegionMapPanel (stress: long)",
+    "check": "overflow",
+    "what": "figure.region-map > text.region-label.county"
+  }
+]

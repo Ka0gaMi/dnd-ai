@@ -100,7 +100,7 @@ export function summaryLine(region: PlayerRegionSummary): string {
     `${region.areas} ${region.areas === 1 ? 'area' : 'areas'}`,
   ];
   if (region.dangers > 0) {
-    parts.push(`${region.dangers} ${region.dangers === 1 ? 'danger' : 'dangers'} the DM keeps to themselves`);
+    parts.push(`${region.dangers} ${region.dangers === 1 ? 'danger' : 'dangers'} kept hidden from you`);
   }
   return `${region.name}: ${parts.join(', ')}`;
 }

@@ -15,6 +15,7 @@
     luckWord,
     type CampaignSettings,
   } from '../lib/settings';
+  import { strings } from '../shell/strings';
 
   let {
     campaignId,
@@ -230,7 +231,7 @@
     >
       {settings.rules_coach ? 'On' : 'Off'}
     </button>
-    <span class="muted note">The DM explains a rule in one sentence the first time it matters each session.</span>
+    <span class="muted note">{strings.settings.rulesCoachNote}</span>
   </div>
 
   <div class="row">
@@ -269,7 +270,7 @@
     >
       {settings.cheat_mode ? 'On' : 'Off'}
     </button>
-    <span class="muted note">Edit your own rolls and sheet numbers. The DM never sees any of it.</span>
+    <span class="muted note">{strings.settings.cheatNote}</span>
   </div>
 
   <div class="row">
@@ -282,7 +283,7 @@
     >
       {settings.show_secrets ? 'On' : 'Off'}
     </button>
-    <span class="muted note">Shows the DM's secrets — hidden threads, clues and notes. Spoils surprises.</span>
+    <span class="muted note">{strings.settings.spoilersNote}</span>
   </div>
 
   {#if error}<span class="chip bad">{error}</span>{/if}

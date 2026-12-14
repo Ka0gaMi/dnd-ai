@@ -21,6 +21,7 @@
   import { spellDetail, wantSpellDetails } from '../lib/spellDetails.svelte';
   import { draftLine, type CharacterDraftRow } from '../lib/wizard';
   import type { Pc } from '../lib/types';
+  import { strings } from '../shell/strings';
 
   let {
     pc,
@@ -244,9 +245,9 @@
 
   {#if !pc}
     {#if draft}
-      <p class="empty prose">Waiting for the DM to finish this character: {draftLine(draft)}.</p>
+      <p class="empty prose">{strings.character.draftWaiting(draftLine(draft))}</p>
     {:else}
-      <p class="empty prose">No character yet. Ask the DM to start character creation.</p>
+      <p class="empty prose">{strings.character.none}</p>
     {/if}
   {:else}
     <div class="identity" use:dropImage={{ ondrop: upload }}>
@@ -271,7 +272,7 @@
         {#if levelUp && preparedLevelUp()}
           <button type="button" class="levelup" onclick={openLevelUp}>Level up available</button>
         {:else if levelUp && awaitingDm()}
-          <p class="label levelup-wait">Level-up available — ask the DM to prepare your options.</p>
+          <p class="label levelup-wait">{strings.character.levelUpWaiting}</p>
         {/if}
         {#if portraitsOff && !pc.portrait_path}
           <p class="label drop-hint">Portraits: off — drop an image here</p>

@@ -195,16 +195,16 @@ export interface DecisionResult {
 export type DecisionPhase = 'asking' | 'editing' | 'answered';
 
 const KIND_WORDS: Record<string, string> = {
-  homebrew_feature: 'The DM proposes',
-  homebrew_background: 'The DM proposes a background',
-  homebrew_feat: 'The DM proposes a feat',
-  homebrew_subclass: 'The DM proposes a subclass',
-  homebrew_spell: 'The DM proposes a spell',
+  homebrew_feature: 'Proposed for you',
+  homebrew_background: 'A background is proposed',
+  homebrew_feat: 'A feat is proposed',
+  homebrew_subclass: 'A subclass is proposed',
+  homebrew_spell: 'A spell is proposed',
 };
 
 /** "The DM proposes: Trapwright" - the kind says what sort of thing it is, the payload names it. */
 export function decisionTitle(decision: PendingDecision): string {
-  return `${KIND_WORDS[decision.kind] ?? 'The DM asks about'}: ${decisionName(decision)}`;
+  return `${KIND_WORDS[decision.kind] ?? 'A question about'}: ${decisionName(decision)}`;
 }
 
 /** Oldest first: the DM asked them in that order. */

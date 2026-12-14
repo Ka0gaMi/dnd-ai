@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { SettingPreset } from '../lib/presets';
+  import { strings } from '../shell/strings';
 
   let {
     presets,
@@ -23,8 +24,7 @@
 
 <div class="step">
   <p class="prose muted">
-    A setting tells the DM what kind of world this is. Pick one, or leave it open and say what you
-    want in the premise.
+    {strings.newStory.settingIntro}
   </p>
 
   <div class="actions">
