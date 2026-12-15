@@ -136,6 +136,7 @@ const CALLS: Record<string, (w: World) => Call[]> = {
   '/api/campaigns/:id/combat/preview/attack': (w) => [
     { url: `/api/campaigns/${w.campaignId}/combat/preview/attack?actor=${w.pcCombatant}&target=${w.foeCombatant}&action=Greatsword` },
   ],
+  '/api/campaigns/:id/reactions': (w) => [{ url: `/api/campaigns/${w.campaignId}/reactions` }],
   '/api/skirmishes': () => [{ url: '/api/skirmishes' }],
   '/api/skirmishes/bestiary': () => [{ url: '/api/skirmishes/bestiary' }, { url: '/api/skirmishes/bestiary?q=goblin' }],
 };
@@ -247,6 +248,24 @@ const MUTATIONS: Record<string, (w: Worlds) => Mutation[] | Promise<Mutation[]>>
     { url: `/api/campaigns/${main.campaignId}/region`, body: { mode: 'upload', realm: main.realm }, ok: [400] },
     { url: `/api/campaigns/${fresh}/region`, body: { mode: 'upload', realm: main.realm }, ok: [201] },
   ],
+  // A reaction card raised for the player character in the planted fight, and let go as the window would.
+  'POST /api/reactions/:id/answer': async ({ main }) => {
+    const { createPendingReaction } = await import('../src/combat/reactions.js');
+    const { activeEncounter, listCombatants } = await import('../src/combat/state.js');
+    const encounter = activeEncounter(db, main.campaignId)!;
+    const all = listCombatants(db, encounter.id);
+    const pc = all.find((c) => c.id === main.pcCombatant)!;
+    const foe = all.find((c) => c.team === 'enemy')!;
+    const card = createPendingReaction(db, encounter, {
+      kind: 'opportunity_attack',
+      reactor: pc,
+      trigger_id: foe.id,
+      trigger: `${foe.name} is leaving ${pc.name}'s reach.`,
+      options: [],
+      pass: { id: 'pass', label: 'Let it go', does: 'nothing is spent' },
+    });
+    return [{ url: `/api/reactions/${card.id}/answer`, body: { choice: 'pass' } }];
+  },
   // Skirmishes are saves of their own; each reply carries a saved skirmish as the list shows one.
   'POST /api/skirmishes/difficulty': () => [{ url: '/api/skirmishes/difficulty', body: { scenario: 'ambush' } }],
   'POST /api/skirmishes': () => [{ url: '/api/skirmishes', body: { scenario: 'tutorial' }, ok: [201] }],
