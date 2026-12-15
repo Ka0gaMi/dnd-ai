@@ -6,15 +6,18 @@ import type { Db } from '../db/connection.js';
 import { driveFight } from './drive.js';
 import { advanceTurn, attack, useAction } from './engine.js';
 import { logFor, scrub } from './log-view.js';
-import { perceives } from './perception.js';
+import { stopBeforeUnseen } from './movement.js';
+import { absentFrom, partySight } from './player-view.js';
 import { previewMove } from './preview.js';
 import { letOpenReactionsGo } from './reactions.js';
 import { answerOffers, isSlip, moveWithReactions } from './runner.js';
 import {
   activeCombatant,
   activeEncounter,
+  encounterMap,
   getBattleState,
   listCombatants,
+  logCombat,
   type BattleState,
   type Combatant,
   type CombatLogEntry,
@@ -256,19 +259,28 @@ export async function act(db: Db, campaignId: number, action: WindowAction): Pro
     requireWindowFight(db, campaignId);
     return reply(db, campaignId, 'resume', []);
   }
-  requireWindowTurn(db, campaignId, action.actor_id);
-  const encounterId = activeEncounter(db, campaignId)!.id;
+  const { encounter: fight, combatants: before } = requireWindowTurn(db, campaignId, action.actor_id);
+  const encounterId = fight.id;
+  refuseUnseenTargets(before, action);
   try {
     switch (action.kind) {
       case 'move': {
         // A click names one cell: the move goes there by the engine's own plan or is refused before it costs anything.
         const planned = previewMove(db, campaignId, action.actor_id, action.to);
         if (!planned.reachable) throw new ActRefusal(planned.why_not ?? PLAIN_FALLBACK, 409);
+        const walker = before.find((c) => c.id === action.actor_id)!;
+        const sight = partySight(before);
+        const stop = stopBeforeUnseen(encounterMap(fight), before, walker, planned.path, before.filter((c) => absentFrom(sight, c.id)));
+        if (stop && stop.x === walker.x && stop.y === walker.y) {
+          return reply(db, campaignId, 'move', [somethingInTheWay(db, campaignId, walker.id)], {
+            move: { position: stop, movement_left: walker.movement_left, reached_target: false },
+          });
+        }
         // A move the foes strike at is several engine calls; one snapshot ahead of them lets the undo take it all back.
         const mark = snapshotCombat(db, activeEncounter(db, campaignId)!, 'move_token');
         let done: Awaited<ReturnType<typeof moveWithReactions>>;
         try {
-          done = await moveWithReactions(db, campaignId, action.actor_id, { to: action.to });
+          done = await moveWithReactions(db, campaignId, action.actor_id, { to: stop ?? action.to });
         } catch (err) {
           dropSnapshot(db, mark.id);
           throw err;
@@ -276,20 +288,16 @@ export async function act(db: Db, campaignId: number, action: WindowAction): Pro
         if (!done.interrupted) dropSnapshot(db, mark.id);
         else dropAllSnapshots(db, encounterId, mark.id);
         const moved = done.result;
-        // Who struck or may strike is named only where the mover now perceives them.
-        const fight = listCombatants(db, encounterId);
-        const mover = fight.find((c) => c.id === action.actor_id);
-        const known = (one: { id: number }): boolean => {
-          const other = fight.find((c) => c.id === one.id);
-          return mover !== undefined && other !== undefined && perceives(mover, other);
-        };
+        // Who struck or may strike is named only where the party now perceives them.
+        const known = (one: { id: number }): boolean => !partySight(listCombatants(db, encounterId)).unseen.has(one.id);
         const paused = moved.paused_for_reactions?.filter(known);
         const struck = done.reacted.filter(known);
-        return reply(db, campaignId, 'move', done.log, {
+        const log = stop ? [...done.log, somethingInTheWay(db, campaignId, action.actor_id)] : done.log;
+        return reply(db, campaignId, 'move', log, {
           move: {
             position: moved.position,
             movement_left: moved.movement_left,
-            reached_target: moved.reached_target,
+            reached_target: stop ? false : moved.reached_target,
             ...(paused && paused.length > 0 && moved.remaining_target
               ? {
                   paused: {
@@ -327,6 +335,27 @@ export async function act(db: Db, campaignId: number, action: WindowAction): Pro
     if (err instanceof Error && !(err instanceof ActRefusal) && !isSlip(err)) throw playerRefusal(db, campaignId, err);
     throw err;
   }
+}
+
+/** Every combatant id a window action names: each must be one the player's board shows, or it is refused as nobody. */
+function refuseUnseenTargets(combatants: Combatant[], action: WindowAction): void {
+  if (action.kind !== 'attack' && action.kind !== 'use') return;
+  const named = [
+    action.target_id,
+    ...(action.kind === 'attack'
+      ? [action.cleave_from, action.prey_target_id]
+      : [...(action.target_ids ?? []), ...(action.sculpt ?? []), ...(action.careful_targets ?? []), action.twin_target, action.heighten_target, action.ally_target_id]),
+  ].filter((id): id is number => id !== undefined);
+  const sight = partySight(combatants);
+  // An id no creature has and an id of one the party cannot perceive read the same, so neither tells the other apart.
+  if (named.some((id) => !combatants.some((c) => c.id === id) || absentFrom(sight, id))) {
+    throw new ActRefusal('There is nobody you can see there to aim at. Pick a target on the board.', 409);
+  }
+}
+
+/** The line a walk stopped by a creature the party cannot perceive leaves: nothing about it but that it is there. */
+function somethingInTheWay(db: Db, campaignId: number, moverId: number): CombatLogEntry {
+  return logCombat(db, activeEncounter(db, campaignId)!, { actor_id: moverId, kind: 'move_blocked', text: 'Something is in the way.' });
 }
 
 function reply(

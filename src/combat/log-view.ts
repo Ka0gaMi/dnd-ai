@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { getSettings } from '../core/settings.js';
 import type { Db } from '../db/connection.js';
 import { maskItemKeys } from './homebrew.js';
+import { playerLines } from './player-view.js';
 import type { CombatLogEntry } from './state.js';
 
 /** Payload keys, at any depth, that hold the AC or DC a roll was made against. */
@@ -188,7 +189,7 @@ export function logFor(db: Db, campaignId: number, entries: CombatLogEntry[], fo
   if (!forPlayer) return entries;
   const dcShown = getSettings(db, campaignId).dc_disclosure === 'shown';
   const salt = playerKeySalt(db, campaignId);
-  return entries.map((entry) => maskItemKeys(playerLogEntry(entry, dcShown), salt));
+  return playerLines(db, entries.map((entry) => maskItemKeys(playerLogEntry(entry, dcShown), salt)));
 }
 
 /**
