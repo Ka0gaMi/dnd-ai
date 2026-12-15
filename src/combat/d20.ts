@@ -25,7 +25,9 @@ import { hasLineOfSight } from './grid.js';
 import { sheetAbilityMod, sheetSaveBonus, sheetSkillBonus, type CombatSheet } from './sheet.js';
 import { boostsFor, type ClauseCtx, type RollBoost } from './homebrew.js';
 import { playerNotes } from './log-view.js';
+import { partySight, playerName } from './player-view.js';
 import {
+  activeCombatant,
   encounterMap,
   getCombatant,
   listCombatants,
@@ -71,7 +73,14 @@ export interface D20Context {
   once_bonus_effects?: number[];
   /** Each Advantage and Disadvantage counted in `advantage_sources`, with the note that names it. */
   named_sources: Array<{ advantage: 'advantage' | 'disadvantage'; note: string }>;
+  /** The notes as the player may read them: no unseen creature named, nothing told of an unseen target. */
+  player_notes: string[];
+  /** The named sources as the player may read them, by the same rule. */
+  player_named: Array<{ advantage: 'advantage' | 'disadvantage'; note: string }>;
 }
+
+/** A roll source with the words the player's copy reads for it, or null where the player is told nothing of it. */
+export type D20Source = RollSource & { player_note?: string | null };
 
 interface D20Ask {
   kind: 'attack' | 'save' | 'check';
@@ -93,9 +102,11 @@ interface D20Ask {
   initiative?: boolean;
   advantage?: Advantage;
   /** Sources only the caller knows: long range, a DM ruling, a homebrew clause. */
-  extra?: RollSource[];
+  extra?: D20Source[];
   /** Read the Advantage state only: nothing a source costs is paid. */
   dry?: boolean;
+  /** The target's own side is left out: its conditions, its Dodge and its defences neither count nor show. */
+  target_hidden?: boolean;
 }
 
 /** Frightened only bites while the creature that caused it is in sight. */
@@ -224,11 +235,23 @@ export function d20Context(db: Db, encounter: EncounterRow, roller: Combatant, a
       ? [{ advantage: ask.advantage, note: `${ask.advantage} passed on the call` }]
       : [];
   const notes: string[] = [];
+  // What the player reads: the party's sight names nobody it cannot perceive and tells nothing of an unseen target.
+  const sight = partySight(listCombatants(db, encounter.id));
+  const shown = (c: { id: number; name: string }, midSentence = false): string => playerName(sight, c, midSentence);
+  const playerNamed: D20Context['player_named'] = named.map((one) => ({ ...one }));
+  const playerSaid: string[] = [];
   let autoFail: string | null = null;
-  const add = (advantage: Advantage, note: string): void => {
+  const add = (advantage: Advantage, note: string, playerNote: string | null = note): void => {
     sources.push(advantage);
     if (advantage !== 'none') named.push({ advantage, note });
     notes.push(note);
+    if (playerNote === null) return;
+    if (advantage !== 'none') playerNamed.push({ advantage, note: playerNote });
+    playerSaid.push(playerNote);
+  };
+  const say = (note: string, playerNote: string | null = note): void => {
+    notes.push(note);
+    if (playerNote !== null) playerSaid.push(playerNote);
   };
   // What an automatic homebrew clause costs, paid here because this is where its source is read. Only
   // the roller's own features carry a spend; nothing in the registry charges a use to somebody else.
@@ -236,7 +259,7 @@ export function d20Context(db: Db, encounter: EncounterRow, roller: Combatant, a
   let bonus = 0;
   const bonusSources: RollSource[] = [];
   for (const extra of ask.extra ?? []) {
-    add(extra.advantage, extra.note);
+    add(extra.advantage, extra.note, extra.player_note === undefined ? extra.note : extra.player_note);
     bonus += extra.bonus ?? 0;
     if (extra.bonus) bonusSources.push(extra);
     if (extra.spend) paid.push(extra);
@@ -246,37 +269,45 @@ export function d20Context(db: Db, encounter: EncounterRow, roller: Combatant, a
     const rule = conditionRule(condition);
     if (!rule) continue;
     if (rule.while_source_seen && !frightenedApplies(db, encounter, roller)) continue;
-    if (ask.kind === 'attack' && rule.attack_disadvantage) add('disadvantage', `${roller.name} is ${condition}`);
+    const self = `${shown(roller)} is ${condition}`;
+    if (ask.kind === 'attack' && rule.attack_disadvantage) add('disadvantage', `${roller.name} is ${condition}`, self);
     if (ask.kind === 'attack' && rule.attack_disadvantage_except_grappler && roller.flags.grappled_by !== ask.target?.id) {
-      add('disadvantage', `${roller.name} is ${condition} and this is not its grappler`);
+      add('disadvantage', `${roller.name} is ${condition} and this is not its grappler`, `${self} and this is not its grappler`);
     }
-    if (ask.kind === 'attack' && rule.attack_advantage) add('advantage', `${roller.name} is ${condition}`);
-    if (ask.kind === 'check' && rule.check_disadvantage) add('disadvantage', `${roller.name} is ${condition}`);
-    if (ask.initiative && rule.initiative_advantage) add('advantage', `${roller.name} is ${condition}`);
-    if (ask.initiative && rule.initiative_disadvantage) add('disadvantage', `${roller.name} is ${condition}`);
+    if (ask.kind === 'attack' && rule.attack_advantage) add('advantage', `${roller.name} is ${condition}`, self);
+    if (ask.kind === 'check' && rule.check_disadvantage) add('disadvantage', `${roller.name} is ${condition}`, self);
+    if (ask.initiative && rule.initiative_advantage) add('advantage', `${roller.name} is ${condition}`, self);
+    if (ask.initiative && rule.initiative_disadvantage) add('disadvantage', `${roller.name} is ${condition}`, self);
     if (ask.kind === 'save' && ask.ability) {
       if (rule.auto_fail_saves?.includes(ask.ability)) autoFail = `${roller.name} is ${condition}`;
-      if (rule.save_disadvantage?.includes(ask.ability)) add('disadvantage', `${roller.name} is ${condition}`);
+      if (rule.save_disadvantage?.includes(ask.ability)) add('disadvantage', `${roller.name} is ${condition}`, self);
     }
   }
   const target = ask.target;
-  if (ask.kind === 'attack' && target) {
+  // A target the party cannot perceive: its side still moves the real roll, but the player is told none of it.
+  const targetUnseen = !!target && sight.unseen.has(target.id);
+  const told = (note: string, condition?: string): string | null =>
+    !targetUnseen ? note : condition === 'invisible' ? 'the target cannot be seen' : null;
+  if (ask.kind === 'attack' && target && !ask.target_hidden) {
     for (const condition of target.conditions) {
       const rule = conditionRule(condition);
       if (!rule) continue;
-      if (rule.attacked_advantage) add('advantage', `${target.name} is ${condition}`);
-      if (rule.attacked_disadvantage) add('disadvantage', `${target.name} is ${condition}`);
+      if (rule.attacked_advantage) add('advantage', `${target.name} is ${condition}`, told(`${target.name} is ${condition}`, condition));
+      if (rule.attacked_disadvantage) add('disadvantage', `${target.name} is ${condition}`, told(`${target.name} is ${condition}`, condition));
       if (rule.attacked_advantage_within_5ft) {
         const close = (ask.distance_ft ?? 0) <= 5;
-        add(close ? 'advantage' : 'disadvantage', `${target.name} is ${condition}${close ? '' : ' and further than 5 ft'}`);
+        const note = `${target.name} is ${condition}${close ? '' : ' and further than 5 ft'}`;
+        add(close ? 'advantage' : 'disadvantage', note, told(note, condition));
       }
     }
     // Dodge is lost the moment the dodger is incapacitated or pinned at speed 0.
     if (target.flags.dodging && !isIncapacitated(target.conditions) && speedZeroBy(target.conditions).length === 0) {
-      add('disadvantage', `${target.name} is dodging`);
+      add('disadvantage', `${target.name} is dodging`, told(`${target.name} is dodging`));
     }
     // Stunning Strike saved against: the next attack roll against it has Advantage, spent by spendSapVex.
-    if (target.flags.stunning_strike_saved?.advantage) add('advantage', `${target.name} shrugged off a Stunning Strike`);
+    if (target.flags.stunning_strike_saved?.advantage) {
+      add('advantage', `${target.name} shrugged off a Stunning Strike`, told(`${target.name} shrugged off a Stunning Strike`));
+    }
   }
   if (
     ask.kind === 'save' &&
@@ -285,30 +316,30 @@ export function d20Context(db: Db, encounter: EncounterRow, roller: Combatant, a
     !isIncapacitated(roller.conditions) &&
     speedZeroBy(roller.conditions).length === 0
   ) {
-    add('advantage', `${roller.name} is dodging`);
+    add('advantage', `${roller.name} is dodging`, `${shown(roller)} is dodging`);
   }
 
   // Staggering Blow: Disadvantage on the next saving throw the creature makes, spent where it is rolled.
-  if (ask.kind === 'save' && roller.flags.staggered) add('disadvantage', `${roller.name} was staggered`);
+  if (ask.kind === 'save' && roller.flags.staggered) add('disadvantage', `${roller.name} was staggered`, `${shown(roller)} was staggered`);
 
   const help = roller.flags.helped_by;
   if (help && (ask.kind === 'check' || (ask.kind === 'attack' && (help.against_id === undefined || help.against_id === target?.id)))) {
-    add('advantage', `${help.name} is helping`);
+    add('advantage', `${help.name} is helping`, `${shown(help)} is helping`);
   }
   // The mastery properties that ride on the next attack roll: Sap on the one who was hit, Vex on the hitter.
-  if (ask.kind === 'attack' && roller.flags.sapped_by) add('disadvantage', `${roller.name} was sapped`);
+  if (ask.kind === 'attack' && roller.flags.sapped_by) add('disadvantage', `${roller.name} was sapped`, `${shown(roller)} was sapped`);
   if (ask.kind === 'attack' && target && roller.flags.vex_against?.target_id === target.id) {
-    add('advantage', `${roller.name} vexed ${target.name} with its last hit`);
+    add('advantage', `${roller.name} vexed ${target.name} with its last hit`, `${shown(roller)} vexed ${shown(target, true)} with its last hit`);
   }
 
   const sheet = sheetOf(db, roller);
   let penalty = 0;
   if (sheet && sheet.exhaustion > 0) {
     penalty = exhaustionPenalty(sheet.exhaustion);
-    notes.push(`exhaustion ${sheet.exhaustion} (${penalty} to the roll)`);
+    say(`exhaustion ${sheet.exhaustion} (${penalty} to the roll)`);
   }
   if (sheet?.armor_penalty.penalty && (ask.kind === 'attack' || ask.str_or_dex)) {
-    add('disadvantage', `${roller.name} is ${sheet.armor_penalty.reason}`);
+    add('disadvantage', `${roller.name} is ${sheet.armor_penalty.reason}`, `${shown(roller)} is ${sheet.armor_penalty.reason}`);
   }
   // The class features of whoever is rolling: Danger Sense, Rage, Feral Instinct, Remarkable Athlete.
   if (sheet) {
@@ -344,18 +375,21 @@ export function d20Context(db: Db, encounter: EncounterRow, roller: Combatant, a
     spendFeatureCost(db, encounter, roller, sheet, source.spend!, source.feature ?? source.note);
   }
   const { dice, notes: diceNotes, onceIds } = bonusDice(db, encounter, roller, ask);
-  notes.push(...diceNotes);
+  for (const note of diceNotes) say(note);
   const rerollOnes = sheet ? naturalOneReroll(sheet, ask.kind) : null;
   const onceField = onceIds.length > 0 ? { once_bonus_effects: onceIds } : {};
   // Elusive: nothing gives an attack roll Advantage against this Rogue unless they are Incapacitated.
-  const targetSheet = ask.kind === 'attack' && target ? sheetOf(db, target) : null;
+  const targetSheet = ask.kind === 'attack' && target && !ask.target_hidden ? sheetOf(db, target) : null;
   if (targetSheet && deniesAdvantage(targetSheet, target!) && sources.includes('advantage')) {
-    notes.push(`${target!.name} is Elusive: no attack roll against them has Advantage`);
+    const elusive = `${target!.name} is Elusive: no attack roll against them has Advantage`;
+    say(elusive, told(elusive));
     const limited = sources.filter((source) => source !== 'advantage');
     return {
       advantage: netAdvantage(limited),
       advantage_sources: limited,
       named_sources: named.filter((source) => source.advantage !== 'advantage'),
+      player_notes: playerSaid,
+      player_named: playerNamed.filter((source) => source.advantage !== 'advantage'),
       penalty,
       bonus,
       hidden_bonus: hiddenBonus,
@@ -371,6 +405,8 @@ export function d20Context(db: Db, encounter: EncounterRow, roller: Combatant, a
     advantage: netAdvantage(sources),
     advantage_sources: sources,
     named_sources: named,
+    player_notes: playerSaid,
+    player_named: playerNamed,
     penalty,
     bonus,
     hidden_bonus: hiddenBonus,
@@ -609,7 +645,7 @@ export async function applyD20Stance(
     dice?: string;
     /** The part of bonus unidentified gear adds, kept off the reroll's card. */
     hidden_bonus?: number;
-    /** The target is unseen to the party, so the reroll's card names no target AC. */
+    /** The AC or DC is an unseen creature's, so the reroll's card and row name none. */
     unseen_target?: boolean;
   },
 ): Promise<{ total: number; natural: number | null; notes: string[] } | null> {
@@ -659,7 +695,7 @@ export async function applyD20Stance(
     );
     // An attack's AC may carry the target's unidentified gear, so a rerolled attack's row names none.
     noteRoll(db, encounter, roller, kind, `${stance.feature}: ${ask.purpose} rerolled`, again, {
-      dc: kind === 'attack' ? null : ask.dc,
+      dc: kind === 'attack' || ask.unseen_target ? null : ask.dc,
       ...(ask.hidden_bonus ? { hidden_bonus: ask.hidden_bonus } : {}),
     });
     total = again.total;
@@ -689,6 +725,20 @@ function indomitableMight(db: Db, roller: Combatant, ability: Ability, total: nu
   return { total: score, note: `Indomitable Might: ${total} counts as ${score}, your Strength score` };
 }
 
+/**
+ * Whether the party may read a save's or check's DC: not when the creature it comes from is one the party cannot
+ * perceive. The source is the one the caller names; with none, a save's is the creature whose turn it is and a check's none.
+ */
+function dcShown(db: Db, encounter: EncounterRow, roller: Combatant, sourceId: number | 'turn' | undefined): boolean {
+  if (sourceId === undefined) return true;
+  const combatants = listCombatants(db, encounter.id);
+  const sight = partySight(combatants);
+  if (sight.unseen.size === 0) return true;
+  const turn = (db.prepare('SELECT turn_index FROM encounter WHERE id = ?').get(encounter.id) as { turn_index: number } | undefined)?.turn_index;
+  const source = sourceId !== 'turn' ? sourceId : turn === undefined ? undefined : activeCombatant(combatants, turn)?.id;
+  return source === undefined || source === roller.id || !sight.unseen.has(source);
+}
+
 export async function rollSave(
   db: Db,
   encounter: EncounterRow,
@@ -703,6 +753,8 @@ export async function rollSave(
     concentration?: boolean;
     /** The conditions the save is made to avoid or to end, for Brave and its kin. */
     against?: string[];
+    /** The creature the save is made against, when it is not the one whose turn it is. */
+    source_id?: number;
   } = {},
 ): Promise<SaveResult> {
   const ctx = d20Context(db, encounter, combatant, {
@@ -736,6 +788,7 @@ export async function rollSave(
     };
   }
   const saveSheet = sheetOf(db, combatant);
+  const shown = dcShown(db, encounter, combatant, options.source_id ?? 'turn');
   const saveBoostCtx: Omit<ClauseCtx, 'sheet'> = { kind: 'save', save: ability, ability };
   const saveBoosts = saveSheet ? boostsFor(saveSheet, saveSheet.features, saveBoostCtx) : [];
   const pre =
@@ -745,7 +798,7 @@ export async function rollSave(
       expr: `1d20${signed(bonus)}${ctx.dice}`,
       purpose: `Saving throw: ${ability.toUpperCase()}`,
       roll_type: 'save',
-      dc,
+      ...(shown ? { dc } : {}),
       advantage: ctx.advantage,
       advantage_sources: ctx.advantage_sources,
       ...(saveBoosts.length ? { boosts_available: saveBoosts } : {}),
@@ -769,7 +822,7 @@ export async function rollSave(
     },
     pre,
   );
-  noteRoll(db, encounter, combatant, 'save', `${ability.toUpperCase()} save`, rolled, { dc, hidden_bonus: ctx.hidden_bonus });
+  noteRoll(db, encounter, combatant, 'save', `${ability.toUpperCase()} save`, rolled, { dc: shown ? dc : null, hidden_bonus: ctx.hidden_bonus });
   consumeBonusEffects(db, encounter, ctx.once_bonus_effects);
   // A 1d10 the warlock declared before the roll: it is added here and the declaration is spent.
   const luck = darkOnesLuck(db, encounter, combatant, 'save');
@@ -799,6 +852,7 @@ export async function rollSave(
       purpose: `${ability.toUpperCase()} save`,
       dice: ctx.dice,
       ...(ctx.hidden_bonus ? { hidden_bonus: ctx.hidden_bonus } : {}),
+      ...(shown ? {} : { unseen_target: true }),
     });
     if (stance) {
       total = stance.total;
@@ -829,9 +883,19 @@ export async function rollCheck(
   db: Db,
   encounter: EncounterRow,
   combatant: Combatant,
-  input: { ability: Ability; skill?: string; dc: number; purpose: string; tool: string; roll?: PreRoll },
+  input: {
+    ability: Ability;
+    skill?: string;
+    dc: number;
+    purpose: string;
+    tool: string;
+    roll?: PreRoll;
+    /** The creature whose number the DC is, such as a grappler's escape DC; a fixed DC names none. */
+    dc_from?: number;
+  },
 ): Promise<{ total: number; natural: number | null; bonus: number; success: boolean; advantage: Advantage; notes: string[] }> {
   const sheet = sheetOf(db, combatant);
+  const shown = dcShown(db, encounter, combatant, input.dc_from);
   const statSkill = combatant.stat_block?.skills[input.skill ?? ''];
   const proficient = input.skill !== undefined && sheet?.skills[input.skill]?.proficient === true;
   // Jack of All Trades and its like: a flat bonus a feature puts on the check itself. Read before the
@@ -881,7 +945,7 @@ export async function rollCheck(
       expr: `1d20${signed(bonus)}${ctx.dice}`,
       purpose: input.purpose,
       roll_type: 'check',
-      dc: input.dc,
+      ...(shown ? { dc: input.dc } : {}),
       advantage: ctx.advantage,
       advantage_sources: ctx.advantage_sources,
     }));
@@ -898,7 +962,7 @@ export async function rollCheck(
     pre,
   );
   // A foe's Stealth check is made out of the party's sight, so its row is hidden from them.
-  noteRoll(db, encounter, combatant, 'check', input.purpose, rolled, { dc: input.dc, stealth: input.skill === 'stealth' });
+  noteRoll(db, encounter, combatant, 'check', input.purpose, rolled, { dc: shown ? input.dc : null, stealth: input.skill === 'stealth' });
   consumeBonusEffects(db, encounter, ctx.once_bonus_effects);
   // Reliable Talent: a d20 of 9 or lower counts as a 10 on a check the Rogue is proficient in.
   const talented = sheet !== null && hasReliableTalent(sheet) && proficient && rolled.natural !== null && rolled.natural < 10;
@@ -928,6 +992,7 @@ export async function rollCheck(
       tool: input.tool,
       purpose: input.purpose,
       dice: ctx.dice,
+      ...(shown ? {} : { unseen_target: true }),
     });
     if (stance) {
       total = stance.total;

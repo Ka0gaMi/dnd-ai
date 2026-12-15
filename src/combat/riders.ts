@@ -827,7 +827,7 @@ export function cuttingWords(
   encounter: EncounterRow,
   attacker: Combatant,
   combatants: Combatant[],
-): { amount: number; note: string; log: CombatLogEntry[] } | null {
+): { amount: number; note: string; bard: Combatant; log: CombatLogEntry[] } | null {
   const bard = combatants.find(
     (c) =>
       c.flags.cutting_words_ready !== undefined &&
@@ -845,6 +845,7 @@ export function cuttingWords(
   return {
     amount: rolled.total,
     note: `Cutting Words from ${bard.name}: -${rolled.total}`,
+    bard,
     log: [
       logCombat(db, encounter, {
         actor_id: bard.id,

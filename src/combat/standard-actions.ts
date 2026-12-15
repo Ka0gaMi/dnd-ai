@@ -419,6 +419,7 @@ export async function standardAction(
       const athletics = await rollCheck(db, encounter, actor, {
         ...better,
         dc,
+        dc_from: grappler.id,
         purpose: `Escape ${grappler.name}'s grapple: ${better.skill}`,
         tool: 'use_action',
       });

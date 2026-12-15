@@ -1,12 +1,14 @@
-// Nine review fixes for hidden creatures: reaction cards, refusals, roll ACs, tactics, paused walks, turn
-// indexes, uneven number masking, combatant-id keys and the promise that nothing changes with nothing unseen.
+// Review fixes for hidden creatures: reaction cards, refusals, roll ACs, tactics, paused walks, turn indexes, id keys,
+// lines rebuilt from their fields, unconfusable names, the marker preview, save DCs and nothing changed with nothing unseen.
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { act as windowAct, sweepDone } from '../src/combat/act.js';
-import { advanceTurn, startEncounter } from '../src/combat/engine.js';
+import { logFor } from '../src/combat/log-view.js';
+import { addCombatant } from '../src/combat/encounter.js';
+import { advanceTurn, attack as engineAttack, startEncounter, useAction } from '../src/combat/engine.js';
 import type { BattleMap } from '../src/combat/map.js';
 import {
   partySight,
@@ -16,6 +18,7 @@ import {
   playerPurpose,
   playerReaction,
   sightNow,
+  unseenWords,
 } from '../src/combat/player-view.js';
 import {
   createPendingReaction,
@@ -35,6 +38,7 @@ import {
   logCombat,
   type BattleState,
   type Combatant,
+  type CombatLogEntry,
   type EncounterRow,
 } from '../src/combat/state.js';
 import { bus, type GameEvent } from '../src/core/bus.js';
@@ -656,7 +660,7 @@ describe('item 4: tactics from a marker', () => {
 // --- Item 5: a walk paused earlier says nothing about anything in the way ---------------------------------------
 
 describe('item 5: a walk paused for a seen foe before an unseen one', () => {
-  it('keeps the pause, writes no move_blocked line, and does not set reached_target false for being blocked', async () => {
+  async function pausedWalk(hp: number) {
     dice(0.99, 0.99, 0.99, 0.99);
     const f = await openFight({ companion: true, enemies: [{ creature: 'Goblin Warrior', count: 2 }] });
     toughen(f.companion);
@@ -668,14 +672,30 @@ describe('item 5: a walk paused for a seen foe before an unseen one', () => {
     plant(hidden);
     unseen(hidden, 'table');
     order(f, [f.pc, f.goblin, hidden, f.companion]);
-    db.prepare('UPDATE combatant SET hp_max = 300, hp_current = 1, ac = -100 WHERE id = ?').run(f.pc);
-    db.prepare('UPDATE character SET hp_max = 300, hp_current = 1 WHERE id = (SELECT character_id FROM combatant WHERE id = ?)').run(f.pc);
+    db.prepare('UPDATE combatant SET hp_max = 300, hp_current = ?, ac = -100 WHERE id = ?').run(hp, f.pc);
+    db.prepare('UPDATE character SET hp_max = 300, hp_current = ? WHERE id = (SELECT character_id FROM combatant WHERE id = ?)').run(hp, f.pc);
     const reply = await call('POST', `/api/campaigns/${f.campaignId}/combat/act`, { kind: 'move', actor_id: f.pc, to: { x: 3, y: 9 } });
     expect(reply.status).toBe(200);
-    const move = (reply.json as { move?: { paused?: unknown; reached_target: boolean } }).move!;
-    expect(move.paused).toBeDefined();
-    const lines = (reply.json as { log: Array<{ kind: string }> }).log;
-    expect(lines.some((e) => e.kind === 'move_blocked')).toBe(false);
+    const body = reply.json as { log: Array<{ kind: string; text: string }>; move: { paused?: unknown; reached_target: boolean; position: { x: number; y: number } } };
+    return { f, body };
+  }
+
+  it('a party member who survives the strike walks on to the last free cell, and only there is something in the way', async () => {
+    const { f, body } = await pausedWalk(300);
+    // The seen goblin's opportunity attack paused the walk and was made.
+    expect(body.log.some((e) => e.kind === 'attack' && e.text.includes('opportunity attack'))).toBe(true);
+    expect(body.move.paused).toBeUndefined();
+    expect(body.move.position).toEqual({ x: 3, y: 7 });
+    expect(body.move.reached_target).toBe(false);
+    expect(body.log.filter((e) => e.kind === 'move_blocked').map((e) => e.text)).toEqual(['Something is in the way.']);
+    expect(combatLog(db, f.encounterId).filter((e) => e.kind === 'move_blocked')).toHaveLength(1);
+  });
+
+  it('a party member the strike drops says nothing of anything in the way', async () => {
+    const { f, body } = await pausedWalk(1);
+    expect(getCombatant(db, f.encounterId, f.pc).hp_current).toBe(0);
+    expect(body.move.paused).toBeDefined();
+    expect(body.log.some((e) => e.kind === 'move_blocked')).toBe(false);
     expect(combatLog(db, f.encounterId).some((e) => e.kind === 'move_blocked')).toBe(false);
   });
 });
@@ -702,24 +722,24 @@ describe('item 6: a turn_start line written while something was unseen', () => {
     const body = reply.json as { log: Array<{ kind: string; actor_id: number | null; payload: Record<string, unknown> }>; state: BattleState };
     const line = body.log.find((e) => e.kind === 'turn_start' && e.actor_id === f.companion)!;
     expect(line).toBeDefined();
-    const stateIndex = body.state.turn_index;
-    if ('turn_index' in line.payload) expect(line.payload.turn_index).toBe(stateIndex);
-    else expect(line.payload).not.toHaveProperty('turn_index');
+    // The stored line keeps the engine's index, which counts the unseen goblin; no player copy carries it.
+    const stored = combatLog(db, f.encounterId).filter((e) => e.kind === 'turn_start' && e.actor_id === f.companion).at(-1)!;
+    expect((stored.payload as { turn_index?: number }).turn_index).toBe(2);
+    expect(body.state.turn_index).toBe(1);
+    expect(line.payload).not.toHaveProperty('turn_index');
     const event = eventMessages(socket.seen).find((m) => m.event?.kind === 'combat')!;
     expect(event).toBeDefined();
     const eventLine = (event.event!.payload.log as Array<{ kind: string; actor_id: number | null; payload: Record<string, unknown> }>).find(
       (e) => e.kind === 'turn_start' && e.actor_id === f.companion,
     )!;
     expect(eventLine).toBeDefined();
-    if ('turn_index' in eventLine.payload) expect(eventLine.payload.turn_index).toBe(stateIndex);
-    else expect(eventLine.payload).not.toHaveProperty('turn_index');
+    expect(eventLine.payload).not.toHaveProperty('turn_index');
     const route = await call('GET', `/api/campaigns/${f.campaignId}/combat-log`);
     const routeLine = (route.json as Array<{ kind: string; actor_id: number | null; payload: Record<string, unknown> }>)
       .filter((e) => e.kind === 'turn_start' && e.actor_id === f.companion)
       .at(-1)!;
     expect(routeLine).toBeDefined();
-    if ('turn_index' in routeLine.payload) expect(routeLine.payload.turn_index).toBe(stateIndex);
-    else expect(routeLine.payload).not.toHaveProperty('turn_index');
+    expect(routeLine.payload).not.toHaveProperty('turn_index');
   });
 });
 
@@ -780,7 +800,7 @@ describe('item 7: every line aimed at an unseen target hides its numbers and sta
     expect(reply.status).toBe(200);
     const lines = (reply.json as { log: Array<{ kind: string; text: string; payload: Record<string, unknown> }> }).log;
     const allText = lines.map((e) => e.text).join('\n');
-    expect(allText).not.toMatch(/\b(?:dead|dies|drops|falls|kills?|unconscious)\b/i);
+    expect(allText).not.toMatch(/\b(?:dead|dies|died|drops?|dropped|down|downed|falls?|fell|kills?|killed|slain|slays?|unconscious|dying|stable|0 HP)\b/i);
     for (const line of lines) {
       const p = JSON.stringify(line.payload);
       for (const key of ['applied', 'dead', 'downed']) expect(p).not.toContain(key);
@@ -874,7 +894,7 @@ describe('item 8: only combatant-id keys are treated as references', () => {
     const entry = logCombat(db, encounterRow(f), {
       actor_id: f.pc,
       target_id: f.goblin,
-      kind: 'note',
+      kind: 'feature_note',
       text: 'Borg studies the field.',
       payload: {
         call_id: f.goblin,
@@ -933,6 +953,7 @@ describe('item 9: a whole window fight with nothing unseen changes nothing', () 
     dice(0.99, 0.99, 0.99, 0.99, 0.99, 0.99);
     // Every event the fight publishes is returned by playerEvent as the very same object.
     const events: GameEvent[] = [];
+    const changed: GameEvent[] = [];
     let unsubscribe = (): void => undefined;
     const f = await openFight({
       pc: ROGUE,
@@ -941,8 +962,7 @@ describe('item 9: a whole window fight with nothing unseen changes nothing', () 
       before: (campaignId) => {
         unsubscribe = bus.subscribe((event) => {
           if (event.campaign_id !== campaignId) return;
-          const same = playerEvent(db, event);
-          expect(same).toBe(event);
+          if (playerEvent(db, event) !== event) changed.push(event);
           events.push(event);
         });
       },
@@ -997,13 +1017,16 @@ describe('item 9: a whole window fight with nothing unseen changes nothing', () 
     }
     expect(card).toBeDefined();
     expect(playerReaction(db, card!)).toEqual(card!);
-    const guessed = getPendingReaction(db, card!.id);
-    expect(guessed).toBeDefined();
+    // The route's card is the stored card, field for field.
+    const stored = getPendingReaction(db, card!.id);
+    expect(stored).toBeDefined();
+    expect(card).toEqual(JSON.parse(JSON.stringify(stored)));
     const answered = await call('POST', `/api/reactions/${card!.id}/answer`, { choice: card!.options[0]!.id });
     expect(answered.status).toBe(200);
     await sweepDone(f.campaignId);
 
     unsubscribe();
+    expect(changed).toEqual([]);
     expect(events.length).toBeGreaterThan(0);
     expect(events.some((e) => e.kind === 'pending_roll')).toBe(true);
     expect(events.some((e) => e.kind === 'pending_reaction')).toBe(true);
@@ -1022,68 +1045,6 @@ describe('item 9: a whole window fight with nothing unseen changes nothing', () 
     // The snapshot also carries no unseen field and the fight is still the same shape.
     const snapshot = campaignSnapshot(db, f.campaignId, { forPlayer: true });
     expect(JSON.stringify(snapshot)).not.toContain('party_unseen');
-  });
-});
-
-// --- A: targetWords must not leave stray tokens or empty brackets ------------------------------------------------
-
-describe('item A: targetWords keeps text clean and words whole', () => {
-  it('strips amounts, AC/DC, dice, coordinates, conditions and empty brackets without stray tokens', async () => {
-    const f = await openFight();
-    place(f.pc, 5, 5);
-    place(f.goblin, 6, 5);
-    order(f, [f.pc, f.goblin]);
-    plant(f.goblin);
-    unseen(f.goblin, 'table');
-    const texts = [
-      'Borg forces a save 14 on something unseen.',
-      'Borg forces a check 12 on something unseen.',
-      'A ward (CON save 14 vs DC 15) surrounds something unseen.',
-      'The blow strikes something unseen vs AC 13, vs DC 15, DC 15 and AC 13.',
-      'The blow grazes something unseen for 3 slashing damage (1d6+3: [4]+3 = 7).',
-      'Borg pushes something unseen to (6, 5) for 10 ft and regains 12 HP.',
-      'Something unseen is slowed: 10 ft off its speed.',
-      'Something unseen falls prone.',
-      'Something unseen drops dead.',
-      'A roll of 2d6 lands on something unseen  in  a  wide  gap .',
-      'Something unseen waits ( ) and [ ].',
-      '  Something unseen adds 5 to the total.  ',
-    ];
-    const entries = texts.map((text) =>
-      logCombat(db, encounterRow(f), { actor_id: f.pc, target_id: f.goblin, kind: 'note', text }),
-    );
-    const masked = playerLines(db, entries);
-    expect(masked).toHaveLength(texts.length);
-    for (const line of masked) {
-      expect(line.text).not.toContain('$');
-      expect(line.text).not.toMatch(/\d/);
-      expect(line.text).not.toMatch(/ {2,}/);
-      expect(line.text).not.toMatch(/\(\s*\)|\[\s*\]/);
-      expect(line.text).not.toMatch(/\s+[.,;:]/);
-      expect(line.text).not.toMatch(/^\s|\s$/);
-    }
-    const out = masked.map((line) => line.text);
-    expect(out[0]).toContain('save');
-    expect(out[0]).not.toContain('14');
-    expect(out[1]).toContain('check');
-    expect(out[1]).not.toContain('12');
-    expect(out[2]).not.toContain('CON');
-    expect(out[2]).not.toContain('vs DC');
-    expect(out[2]).not.toContain('(');
-    expect(out[3]).not.toContain('vs AC');
-    expect(out[3]).not.toContain('vs DC');
-    expect(out[3]).not.toMatch(/\b(?:AC|DC)\b/);
-    expect(out[4]).toContain('slashing damage');
-    expect(out[4]).not.toContain('1d6');
-    expect(out[4]).not.toContain('(');
-    expect(out[5]).not.toContain('(');
-    expect(out[5]).not.toContain(')');
-    expect(out[6]).not.toMatch(/slowed/i);
-    expect(out[7]).not.toMatch(/prone/i);
-    expect(out[8]).not.toMatch(/dead/i);
-    expect(out[9]).not.toMatch(/d6/i);
-    expect(out[10]).not.toMatch(/[()\[\]]/);
-    expect(out[11]).not.toContain('5');
   });
 });
 
@@ -1181,4 +1142,556 @@ describe('item B: an attack reroll against a marker hides its AC', () => {
     expect(rolls.text).toContain('23456');
     expect(reply.text).toContain('23456');
   });
+});
+
+// --- The second round: the player's words built from the party's sight ------------------------------------------
+
+/** The dice library reads Math.random as a 32-bit draw modulo the die's size: 19 reads 20 on a d20, 0 reads 1. */
+const NAT20 = 19.5 / 2 ** 32;
+const NAT1 = 0.5 / 2 ** 32;
+
+const MONK = hero('monk', 'Kai', 3, 'Warrior of the Open Hand', []);
+
+/** One stored line through the player's copy the routes make: its text, or null where the player reads nothing of it. */
+const shownText = (f: Fight, entry: CombatLogEntry): string | null => logFor(db, f.campaignId, [entry])[0]?.text ?? null;
+
+describe('round 2, item 2: a line about an unseen target is rebuilt from its fields', () => {
+  it('reads one fixed sentence per kind on real stored lines, and nothing of a consequence for the target', async () => {
+    const f = await openFight({ companion: true, enemies: [{ creature: 'Goblin Warrior', count: 2 }] });
+    toughen(f.pc);
+    toughen(f.companion);
+    const hidden = f.goblin;
+    plant(hidden);
+    toughen(f.goblins[1]!);
+    place(f.goblins[1]!, 18, 0);
+    const reset = (first = f.pc): void => {
+      unseen(hidden, 'table');
+      place(f.pc, 5, 5);
+      place(hidden, 6, 5);
+      place(f.companion, 6, 6);
+      order(f, first === f.pc ? [f.pc, hidden, f.goblins[1]!, f.companion] : [f.companion, f.pc, hidden, f.goblins[1]!]);
+    };
+    for (const [weapon, roll] of [
+      ['Greataxe', NAT20],
+      ['Greatsword', NAT1],
+      ['Warhammer', NAT20],
+      ['Mace', NAT20],
+      ['Club', NAT20],
+      ['Quarterstaff', NAT20],
+      ['Shortsword', NAT20],
+    ] as const) {
+      arm(f.campaignId, weapon);
+      master(f.campaignId, weapon);
+      reset();
+      dice(roll);
+      await engineAttack(db, { campaign_id: f.campaignId, attacker_id: f.pc, target_id: hidden, action_name: weapon });
+    }
+    // Shoves and grapples that land and one the target resists: the same sentence either way.
+    for (const [action, extra, save] of [
+      ['shove', {}, NAT1],
+      ['shove', { shove_prone: true }, NAT1],
+      ['grapple', {}, NAT1],
+      ['grapple', {}, NAT20],
+    ] as const) {
+      reset();
+      db.prepare('UPDATE effect SET active = 0 WHERE target_id = ?').run(hidden);
+      db.prepare(`UPDATE combatant SET conditions_json = '[]', flags_json = json_remove(COALESCE(flags_json, '{}'), '$.grappled_by') WHERE id = ?`).run(hidden);
+      dice(save);
+      await useAction(db, { campaign_id: f.campaignId, actor_id: f.pc, action_name: action, target_id: hidden, ...extra });
+    }
+    // A save spell, failed and made.
+    for (const save of [NAT1, NAT20]) {
+      reset(f.companion);
+      dice(save);
+      await useAction(db, { campaign_id: f.campaignId, actor_id: f.companion, action_name: 'Sacred Flame', spell: 'Sacred Flame', target_id: hidden });
+    }
+    // The killing blow.
+    reset();
+    arm(f.campaignId, 'Greataxe');
+    db.prepare('UPDATE combatant SET hp_current = 1 WHERE id = ?').run(hidden);
+    dice(NAT20);
+    await engineAttack(db, { campaign_id: f.campaignId, attacker_id: f.pc, target_id: hidden, action_name: 'Greataxe' });
+
+    // The Monk's Open Hand Technique: a save made and failed for Topple and Push, and Addle with none.
+    const m = await openFight({ pc: MONK });
+    toughen(m.pc);
+    plant(m.goblin);
+    for (const option of ['topple', 'push', 'addle'] as const) {
+      for (const save of [NAT1, NAT20]) {
+        unseen(m.goblin, 'table');
+        place(m.pc, 5, 5);
+        place(m.goblin, 6, 5);
+        order(m, [m.pc, m.goblin]);
+        db.prepare(`UPDATE combatant SET flags_json = json_set(COALESCE(flags_json, '{}'), '$.flurry_strikes', 2), bonus_used = 1 WHERE id = ?`).run(m.pc);
+        dice(NAT20, save);
+        await engineAttack(db, { campaign_id: m.campaignId, attacker_id: m.pc, target_id: m.goblin, action_name: 'Unarmed Strike', flurry: true, open_hand: option });
+      }
+    }
+
+    const lines = [
+      ...combatLog(db, f.encounterId).filter((e) => e.target_id === hidden),
+      ...combatLog(db, m.encounterId).filter((e) => e.target_id === m.goblin),
+    ];
+    const mastery = (e: CombatLogEntry): string => String((e.payload as { property?: string }).property);
+    const expected = (e: CombatLogEntry): string | null => {
+      const by = e.actor_id === f.companion ? 'Sella' : e.actor_id === m.pc ? 'Kai' : 'Borg';
+      const payload = e.payload as { action?: string; hit?: boolean; critical?: boolean; type?: string };
+      switch (e.kind) {
+        case 'attack':
+          return `${by} attacks something unseen with ${payload.action}: ${payload.critical ? 'critical hit' : payload.hit ? 'hit' : 'miss'}.`;
+        case 'damage':
+          return `Something unseen takes ${payload.type} damage.`;
+        case 'mastery':
+          return mastery(e) === 'Cleave'
+            ? 'Borg may cleave on into Sella: one more swing that spends no further attack.'
+            : `Borg uses ${mastery(e)} on something unseen.`;
+        case 'shove':
+          return 'Borg uses Shove on something unseen.';
+        case 'grapple':
+          return 'Borg uses Grapple on something unseen.';
+        case 'save':
+          return "Sella's Sacred Flame reaches something unseen.";
+        case 'feature_save':
+          return "Kai's Open Hand Technique reaches something unseen.";
+        case 'feature_note':
+          return 'Kai uses Open Hand Technique on something unseen.';
+        case 'effect_start':
+        case 'condition':
+        case 'kill':
+        case 'downed':
+        case 'effect_end':
+          return null;
+        default:
+          return `unexpected kind ${e.kind}`;
+      }
+    };
+    const kinds = new Set(lines.map((e) => e.kind));
+    for (const kind of ['attack', 'damage', 'mastery', 'shove', 'grapple', 'save', 'feature_save', 'feature_note', 'effect_start', 'kill']) {
+      expect(kinds.has(kind)).toBe(true);
+    }
+    expect(new Set(lines.filter((e) => e.kind === 'mastery').map(mastery))).toEqual(new Set(['Cleave', 'Graze', 'Push', 'Sap', 'Slow', 'Topple', 'Vex']));
+    // A made save and a failed one: the stored lines differ, the player's do not.
+    expect(new Set(lines.filter((e) => e.kind === 'feature_save').map((e) => e.text)).size).toBe(4);
+    expect(new Set(lines.filter((e) => e.kind === 'save').map((e) => e.text)).size).toBe(2);
+    expect(new Set(lines.filter((e) => e.kind === 'grapple').map((e) => e.text)).size).toBe(2);
+    const table = lines.map((e) => ({ kind: e.kind, player: shownText(e.actor_id === m.pc ? m : f, e) }));
+    expect(table).toEqual(lines.map((e) => ({ kind: e.kind, player: expected(e) })));
+    // Nothing the stored lines hold of the target survives in any copy of them.
+    const copies = JSON.stringify(lines.map((e) => logFor(db, e.actor_id === m.pc ? m.campaignId : f.campaignId, [e])));
+    // Without the copy the line carries for the player, the bare stored line still names nothing unseen.
+    expect(JSON.stringify(playerLines(db, lines))).not.toContain(PLANTED);
+    expect(copies).not.toContain(PLANTED);
+    for (const n of NUMBERS) expect(copies).not.toContain(n);
+    expect(copies).not.toMatch(/\b(?:prone|grappled|dead|drops|fails|shrugs|keeps its feet|resists|sapped|slowed|pushed|DC|ft)\b/i);
+  });
+
+  it('a seen target`s lines read exactly as the engine wrote them', async () => {
+    const f = await openFight({ companion: true, enemies: [{ creature: 'Goblin Warrior', count: 2 }] });
+    toughen(f.pc);
+    toughen(f.goblin);
+    place(f.pc, 5, 5);
+    place(f.goblin, 6, 5);
+    place(f.goblins[1]!, 18, 0);
+    plant(f.goblins[1]!);
+    unseen(f.goblins[1]!, 'table');
+    order(f, [f.pc, f.goblin, f.goblins[1]!, f.companion]);
+    arm(f.campaignId, 'Warhammer');
+    master(f.campaignId, 'Warhammer');
+    dice(NAT20);
+    await engineAttack(db, { campaign_id: f.campaignId, attacker_id: f.pc, target_id: f.goblin, action_name: 'Warhammer' });
+    const lines = combatLog(db, f.encounterId).filter((e) => e.target_id === f.goblin);
+    expect(lines.map((e) => e.kind)).toEqual(['attack', 'damage', 'mastery']);
+    expect(playerLines(db, lines).map((e) => e.text)).toEqual(lines.map((e) => e.text));
+  });
+});
+
+describe('round 2, item 1: a rushed shot names no creature the party cannot perceive', () => {
+  async function archer(how: 'table' | 'marker' | 'seen') {
+    const f = await openFight({ enemies: [{ creature: 'Goblin Warrior', count: 2 }] });
+    arm(f.campaignId, 'Shortbow');
+    toughen(f.pc);
+    toughen(f.goblins[1]!);
+    place(f.pc, 5, 5);
+    place(f.goblin, 5, 6);
+    place(f.goblins[1]!, 12, 5);
+    plant(f.goblin);
+    if (how === 'table') unseen(f.goblin, 'table');
+    if (how === 'marker') unseen(f.goblin, 'invisible');
+    order(f, [f.pc, f.goblin, f.goblins[1]!]);
+    const preview = await call('GET', `/api/campaigns/${f.campaignId}/combat/preview/attack?actor=${f.pc}&target=${f.goblins[1]}&action=Shortbow`);
+    dice(NAT20);
+    const shot = await call('POST', `/api/campaigns/${f.campaignId}/combat/act`, { kind: 'attack', actor_id: f.pc, target_id: f.goblins[1], action_name: 'Shortbow' });
+    return { f, preview, shot };
+  }
+
+  for (const how of ['table', 'marker'] as const) {
+    it(`${how}: the preview and the shot's reply say "Something unseen", the roll keeps its Disadvantage, the stored line its name`, async () => {
+      const { f, preview, shot } = await archer(how);
+      expect(preview.status).toBe(200);
+      const body = preview.json as { advantage: string; reasons: string[] };
+      expect(body.reasons).toEqual(['Something unseen is within 5 ft, so the shot is rushed']);
+      expect(body.advantage).toBe('disadvantage');
+      expect(preview.text).not.toContain(PLANTED);
+      expect(shot.status).toBe(200);
+      expect(shot.text).not.toContain(PLANTED);
+      const line = (shot.json as { log: CombatLogEntry[] }).log.find((e) => e.kind === 'attack')!;
+      expect(line.text).toContain('(Something unseen is within 5 ft, so the shot is rushed)');
+      expect((line.payload as { notes: string[] }).notes).toEqual(['Something unseen is within 5 ft, so the shot is rushed']);
+      expect((line.payload as { advantage: string }).advantage).toBe('disadvantage');
+      const stored = combatLog(db, f.encounterId).find((e) => e.kind === 'attack' && e.actor_id === f.pc)!;
+      expect(stored.text).toContain(`(${PLANTED} is within 5 ft, so the shot is rushed)`);
+    });
+  }
+
+  it('seen: the reason names it as before', async () => {
+    const { preview, shot } = await archer('seen');
+    expect((preview.json as { reasons: string[] }).reasons).toEqual([`${PLANTED} is within 5 ft, so the shot is rushed`]);
+    expect(shot.text).toContain(`(${PLANTED} is within 5 ft, so the shot is rushed)`);
+  });
+});
+
+describe('round 2, item 3: names are never confused', () => {
+  it('unseenWords leaves a seen name that holds an unseen one whole', () => {
+    expect(unseenWords('Wolf and Dire Wolf circle.', ['Wolf'], ['Dire Wolf'])).toBe('Something unseen and Dire Wolf circle.');
+    expect(unseenWords('Bandit Captain orders Bandit forward.', ['Bandit'], ['Bandit Captain'])).toBe('Bandit Captain orders something unseen forward.');
+    expect(unseenWords('Zorv pushes Borg 10 ft back.', ['Zorv'], ['Borg'])).toBe('Something unseen pushes Borg 10 ft back.');
+  });
+
+  it('numbers creatures of one name across entries and creatures added later, and renames nobody unique', async () => {
+    const one = await openFight({ enemies: [{ creature: 'Goblin Warrior' }, { creature: 'Goblin Warrior', count: 2 }, { creature: 'Wolf' }] });
+    expect(listCombatants(db, one.encounterId).filter((c) => c.team === 'enemy').map((c) => c.name).sort()).toEqual(
+      ['Goblin Warrior 1', 'Goblin Warrior 2', 'Goblin Warrior 3', 'Wolf'].sort(),
+    );
+    await addCombatant(db, { campaign_id: one.campaignId, creature: 'Wolf' });
+    await addCombatant(db, { campaign_id: one.campaignId, creature: 'Goblin Warrior' });
+    await addCombatant(db, { campaign_id: one.campaignId, creature: 'Dire Wolf' });
+    expect(listCombatants(db, one.encounterId).filter((c) => c.team === 'enemy').map((c) => c.name).sort()).toEqual(
+      ['Dire Wolf', 'Goblin Warrior 1', 'Goblin Warrior 2', 'Goblin Warrior 3', 'Goblin Warrior 4', 'Wolf', 'Wolf 2'].sort(),
+    );
+    const single = await openFight({ enemies: [{ creature: 'Goblin Warrior', count: 2 }, { creature: 'Bandit' }] });
+    expect(listCombatants(db, single.encounterId).filter((c) => c.team === 'enemy').map((c) => c.name).sort()).toEqual(
+      ['Bandit', 'Goblin Warrior 1', 'Goblin Warrior 2'].sort(),
+    );
+  });
+
+  it('a seen creature of the same kind as an unseen one acts under its own name and id', async () => {
+    const f = await openFight({ enemies: [{ creature: 'Goblin Warrior' }, { creature: 'Goblin Warrior' }] });
+    toughen(f.pc);
+    const hiddenOne = listCombatants(db, f.encounterId).find((c) => c.name === 'Goblin Warrior 1')!.id;
+    const seenOne = listCombatants(db, f.encounterId).find((c) => c.name === 'Goblin Warrior 2')!.id;
+    unseen(hiddenOne, 'table');
+    place(f.pc, 5, 5);
+    place(seenOne, 6, 5);
+    db.prepare('UPDATE combatant SET ac = 1 WHERE id = ?').run(f.pc);
+    order(f, [seenOne, f.pc, hiddenOne]);
+    dice(NAT20);
+    await engineAttack(db, { campaign_id: f.campaignId, attacker_id: seenOne, target_id: f.pc, action_name: 'Scimitar' });
+    const stored = combatLog(db, f.encounterId).find((e) => e.kind === 'attack' && e.actor_id === seenOne)!;
+    const [shown] = playerLines(db, [stored]);
+    expect(shown!.actor_id).toBe(seenOne);
+    expect(shown!.text).toBe(stored.text);
+    expect(shown!.text.startsWith('Goblin Warrior 2 attacks Borg')).toBe(true);
+  });
+
+  for (const [hiddenKind, seenKind] of [
+    ['Wolf', 'Dire Wolf'],
+    ['Bandit', 'Bandit Captain'],
+  ] as const) {
+    it(`${hiddenKind} unseen, ${seenKind} seen: a log line, an event text, a refusal, a reaction card and a preview reason keep ${seenKind}`, async () => {
+      const f = await openFight({ pc: ROGUE, enemies: [{ creature: hiddenKind }, { creature: seenKind }] });
+      toughen(f.pc);
+      const hiddenOne = listCombatants(db, f.encounterId).find((c) => c.name === hiddenKind)!.id;
+      const seenOne = listCombatants(db, f.encounterId).find((c) => c.name === seenKind)!.id;
+      toughen(seenOne);
+      unseen(hiddenOne, 'table');
+      place(f.pc, 5, 5);
+      place(seenOne, 6, 5);
+      place(hiddenOne, 15, 8);
+      const socket = await playerSocket(f.campaignId);
+      // A log line and its event: the seen one strikes Rook.
+      db.prepare('UPDATE combatant SET ac = 1 WHERE id = ?').run(f.pc);
+      order(f, [seenOne, f.pc, hiddenOne]);
+      dice(NAT20);
+      const melee = get(f, seenOne).stat_block!.actions.find((a) => a.kind === 'melee_weapon_attack')!.name;
+      const strike = await engineAttack(db, { campaign_id: f.campaignId, attacker_id: seenOne, target_id: f.pc, action_name: melee });
+      const route = await call('GET', `/api/campaigns/${f.campaignId}/combat-log`);
+      const line = (route.json as CombatLogEntry[]).find((e) => e.kind === 'attack' && e.actor_id === seenOne)!;
+      expect(line.text.startsWith(`${seenKind} attacks Rook`)).toBe(true);
+      // A reaction card raised by its hit.
+      const card = offerCards(db, encounterRow(f), {
+        attacker_id: seenOne,
+        target_id: f.pc,
+        hit: true,
+        reactions_available: [{ action: 'uncanny_dodge', name: 'Uncanny Dodge', hint: '', holder_id: f.pc }],
+      })[0]!;
+      expect(strike).toBeDefined();
+      const stored = createPendingReaction(db, encounterRow(f), card);
+      const cards = (await call('GET', `/api/campaigns/${f.campaignId}/reactions`)).json as PendingReaction[];
+      expect(cards[0]!.trigger).toBe(stored.trigger);
+      expect(cards[0]!.trigger.startsWith(`${seenKind} has just`)).toBe(true);
+      await call('POST', `/api/reactions/${stored.id}/answer`, { choice: card.pass.id });
+      // A refusal: Rook's turn, the seen one out of reach.
+      place(seenOne, 15, 2);
+      order(f, [f.pc, seenOne, hiddenOne]);
+      const refused = await call('POST', `/api/campaigns/${f.campaignId}/combat/act`, { kind: 'attack', actor_id: f.pc, target_id: seenOne, action_name: 'Shortsword' });
+      expect(refused.status).toBe(409);
+      expect((refused.json as { error: string }).error.startsWith(`${seenKind} is `)).toBe(true);
+      // A preview reason: the seen one beside Rook's shot at itself, while the unseen one stands far off.
+      arm(f.campaignId, 'Shortbow');
+      place(seenOne, 5, 6);
+      const aimed = await call('GET', `/api/campaigns/${f.campaignId}/combat/preview/attack?actor=${f.pc}&target=${seenOne}&action=Shortbow`);
+      expect((aimed.json as { reasons: string[] }).reasons).toContain(`${seenKind} is within 5 ft, so the shot is rushed`);
+      await socket.close();
+      // An event text naming the seen one.
+      const texts = eventMessages(socket.seen).map((m) => m.event!.text);
+      expect(texts.some((text) => text.includes(seenKind))).toBe(true);
+      const everything = [route.text, JSON.stringify(cards), refused.text, aimed.text, JSON.stringify(socket.seen)].join('\n');
+      expect(everything).not.toMatch(/[Ss]omething unseen (?:Captain|Wolf)|Dire something unseen/);
+    });
+  }
+});
+
+describe('round 2, item 4: the id lists', () => {
+  it('an unseen actor`s line keeps no id of it at any depth, nor an object naming it', async () => {
+    const f = await openFight();
+    place(f.pc, 5, 5);
+    place(f.goblin, 6, 5);
+    order(f, [f.goblin, f.pc]);
+    plant(f.goblin);
+    unseen(f.goblin, 'table');
+    const entry = logCombat(db, encounterRow(f), {
+      actor_id: f.goblin,
+      target_id: f.pc,
+      kind: 'feature_note',
+      text: `${PLANTED} hampers Borg.`,
+      payload: {
+        sapped_by: f.goblin,
+        slowed_by: f.goblin,
+        vex_against: f.goblin,
+        cleave_targets: [f.goblin, f.pc],
+        nested: { deeper: { attacker_id: f.goblin, grappled_by: f.goblin }, dragged: [{ id: f.goblin, name: PLANTED, x: 6, y: 5 }] },
+        helped_by: { id: f.pc, name: 'Borg', against_id: f.goblin },
+        effect_id: f.goblin,
+      },
+    });
+    const [shown] = playerLines(db, [entry]);
+    expect(shown).toBeDefined();
+    expect(shown!.actor_id).toBeNull();
+    expect(shown!.text).toBe('Something unseen hampers Borg.');
+    expect(shown!.payload).toEqual({ cleave_targets: [f.pc], nested: { deeper: {}, dragged: [] }, effect_id: f.goblin });
+  });
+
+  it('a drag of a creature left out of the copy goes without its object, and the Drags clause goes with it', async () => {
+    const opened = await openFight();
+    toughen(opened.pc);
+    place(opened.pc, 5, 5);
+    // Unseen from the moment it joined, so no line about it was ever written in plain view.
+    const f = { ...opened, goblin: ambusher(opened, 'table', { x: 6, y: 5 }) };
+    order(f, [f.pc, f.goblin]);
+    db.prepare(`UPDATE combatant SET flags_json = json_set(COALESCE(flags_json, '{}'), '$.grappling', json(?)) WHERE id = ?`).run(JSON.stringify([f.goblin]), f.pc);
+    db.prepare(`UPDATE combatant SET flags_json = json_set(COALESCE(flags_json, '{}'), '$.grappled_by', ?) WHERE id = ?`).run(f.pc, f.goblin);
+    const moved = await call('POST', `/api/campaigns/${f.campaignId}/combat/act`, { kind: 'move', actor_id: f.pc, to: { x: 3, y: 5 } });
+    expect(moved.status).toBe(200);
+    const line = (moved.json as { log: CombatLogEntry[] }).log.find((e) => e.kind === 'move')!;
+    expect(line.text).toBe('Borg moves to (3,5) for 10 ft, 20 ft left.');
+    expect((line.payload as { dragged?: unknown[] }).dragged ?? []).toEqual([]);
+    expect(moved.text).not.toMatch(new RegExp(`\\b${f.goblin}\\b`));
+    expect(moved.text).not.toContain(PLANTED);
+    const stored = combatLog(db, f.encounterId).find((e) => e.kind === 'move')!;
+    expect(JSON.stringify(stored.payload)).toContain(`"dragged":[{"id":${f.goblin}`);
+  });
+
+  it('the Cleave offers no creature left out and names a marker only as something unseen', async () => {
+    const offer = async (how: 'table' | 'invisible') => {
+      const f = await openFight({ enemies: [{ creature: 'Goblin Warrior', count: 2 }] });
+      arm(f.campaignId, 'Greataxe');
+      master(f.campaignId, 'Greataxe');
+      toughen(f.pc);
+      toughen(f.goblin);
+      const beside = f.goblins[1]!;
+      toughen(beside);
+      place(f.pc, 5, 5);
+      place(f.goblin, 6, 5);
+      place(beside, 6, 6);
+      plant(beside);
+      unseen(beside, how);
+      order(f, [f.pc, f.goblin, beside]);
+      dice(NAT20);
+      const swing = await call('POST', `/api/campaigns/${f.campaignId}/combat/act`, { kind: 'attack', actor_id: f.pc, target_id: f.goblin, action_name: 'Greataxe' });
+      return { swing, stored: combatLog(db, f.encounterId).filter((e) => e.kind === 'mastery') };
+    };
+    const left = await offer('table');
+    expect(left.stored).toEqual([]);
+    expect(left.swing.text).not.toMatch(/cleave on/i);
+    const heard = await offer('invisible');
+    expect(heard.stored.map((e) => e.text)).toEqual([`Borg may cleave on into ${PLANTED}: one more swing that spends no further attack.`]);
+    const line = (heard.swing.json as { log: CombatLogEntry[] }).log.find((e) => e.kind === 'mastery')!;
+    expect(line.text).toBe('Borg may cleave on into something unseen: one more swing that spends no further attack.');
+    expect(heard.swing.text).not.toContain(PLANTED);
+  });
+});
+
+describe('round 2, item 5: the marker preview keeps the attacker`s own side', () => {
+  /** Borg against a marker with sources of his own set; the preview's Advantage and the real roll's. */
+  async function both(setup: (f: Fight, marker: number) => void) {
+    const f = await openFight({ companion: true });
+    toughen(f.pc);
+    toughen(f.goblin);
+    place(f.pc, 5, 5);
+    place(f.goblin, 6, 5);
+    place(f.companion, 4, 5);
+    plant(f.goblin);
+    unseen(f.goblin, 'invisible');
+    order(f, [f.pc, f.goblin, f.companion]);
+    setup(f, f.goblin);
+    const swing = attackName(f);
+    const preview = await call('GET', `/api/campaigns/${f.campaignId}/combat/preview/attack?actor=${f.pc}&target=${f.goblin}&action=${encodeURIComponent(swing)}`);
+    dice(NAT20);
+    const done = await call('POST', `/api/campaigns/${f.campaignId}/combat/act`, { kind: 'attack', actor_id: f.pc, target_id: f.goblin, action_name: swing });
+    expect(done.status).toBe(200);
+    const stored = combatLog(db, f.encounterId).find((e) => e.kind === 'attack' && e.actor_id === f.pc)!;
+    return { preview: preview.json as { advantage: string; reasons: string[] }, previewText: preview.text, rolled: (stored.payload as { advantage: string }).advantage };
+  }
+  const flags = (id: number, set: Record<string, unknown>): void => {
+    for (const [key, value] of Object.entries(set)) {
+      db.prepare(`UPDATE combatant SET flags_json = json_set(COALESCE(flags_json, '{}'), ?, json(?)) WHERE id = ?`).run(`$.${key}`, JSON.stringify(value), id);
+    }
+  };
+  const cases: Array<[string, (f: Fight, marker: number) => void, string]> = [
+    ['Help against it', (f, marker) => flags(f.pc, { helped_by: { id: f.companion, name: 'Sella', against_id: marker } }), 'none'],
+    ['Vex on it', (f, marker) => flags(f.pc, { vex_against: { target_id: marker, round: 1 } }), 'none'],
+    ['Help and Vex', (f, marker) => flags(f.pc, { helped_by: { id: f.companion, name: 'Sella', against_id: marker }, vex_against: { target_id: marker, round: 1 } }), 'none'],
+    ['sapped', (f) => flags(f.pc, { sapped_by: { attacker_id: f.goblin } }), 'disadvantage'],
+    ['nothing of his own', () => undefined, 'disadvantage'],
+  ];
+  for (const [name, setup, want] of cases) {
+    it(`${name}: the preview's Advantage is the real roll's (${want})`, async () => {
+      const { preview, previewText, rolled } = await both(setup);
+      expect(rolled).toBe(want);
+      expect(preview.advantage).toBe(rolled);
+      expect(previewText).not.toContain(PLANTED);
+    });
+  }
+
+  it('the preview names no condition or defence of the marker', async () => {
+    const { preview, previewText } = await both((f, marker) => {
+      db.prepare('UPDATE combatant SET conditions_json = ? WHERE id = ?').run(JSON.stringify(['invisible', 'restrained']), marker);
+      flags(marker, { dodging: true, stunning_strike_saved: { by_id: f.pc, advantage: true } });
+    });
+    expect(preview.advantage).toBe('disadvantage');
+    expect(previewText).not.toMatch(/restrained|dodging|Stunning Strike|Elusive|invisible/i);
+    expect(preview.reasons).toEqual(['the target cannot be seen']);
+  });
+});
+
+describe('round 2, item 6: the notes and the DC', () => {
+  it('the party`s own attack on a marker carries no note of its state, while the stored line keeps them', async () => {
+    const f = await openFight();
+    toughen(f.pc);
+    toughen(f.goblin);
+    place(f.pc, 5, 5);
+    place(f.goblin, 6, 5);
+    plant(f.goblin);
+    unseen(f.goblin, 'invisible');
+    db.prepare('UPDATE combatant SET conditions_json = ? WHERE id = ?').run(JSON.stringify(['invisible', 'prone']), f.goblin);
+    db.prepare(`UPDATE combatant SET flags_json = json_set(COALESCE(flags_json, '{}'), '$.dodging', json('true')) WHERE id = ?`).run(f.goblin);
+    order(f, [f.pc, f.goblin]);
+    dice(NAT20);
+    const swing = attackName(f);
+    const done = await call('POST', `/api/campaigns/${f.campaignId}/combat/act`, { kind: 'attack', actor_id: f.pc, target_id: f.goblin, action_name: swing });
+    const line = (done.json as { log: CombatLogEntry[] }).log.find((e) => e.kind === 'attack')!;
+    expect(line.text).toBe(`Borg attacks something unseen with ${swing}: critical hit.`);
+    expect((line.payload as { notes: string[] }).notes).toEqual(['the target cannot be seen']);
+    expect(done.text).not.toMatch(/prone|dodging|invisible/i);
+    const stored = combatLog(db, f.encounterId).find((e) => e.kind === 'attack')!;
+    expect((stored.payload as { notes: string[] }).notes).toEqual(expect.arrayContaining([`${PLANTED} is prone`, `${PLANTED} is dodging`]));
+  });
+
+  for (const how of ['table', 'marker', 'seen'] as const) {
+    it(`${how}: a save Borg makes against its action shows ${how === 'seen' ? 'the DC' : 'no DC'} on the card, the row and every copy`, async () => {
+      const f = await openFight({ settings: { player_rolls: 'all', dc_disclosure: 'shown' } });
+      toughen(f.pc);
+      place(f.pc, 5, 5);
+      place(f.goblin, 6, 5);
+      plant(f.goblin);
+      if (how === 'table') unseen(f.goblin, 'table');
+      if (how === 'marker') unseen(f.goblin, 'invisible');
+      order(f, [f.goblin, f.pc]);
+      const socket = await playerSocket(f.campaignId);
+      const forcing = useAction(db, {
+        campaign_id: f.campaignId,
+        actor_id: f.goblin,
+        action_name: 'Venom Spit',
+        target_id: f.pc,
+        save_ability: 'con',
+        save_dc: 13579,
+        damage_expr: '1d4',
+        damage_type: 'poison',
+      }).then(() => ({ surface: 'engine', status: 200, json: null, text: '' }));
+      const { pending } = await answerCardsUntil(forcing, f.campaignId);
+      await socket.close();
+      expect(pending.length).toBe(1);
+      const rolls = await call('GET', `/api/campaigns/${f.campaignId}/rolls?limit=200`);
+      const log = await call('GET', `/api/campaigns/${f.campaignId}/combat-log`);
+      const seenText = [JSON.stringify(pending), JSON.stringify(socket.seen), rolls.text, log.text].join('\n');
+      const row = db.prepare("SELECT dc FROM roll WHERE campaign_id = ? AND purpose LIKE 'Saving throw%' ORDER BY id DESC").get(f.campaignId) as { dc: number | null } | undefined;
+      if (how === 'seen') {
+        expect(pending[0]!.dc).toBe(13579);
+        expect(seenText).toContain('13579');
+      } else {
+        expect(pending[0]!.dc).toBeNull();
+        expect(seenText).not.toContain('13579');
+        expect(seenText).not.toContain(PLANTED);
+        expect(row!.dc).toBeNull();
+      }
+      // The stored line keeps the DC whatever the party saw.
+      expect(combatLog(db, f.encounterId).some((e) => e.kind === 'save' && e.text.includes('13579'))).toBe(true);
+    });
+  }
+});
+
+describe('round 2, item 6: an escape from an unseen grappler names no DC', () => {
+  /** Strength 20000 makes the grappler's escape DC 8 + 9995 + 2: a number nothing else in a reply can be. */
+  const ESCAPE_DC = '10005';
+
+  for (const how of ['table', 'invisible hidden', 'seen'] as const) {
+    it(`${how}: the escape's card, its event, the rolls route and the act reply ${how === 'seen' ? 'show' : 'carry no'} DC`, async () => {
+      const f = await openFight({ settings: { player_rolls: 'all', dc_disclosure: 'shown' } });
+      toughen(f.pc);
+      place(f.pc, 5, 5);
+      place(f.goblin, 6, 5);
+      plant(f.goblin);
+      const block = get(f, f.goblin).stat_block!;
+      db.prepare('UPDATE combatant SET stat_block_json = ? WHERE id = ?').run(JSON.stringify({ ...block, abilities: { ...block.abilities, str: 20000 } }), f.goblin);
+      if (how !== 'seen') unseen(f.goblin, how);
+      db.prepare(`UPDATE combatant SET flags_json = json_set(COALESCE(flags_json, '{}'), '$.grappled_by', ?), conditions_json = '["grappled"]' WHERE id = ?`).run(f.goblin, f.pc);
+      order(f, [f.pc, f.goblin]);
+      const socket = await playerSocket(f.campaignId);
+      const acting = call('POST', `/api/campaigns/${f.campaignId}/combat/act`, { kind: 'use', actor_id: f.pc, action_name: 'escape_grapple' });
+      const { reply, pending } = await answerCardsUntil(acting, f.campaignId);
+      await socket.close();
+      expect(reply.status).toBe(200);
+      expect(pending).toHaveLength(1);
+      const events = eventMessages(socket.seen).filter((m) => m.event?.kind === 'pending_roll');
+      expect(events.length).toBeGreaterThan(0);
+      const rolls = await call('GET', `/api/campaigns/${f.campaignId}/rolls?limit=200`);
+      const row = (rolls.json as Array<{ purpose: string; dc: number | null }>).find((one) => one.purpose.startsWith('Escape'))!;
+      expect(row).toBeDefined();
+      const copies = [JSON.stringify(pending), JSON.stringify(events), rolls.text, reply.text, JSON.stringify(socket.seen)];
+      if (how === 'seen') {
+        expect(pending[0]!.dc).toBe(Number(ESCAPE_DC));
+        expect(row.dc).toBe(Number(ESCAPE_DC));
+        expect(reply.text).toContain(ESCAPE_DC);
+      } else {
+        expect(pending[0]!.dc).toBeNull();
+        expect(row.dc).toBeNull();
+        for (const text of copies) {
+          expect(text).not.toMatch(new RegExp(`\\b${ESCAPE_DC}\\b`));
+          expect(text).not.toContain(PLANTED);
+        }
+      }
+      // The check was still made against the real DC: Borg stays held.
+      expect(get(f, f.pc).flags.grappled_by).toBe(f.goblin);
+    });
+  }
 });

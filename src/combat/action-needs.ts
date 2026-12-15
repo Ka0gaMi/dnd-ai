@@ -38,7 +38,7 @@ import { scrub } from './log-view.js';
 import { masteryFor } from './mastery.js';
 import { crowdedShot, footprintSizes, reachOf } from './movement.js';
 import { perceives } from './perception.js';
-import { partySight } from './player-view.js';
+import { absentFrom, partySight, playerName } from './player-view.js';
 import {
   refuseSurgeUnderLimit,
   requireEconomy,
@@ -503,7 +503,9 @@ function attackOptionFields(s: Scene, sheet: CombatSheet, action: StatBlockActio
   const cleave = actor.flags.cleave_ready;
   if (own?.index === 'cleave' && cleave && cleave.weapon === action.name && !actor.flags.cleaved) {
     const first = s.combatants.find((c) => c.id === cleave.target_id);
-    if (first) out.push(toggle('cleave_from', `Cleave on from ${first.name}`, first.id));
+    // The first target as the party may name it; one left out of the player's copy is not offered at all.
+    const sight = partySight(s.combatants);
+    if (first && !absentFrom(sight, first.id)) out.push(toggle('cleave_from', `Cleave on from ${playerName(sight, first, true)}`, first.id));
   }
   return out;
 }

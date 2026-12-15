@@ -7,7 +7,7 @@ import { driveFight } from './drive.js';
 import { advanceTurn, attack, useAction } from './engine.js';
 import { logFor, scrub } from './log-view.js';
 import { stopBeforeUnseen } from './movement.js';
-import { absentFrom, partySight, sightNow, unseenNames, unseenWords } from './player-view.js';
+import { absentFrom, partySight, playerText, sightNow } from './player-view.js';
 import { previewMove } from './preview.js';
 import { letOpenReactionsGo } from './reactions.js';
 import { answerOffers, isSlip, moveWithReactions } from './runner.js';
@@ -204,7 +204,7 @@ export function playerWords(message: string): string {
 function playerRefusal(db: Db, campaignId: number, err: Error): ActRefusal {
   const hidden = getSettings(db, campaignId).dc_disclosure !== 'shown';
   const { sight, combatants } = sightNow(db, campaignId);
-  const words = unseenWords(playerWords(err.message), unseenNames(sight, combatants));
+  const words = playerText(sight, combatants, playerWords(err.message));
   return new ActRefusal(hidden ? scrub(words) : words, 409);
 }
 
@@ -293,8 +293,12 @@ export async function act(db: Db, campaignId: number, action: WindowAction): Pro
         const known = (one: { id: number }): boolean => !partySight(listCombatants(db, encounterId)).unseen.has(one.id);
         const paused = moved.paused_for_reactions?.filter(known);
         const struck = done.reacted.filter(known);
-        // Only a walk that ended on the last free cell before the unseen creature says something is in the way.
-        const blocked = stop !== null && moved.position.x === stop.x && moved.position.y === stop.y;
+        // Only a walk that ended on the last free cell before the unseen creature says something is in the way:
+        // never one still paused for a reaction, nor one whose walker fell on the way.
+        const after = listCombatants(db, encounterId).find((c) => c.id === action.actor_id);
+        const standing = after !== undefined && after.alive && after.hp_current > 0;
+        const blocked =
+          stop !== null && standing && !moved.paused_for_reactions?.length && moved.position.x === stop.x && moved.position.y === stop.y;
         const log = blocked ? [...done.log, somethingInTheWay(db, campaignId, action.actor_id)] : done.log;
         return reply(db, campaignId, 'move', log, {
           move: {

@@ -61,7 +61,7 @@ import { combatSheet, sheetAbilityMod, type CombatSheet } from './sheet.js';
 import { boostsFor, type ClauseCtx } from './homebrew.js';
 import { underSnapshot } from './undo.js';
 import { noteRoll } from './roll-record.js';
-import { partySight } from './player-view.js';
+import { partySight, playerName } from './player-view.js';
 import {
   encounterMap,
   getCombatant,
@@ -1408,7 +1408,8 @@ async function runGenericUseAction(
 ) {
   const wantedFeature = input.action_name.trim().toLowerCase().replace(/[\s-]+/g, '_');
   const combatants = listCombatants(db, encounter.id);
-  const unseenIds = partySight(combatants).unseen;
+  const partyView = partySight(combatants);
+  const unseenIds = partyView.unseen;
   const map = encounterMap(encounter);
 
   // A spell the DM wrote is executed from its own schema; anything the caller passed still wins.
@@ -2045,7 +2046,15 @@ async function runGenericUseAction(
         distance_ft: away,
         advantage: input.advantage,
         extra: [
-          ...(crowded ? [{ advantage: 'disadvantage' as Advantage, note: `${crowded}, so the spell is rushed` }] : []),
+          ...(crowded
+            ? [
+                {
+                  advantage: 'disadvantage' as Advantage,
+                  note: `${crowded.name} is within 5 ft, so the spell is rushed`,
+                  player_note: `${playerName(partyView, crowded)} is within 5 ft, so the spell is rushed`,
+                },
+              ]
+            : []),
           // Innate Sorcery: Advantage on the attack rolls of Sorcerer spells while it runs.
           ...(plan?.attack_advantage ? [{ advantage: 'advantage' as Advantage, note: 'Innate Sorcery' }] : []),
           // A homebrew boost the DM took for this casting rides on its attack roll.
@@ -2096,7 +2105,12 @@ async function runGenericUseAction(
       const shownAc = !targetUnseen && hiddenAcOf(db, target, sheetOf(db, target)) === null ? ac : null;
       noteRoll(db, encounter, actor, 'attack', spell?.name ?? input.action_name, first, { dc: shownAc });
       consumeBonusEffects(db, encounter, attackContext.once_bonus_effects);
-      if (lucky) attackContext.notes.push(lucky);
+      // The notes as the party may read them, kept beside the engine's own as the roll goes on.
+      const seenNotes = [...attackContext.player_notes];
+      if (lucky) {
+        attackContext.notes.push(lucky);
+        seenNotes.push(lucky);
+      }
       let rolled: RollOutcome = first;
       let landed = rolled.natural === 20 || (rolled.natural !== 1 && rolled.total >= ac);
       // Seeking Spell: a missed spell attack roll is rolled again once, and the new roll stands.
@@ -2124,10 +2138,14 @@ async function runGenericUseAction(
           again,
         );
         noteRoll(db, encounter, actor, 'attack', `Seeking Spell: ${spell?.name ?? input.action_name} rerolled`, second, { dc: shownAc });
-        if (luckyAgain) attackContext.notes.push(luckyAgain);
+        if (luckyAgain) {
+          attackContext.notes.push(luckyAgain);
+          seenNotes.push(luckyAgain);
+        }
         rolled = second;
         landed = rolled.natural === 20 || (rolled.natural !== 1 && rolled.total >= ac);
         attackContext.notes.push(`Seeking Spell: the missed roll is rerolled to ${rolled.total}`);
+        seenNotes.push(`Seeking Spell: the missed roll is rerolled to ${rolled.total}`);
       }
       const helpless = away <= 5 && rulesOf(target.conditions).some((r) => r.crit_within_5ft);
       spellAttack = {
@@ -2139,6 +2157,11 @@ async function runGenericUseAction(
       };
       spendSapVex(db, actor, target);
       extendRage(db, encounter, actor, target);
+      const spellText = (notes: string[]): string =>
+        `${actor.name} uses ${spell?.name ?? input.action_name} at ${target.name}: spell attack ${rolled.total} vs AC ${ac} - ${
+          spellAttack!.critical ? 'critical hit' : landed ? 'hit' : 'miss'
+        }.${notes.length ? ` (${notes.join('; ')})` : ''}`;
+      const notesDiffer = seenNotes.length !== attackContext.notes.length || seenNotes.some((note, i) => note !== attackContext.notes[i]);
       log.push(
         logCombat(db, encounter, {
           actor_id: actor.id,
@@ -2155,10 +2178,9 @@ async function runGenericUseAction(
             critical: spellAttack.critical,
             notes: attackContext.notes,
             ...(targetUnseen || hiddenAcOf(db, target, sheetOf(db, target)) !== null ? { target_ac_unknown: true } : {}),
+            ...(notesDiffer ? { player_copy: { text: spellText(seenNotes), payload: { notes: seenNotes } } } : {}),
           },
-          text: `${actor.name} uses ${spell?.name ?? input.action_name} at ${target.name}: spell attack ${rolled.total} vs AC ${ac} - ${
-            spellAttack.critical ? 'critical hit' : landed ? 'hit' : 'miss'
-          }.${attackContext.notes.length ? ` (${attackContext.notes.join('; ')})` : ''}`,
+          text: spellText(attackContext.notes),
         }),
       );
     }
