@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import BattleMap from './BattleMap.svelte';
   import CombatantCard from './CombatantCard.svelte';
   import FightLog from './FightLog.svelte';
@@ -22,6 +23,7 @@
     portraitOf = () => null,
     turn: given = null,
     keyless = false,
+    closing,
   }: {
     battle: BattleState;
     log: CombatLogEntry[];
@@ -32,6 +34,8 @@
     turn?: TurnController | null;
     /** Mounted without the fight's keys, as each gallery entry is. */
     keyless?: boolean;
+    /** The closing card of an ended fight the window ran: it heads the panel, and the fight stays on show below it. */
+    closing?: Snippet;
   } = $props();
 
   // One controller for the panel's life: the map, the turn bar and the keys share it.
@@ -80,7 +84,9 @@
   {#if undoNote}<span class="muted note">{undoNote}</span>{/if}
 {/snippet}
 
-{#if !byWindow}
+{#if closing}
+  {@render closing()}
+{:else if !byWindow}
   <div class="head">{@render undoControls()}</div>
 {/if}
 
@@ -138,7 +144,7 @@
   {/if}
 </section>
 
-{#if !byWindow || (turn.actor && listed.length > 0)}
+{#if !closing && (!byWindow || (turn.actor && listed.length > 0))}
 <section>
   <h2 class="section-title">What can I do</h2>
   {#if active && active.team === 'party' && listed.length > 0}

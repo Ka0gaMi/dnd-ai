@@ -142,6 +142,17 @@ export function secondsLeft(row: { created_at: string }, timeoutS: number, now: 
   return Math.max(0, Math.ceil((started + timeoutS * 1000 - now) / 1000));
 }
 
+/** A card's own time limit: its `timeout_s`, null when it has none (every fight the window runs), or the setting from an older server. */
+export function rollLimit(row: { timeout_s?: number | null }, fallback: number): number | null {
+  return row.timeout_s === undefined ? fallback : row.timeout_s;
+}
+
+/** The seconds the card's head counts down, or null when the card has no time limit and shows no clock at all. */
+export function rollTimer(row: { created_at: string; timeout_s?: number | null }, fallback: number, now: number): number | null {
+  const limit = rollLimit(row, fallback);
+  return limit === null ? null : secondsLeft(row, limit, now);
+}
+
 /** The phases where the card holds the DM up: the ask, cheat mode's preview, a result being typed. */
 export function awaitingPlayer(phase: RollPhase): boolean {
   return phase === 'waiting' || phase === 'preview' || phase === 'editing';

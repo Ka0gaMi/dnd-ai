@@ -375,11 +375,15 @@ describe('the beat queue', () => {
     const shown: number[] = [];
     const queue = new BeatQueue<number>((n) => shown.push(n));
     queue.push(1);
-    queue.held = true;
-    expect(queue.tick()).toBe(false);
-    queue.held = false;
+    queue.hold(true);
+    // The step already waiting led up to the moment asked about, so it still shows; a later one waits.
+    queue.push(2);
     expect(queue.tick()).toBe(true);
-    expect(shown).toEqual([1]);
+    expect(queue.tick()).toBe(false);
+    expect(queue.held).toBe(true);
+    queue.hold(false);
+    expect(queue.tick()).toBe(true);
+    expect(shown).toEqual([1, 2]);
   });
 
   it('waits only for a turn the player does not play, in a window-run fight', () => {

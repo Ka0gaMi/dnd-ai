@@ -5,6 +5,7 @@ import { DecisionStore, decisionTitle } from '../lib/decisions.svelte';
 import { LIVE_DEPS, TurnController, type Aim, type MovePlan } from '../lib/turn.svelte';
 import type { BattleState } from '../lib/types';
 import { bossStep, bossUp, windowAmbush } from './fixtures/fight';
+import { ReactionStore, type ReactionCard } from '../lib/reactions.svelte';
 import { RollPromptStore } from '../lib/rollprompt.svelte';
 import type { DockCard } from '../shell/dock';
 import { strings } from '../shell/strings';
@@ -63,8 +64,16 @@ export function sweepStore(): CombatStore {
   const store = new CombatStore(false);
   store.applySnapshot(windowAmbush);
   store.applyEvent(bossUp);
-  store.holdBeatsForReaction(true);
+  store.holdBeatsForReaction(true, 'Sister Elowen');
   store.applyEvent(bossStep);
+  return store;
+}
+
+/** A reaction card open in the dock, with the answer route's refusal already on it where one is given. */
+export function reactionStore(card: ReactionCard, error: string | null = null): ReactionStore {
+  const store = new ReactionStore();
+  store.add(card);
+  store.error = error;
   return store;
 }
 

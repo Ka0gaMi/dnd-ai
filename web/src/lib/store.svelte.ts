@@ -2,6 +2,7 @@ import { CombatStore } from './combat.svelte';
 import { applyCombatRolls, entryFromRow, rollKey, shownRows, type CombatEventWithRolls, type DiceEntry, type FightRollRow } from './dicelog';
 import { DecisionStore, type PendingDecision } from './decisions.svelte';
 import { forgetCreaturePortraits } from './portraits.svelte';
+import { getReactions, ReactionStore, type ReactionCard } from './reactions.svelte';
 import { RollPromptStore } from './rollprompt.svelte';
 import { DEFAULT_SETTINGS, mergeSettings, type CampaignSettings } from './settings';
 import type { Die, GameEvent, PendingRoll, RollEntry, RollGroup, Snapshot } from './types';
@@ -25,20 +26,20 @@ export const RECENT_ROLLS = 5;
 const EVENT_FEED_LIMIT = 8;
 const D20_EXPR = /^\s*\d*d20/i;
 /** Not story beats: showing them in the feed reads as noise and can linger until the next resubscribe. */
-const NON_STORY_KINDS = new Set(['pending_roll', 'pending_decision', 'level_up_ready', 'portrait', 'settings']);
+const NON_STORY_KINDS = new Set(['pending_roll', 'pending_decision', 'pending_reaction', 'reaction_answered', 'level_up_ready', 'portrait', 'settings']);
 
 /**
  * Codex writes are logged as `entity`, `relationship` or `voice` and portraits as `portrait`; every
  * other kind is let through too, in case it touched an entry.
  */
-const QUIET_FOR_CODEX = new Set(['roll', 'pending_roll', 'combat', 'settings']);
+const QUIET_FOR_CODEX = new Set(['roll', 'pending_roll', 'pending_reaction', 'reaction_answered', 'combat', 'settings']);
 
 /**
  * Progression is written by `xp`, `level_up`, `feature`, `homebrew_feature` and `homebrew_decision`,
  * but preparing a level-up window or noting how the player played logs no event at all: anything
  * that is not one of these therefore refetches too, as the codex panel does.
  */
-const QUIET_FOR_PROGRESSION = new Set(['roll', 'pending_roll', 'combat', 'settings', 'portrait', 'time']);
+const QUIET_FOR_PROGRESSION = new Set(['roll', 'pending_roll', 'pending_reaction', 'reaction_answered', 'combat', 'settings', 'portrait', 'time']);
 
 /**
  * Their own version bump above already asked the right panel to refetch on its own - the codex list
@@ -73,6 +74,7 @@ export class GameStore {
   combat = new CombatStore();
   prompts = new RollPromptStore();
   decisions = new DecisionStore();
+  reactions = new ReactionStore();
   /** Bumped by anything that could have changed the codex, so the panel knows to refetch. */
   codexVersion = $state(0);
   /** The same, for the level-up window, the library and the play profile. */
@@ -99,6 +101,14 @@ export class GameStore {
 
   setSettings(settings: CampaignSettings): void {
     this.settings = mergeSettings(this.settings, settings);
+  }
+
+  /** The open reaction cards, on every connect; one already held keeps its place, one answered meanwhile stays gone. */
+  loadReactions(campaignId: number, load: (id: number) => Promise<ReactionCard[]> = getReactions): Promise<void> {
+    return load(campaignId).then(
+      (rows) => this.reactions.setOpen(rows),
+      () => undefined,
+    );
   }
 
   setRolls(rows: FightRollRow[]): void {
@@ -129,6 +139,15 @@ export class GameStore {
     // The question the DM is waiting on arrives whole too, and becomes the dialog.
     if (event.kind === 'pending_decision') {
       this.decisions.add(event.payload as PendingDecision);
+      return 'none';
+    }
+    // A reaction card arrives whole and leaves when anyone answers it, the engine letting it go included.
+    if (event.kind === 'pending_reaction') {
+      this.reactions.add(event.payload as ReactionCard);
+      return 'none';
+    }
+    if (event.kind === 'reaction_answered') {
+      this.reactions.answered(event.payload as ReactionCard);
       return 'none';
     }
     // A resolved decision drops its open card right away, then resubscribes so the sheet updates.

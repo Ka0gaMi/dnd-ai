@@ -2,8 +2,9 @@
   import type { Snippet } from 'svelte';
   import { tick, untrack } from 'svelte';
   import { nudgeText } from '../lib/act';
+  import { STALL_MS } from '../lib/fallen';
   import type { TurnController } from '../lib/turn.svelte';
-  import { keySource, modalOpen } from '../shell/dock';
+  import { DOCK_HOLDS_KEYS, keySource, modalOpen } from '../shell/dock';
   import { strings } from '../shell/strings';
 
   let {
@@ -34,6 +35,17 @@
       : [],
   );
 
+  /** Continue shows only once the fight has sat still a moment, so the pause between two steps never flashes it. */
+  let stallShown = $state(false);
+  $effect(() => {
+    if (!turn.stalled) {
+      stallShown = false;
+      return;
+    }
+    const timer = setTimeout(() => (stallShown = true), STALL_MS);
+    return () => clearTimeout(timer);
+  });
+
   let attackRow = $state<HTMLElement | null>(null);
   let keepButton = $state<HTMLButtonElement | null>(null);
 
@@ -60,7 +72,7 @@
       repeat: event.repeat,
       source: keySource(target),
       modalOpen: modalOpen(document),
-      dockWaiting: document.querySelector('[data-dock-first]') !== null,
+      dockWaiting: document.querySelector(DOCK_HOLDS_KEYS) !== null,
     });
     if (handled) event.preventDefault();
   }
@@ -85,6 +97,10 @@
     {/if}
     {#if turn.beatsWaiting > 0}
       <button type="button" class="skip" aria-label={words.turn.skipLabel} onclick={() => turn.skipBeats()}>{words.turn.skip}</button>
+    {/if}
+    {#if stallShown && turn.stalled && shownActive}
+      <span class="stalled">{words.turn.stalled(shownActive.name)}</span>
+      <button type="button" class="skip" onclick={() => turn.resume()}>{words.turn.resume}</button>
     {/if}
   </div>
 
@@ -133,6 +149,7 @@
   </div>
 
   <div class="lines">
+    <p class="status" aria-live="polite">{#each turn.statusLines as line, i (i)}<span class="line">{line}</span>{/each}</p>
     <p class="plan" aria-live="polite">{#each turn.planLines as line, i (i)}<span class="line" class:warn={line.warn}>{line.text}</span>{/each}</p>
     <p class="note" aria-live="polite">{turn.busy ? words.turn.sending : (turn.note ?? '')}</p>
   </div>
@@ -259,9 +276,23 @@
   }
 
   .plan,
-  .note {
+  .note,
+  .status {
     margin: 0;
     font-size: var(--t-13);
+  }
+
+  /* What the fight waits for and who has fallen: words first, the weight only underlines them. */
+  .status {
+    display: grid;
+    gap: 0.1rem;
+    font-weight: 600;
+  }
+
+  .stalled {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--ink-2);
   }
 
   .plan {

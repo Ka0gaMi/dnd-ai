@@ -43,11 +43,18 @@ function reducedMotion(): boolean {
     : false;
 }
 
-/** Steps in arrival order; each tick shows one, Skip shows the rest, and a hold stops the ticks. */
+/** A snapshot that waited behind the queue is applied only when it is newer than the step the queue ended on. */
+export function snapshotNewer(snapshot: BattleState | null, newestShown: number): boolean {
+  if (!snapshot) return true;
+  const newest = Math.max(0, ...snapshot.log_tail.map((entry) => entry.id));
+  return newest > newestShown;
+}
+
+/** Steps in arrival order; each tick shows one, Skip shows the rest, and a hold stops the ticks after the steps it found waiting. */
 export class BeatQueue<T> {
   private items: T[] = [];
-  /** Set while something must be answered before the next step shows (a reaction card, in a later package). */
-  held = false;
+  /** While something must be answered (a reaction card): how many of the waiting steps may still show, the ones that led up to it. */
+  private allowed: number | null = null;
 
   constructor(private readonly show: (item: T) => void) {}
 
@@ -55,19 +62,31 @@ export class BeatQueue<T> {
     return this.items.length;
   }
 
+  /** Held: the steps already waiting play out to the moment that is asked about, and any later one waits for the release. */
+  get held(): boolean {
+    return this.allowed !== null;
+  }
+
+  hold(on: boolean): void {
+    if (!on) this.allowed = null;
+    else if (this.allowed === null) this.allowed = this.items.length;
+  }
+
   push(item: T): void {
     this.items.push(item);
   }
 
-  /** Shows the oldest waiting step; false when none waits or the queue is held. */
+  /** Shows the oldest waiting step; false when none waits or the hold has reached its moment. */
   tick(): boolean {
-    if (this.held || this.items.length === 0) return false;
+    if (this.items.length === 0 || this.allowed === 0) return false;
+    if (this.allowed !== null) this.allowed -= 1;
     this.show(this.items.shift()!);
     return true;
   }
 
   /** Shows every waiting step at once, in order, and returns how many. */
   skip(): number {
+    if (this.allowed !== null) this.allowed = 0;
     const all = this.items.splice(0);
     for (const item of all) this.show(item);
     return all.length;
@@ -75,5 +94,6 @@ export class BeatQueue<T> {
 
   clear(): void {
     this.items = [];
+    if (this.allowed !== null) this.allowed = 0;
   }
 }

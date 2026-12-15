@@ -8,7 +8,7 @@
     modifierText,
     outcomeShown,
     rollLabel,
-    secondsLeft,
+    rollTimer,
     type RollPromptStore,
   } from '../lib/rollprompt.svelte';
   import { groupDice, isD20, rollChips } from '../lib/store.svelte';
@@ -32,6 +32,7 @@
     inspiration?: boolean;
     /** Whether the DC chip is shown; the server also drops the DC when it is hidden. */
     dcDisclosure?: DcDisclosure;
+    /** The campaign's setting, used only for a card from an older server that carries no `timeout_s` of its own. */
     timeoutS: number;
     onresolved: () => void;
   } = $props();
@@ -47,7 +48,8 @@
 
   const roll = $derived(prompt.current);
   const result = $derived(prompt.result);
-  const left = $derived(roll ? secondsLeft(roll, timeoutS, now) : 0);
+  /** Null when the card has no time limit: then there is no clock and no talk of time running out. */
+  const left = $derived(roll ? rollTimer(roll, timeoutS, now) : null);
   const chips = $derived(
     result
       ? rollChips({
@@ -157,12 +159,12 @@
 
   // The clock runs in every phase that still awaits the player, so the head never freezes mid-countdown.
   $effect(() => {
-    if (!roll || !awaitingPlayer(prompt.phase)) return;
+    if (!roll || !awaitingPlayer(prompt.phase) || rollTimer(roll, timeoutS, Date.now()) === null) return;
     const waiting = roll;
     const tick = (): void => {
       now = Date.now();
       // Out of time: the server rolled it itself, so the card says so and steps aside.
-      if (secondsLeft(waiting, timeoutS, now) === 0) prompt.resolvedElsewhere();
+      if (rollTimer(waiting, timeoutS, now) === 0) prompt.resolvedElsewhere();
     };
     const timer = setInterval(tick, 1000);
     now = Date.now();
@@ -314,7 +316,7 @@
     <CardFrame
       kind={words.heading}
       enter
-      seconds={awaitingPlayer(prompt.phase) ? left : null}
+      seconds={awaitingPlayer(prompt.phase) && left !== null ? left : null}
       what={roll.purpose}
       {odds}
       body={result || prompt.note || prompt.error || prompt.phase === 'editing' || (prompt.phase === 'waiting' && boosts.length > 0) ? more : undefined}

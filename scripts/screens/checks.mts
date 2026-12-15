@@ -7,7 +7,7 @@ export const MIN_CONTRAST = 4.5;
 /** Sub-pixel layout rounding: a box this much too small is not a finding. */
 export const TOLERANCE_PX = 1;
 
-export type Check = 'console' | 'blank' | 'sideways-scroll' | 'cut-off' | 'contrast' | 'overflow' | 'bar-overflow' | 'runner';
+export type Check = 'console' | 'blank' | 'sideways-scroll' | 'cut-off' | 'contrast' | 'overflow' | 'bar-overflow' | 'runner' | 'smoke';
 
 export interface Rgba {
   r: number;

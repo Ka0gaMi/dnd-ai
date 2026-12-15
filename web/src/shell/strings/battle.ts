@@ -33,6 +33,12 @@ export const battle = {
     skipLabel: 'Show the rest of the other side’s turns at once',
     noAttack: 'No attack is left this turn.',
     pickAttack: 'Pick an attack: more than one is ready.',
+    /** What the fight waits for, and who is down, in words beside the colour. */
+    reaction: (name: string) => fill('{name} may react: the fight waits for your answer on the card below.', { name }),
+    down: (name: string) => fill('{name} is down at 0 hit points and makes a death saving throw at the start of each turn.', { name }),
+    dead: (name: string) => fill('{name} has died.', { name }),
+    stalled: (name: string) => fill('The fight has stopped on {name}’s turn.', { name }),
+    resume: 'Continue the fight',
   },
   /** The end-turn nudge: asked once, in place, when part of the turn is unused. */
   nudge: {

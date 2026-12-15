@@ -4,6 +4,7 @@ import { decisionTitle } from '../lib/decisions.svelte';
 import type { OptionDetail } from '../lib/progression';
 import type { RollResult } from '../lib/types';
 import { strings } from '../shell/strings';
+import { leavingReach, sixOptions } from './fixtures/cards';
 import { javelinAim, retreatPreview, stepPreview } from './fixtures/fight';
 import { bestiary, launched, ownCharacters, skirmishList } from './fixtures/skirmish';
 import type { FixtureWorld } from './fixtures/types';
@@ -70,6 +71,8 @@ function campaignAnswer(world: FixtureWorld, method: string, rest: string[], que
       return ok(world.pendingRolls);
     case 'decisions':
       return ok(world.decisions);
+    case 'reactions':
+      return ok([]);
     case 'combat':
       return combatAnswer(world, entityId, tail, query);
     case 'rewind':
@@ -214,6 +217,11 @@ export function answer(method: string, address: string, worlds: Record<number, F
       return ok(westmarch.presets);
     case 'skirmishes':
       return skirmishAnswer(verb, idText, action, query);
+    case 'reactions': {
+      // The gallery's cards are let go, whichever option was pressed: it shows the card leave, not what the engine would do.
+      const card = [leavingReach, sixOptions].find((row) => row.id === id);
+      return card ? ok({ ...card, answered_at: '2026-12-12T19:16:05.000Z', choice: 'pass', source: 'player' }) : missing;
+    }
     default:
       return missing;
   }
