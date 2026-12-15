@@ -14,6 +14,7 @@ import express from 'express';
 import { WebSocketServer } from 'ws';
 import { bus } from '../core/bus.js';
 import { logFor, scrubPurpose } from '../combat/log-view.js';
+import { recoverInterruptedFights } from '../combat/recover.js';
 import { activeEncounter, combatLog } from '../combat/state.js';
 import { campaignSnapshot, DM_ONLY_KINDS, listCampaigns, setCampaignDeleted } from '../core/campaign.js';
 import { getSettings } from '../core/settings.js';
@@ -186,6 +187,8 @@ export async function startHttpServer(
 ): Promise<{ server: Server; port: number; mcpPath: string; close: () => Promise<void> }> {
   const secret = options.secret ?? readOrCreateSecret();
   const port = options.port ?? Number(process.env.DND_AI_PORT ?? DEFAULT_PORT);
+  // A window-run fight the last process died in mid-roll goes back to before that call.
+  recoverInterruptedFights(db);
   const { app, mcpPath, mcpHandler } = await createApp(db, secret);
   const server = createServer(app);
   const wss = attachWebSocket(server, db);

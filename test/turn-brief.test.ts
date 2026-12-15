@@ -74,6 +74,7 @@ const encounter: Omit<EncounterRow, 'map_json'> = {
   started_at: '2026-01-01T00:00:00.000Z',
   ended_at: null,
   outcome: null,
+  driver: 'chat',
 };
 
 const glaive: LegalAction = { id: 'attack:Glaive', label: 'Attack: Glaive', hint: '+5 to hit, 1d10+3 slashing, reach 10 ft.' };

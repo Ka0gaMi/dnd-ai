@@ -181,7 +181,11 @@ export interface EncounterRow {
   started_at: string;
   ended_at: string | null;
   outcome: string | null;
+  /** Who runs the fight: the chat's DM through the tools, or the player's window. */
+  driver: EncounterDriver;
 }
+
+export type EncounterDriver = 'chat' | 'window';
 
 export interface Combatant extends Token {
   encounter_id: number;
@@ -795,6 +799,7 @@ export function battleState(db: Db, encounter: EncounterRow, forPlayer = true): 
       started_at: encounter.started_at,
       ended_at: encounter.ended_at,
       outcome: encounter.outcome,
+      driver: encounter.driver,
     },
     map: encounterMap(encounter),
     round: encounter.round,

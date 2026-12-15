@@ -64,6 +64,7 @@ const encounter: Omit<EncounterRow, 'map_json'> = {
   started_at: '2026-01-01T00:00:00.000Z',
   ended_at: null,
   outcome: null,
+  driver: 'chat',
 };
 
 const entry = (over: Partial<CombatLogEntry> & Pick<CombatLogEntry, 'text'>): CombatLogEntry => ({
