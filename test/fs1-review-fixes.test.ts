@@ -361,6 +361,125 @@ describe('the move preview and the window move name only what the mover perceive
   });
 });
 
+// --- fix round 2: each way of being unseen, alone ----------------------------------------
+
+/** Exactly one way of being unseen and nothing else: the table hides it, a Hide's flag without its Invisible, or Invisible alone. */
+type Alone = 'table' | 'hide flag' | 'invisible';
+const ALONE: Alone[] = ['table', 'hide flag', 'invisible'];
+
+function unseenAlone(id: number, how: Alone): void {
+  db.prepare(
+    `UPDATE combatant SET visible = ?, flags_json = ${how === 'hide flag' ? `json_set(COALESCE(flags_json, '{}'), '$.hidden', json('true'))` : `json_remove(COALESCE(flags_json, '{}'), '$.hidden')`}, conditions_json = ? WHERE id = ?`,
+  ).run(how === 'table' ? 0 : 1, how === 'invisible' ? '["invisible"]' : '[]', id);
+}
+
+/** The same creature seen again: whichever mark it had is lifted. */
+function seenAgain(id: number): void {
+  db.prepare(`UPDATE combatant SET visible = 1, flags_json = json_remove(COALESCE(flags_json, '{}'), '$.hidden'), conditions_json = '[]' WHERE id = ?`).run(id);
+}
+
+/** Which marks a creature carries: [hidden by the table, Hide's flag, Invisible]. */
+const marks = (f: Fight, id: number): [boolean, boolean, boolean] => {
+  const c = get(f, id);
+  return [!c.visible, c.flags.hidden === true, c.conditions.includes('invisible')];
+};
+const only = (how: Alone): [boolean, boolean, boolean] => [how === 'table', how === 'hide flag', how === 'invisible'];
+
+describe('each way of being unseen, alone, and its opposite', () => {
+  for (const how of ALONE) {
+    it(`opportunity attack, ${how} alone: Borg walks out of a goblin's reach and draws no attack and no card`, async () => {
+      const f = await openFight([{ creature: 'Goblin Warrior' }]);
+      const [goblin] = f.foes as [number];
+      toughen(f.pc);
+      place(f.pc, 5, 5);
+      place(goblin, 6, 5);
+      order(f, [f.pc, goblin]);
+      unseenAlone(f.pc, how);
+      expect(marks(f, f.pc)).toEqual(only(how));
+      const moved = await windowMove(f, { x: 2, y: 5 });
+      expect(get(f, f.pc)).toMatchObject({ x: 2, y: 5 });
+      expect(opportunityBy(f, goblin)).toEqual([]);
+      expect(get(f, goblin).reaction_used).toBe(false);
+      expect(moved.move?.opportunity_attacks).toBeUndefined();
+      expect(cardsIn(f.campaignId)).toEqual([]);
+    });
+
+    it(`opportunity attack, ${how} lifted: the same walk seen is attacked`, async () => {
+      const f = await openFight([{ creature: 'Goblin Warrior' }]);
+      const [goblin] = f.foes as [number];
+      toughen(f.pc);
+      place(f.pc, 5, 5);
+      place(goblin, 6, 5);
+      order(f, [f.pc, goblin]);
+      unseenAlone(f.pc, how);
+      seenAgain(f.pc);
+      expect(marks(f, f.pc)).toEqual([false, false, false]);
+      await windowMove(f, { x: 2, y: 5 });
+      expect(opportunityBy(f, goblin).map((e) => e.target_id)).toEqual([f.pc]);
+      expect(get(f, goblin).reaction_used).toBe(true);
+    });
+
+    it(`move preview, ${how} alone: a goblin beside Borg is not listed in provokes nor named`, async () => {
+      const f = await openFight([{ creature: 'Goblin Warrior' }]);
+      const [goblin] = f.foes as [number];
+      place(f.pc, 5, 5);
+      place(goblin, 6, 5);
+      order(f, [f.pc, goblin]);
+      unseenAlone(goblin, how);
+      expect(marks(f, goblin)).toEqual(only(how));
+      plant(goblin);
+      const preview = previewMove(db, f.campaignId, f.pc, { x: 2, y: 5 });
+      expect(preview).toMatchObject({ reachable: true, provokes: [], stops_at: null });
+      expect(JSON.stringify(preview)).not.toMatch(new RegExp(PLANTED));
+    });
+
+    it(`move preview, ${how} lifted: the same goblin seen is listed`, async () => {
+      const f = await openFight([{ creature: 'Goblin Warrior' }]);
+      const [goblin] = f.foes as [number];
+      place(f.pc, 5, 5);
+      place(goblin, 6, 5);
+      order(f, [f.pc, goblin]);
+      unseenAlone(goblin, how);
+      seenAgain(goblin);
+      expect(marks(f, goblin)).toEqual([false, false, false]);
+      const preview = previewMove(db, f.campaignId, f.pc, { x: 2, y: 5 });
+      expect(preview.provokes).toEqual([{ id: goblin, name: get(f, goblin).name }]);
+      expect(preview.stops_at).toEqual({ x: 5, y: 5 });
+    });
+  }
+});
+
+// --- fix round 2: a known gap, recorded, not fixed ----------------------------------------
+
+describe("known gap: the window move's reply log still names a hidden foe that strikes as the mover leaves its reach", () => {
+  /** A goblin the table hides, who still sees Borg and strikes as Borg walks off; a Hide would end with the strike, the table's mark does not. */
+  async function walkPastHiddenStriker(): Promise<{ f: Fight; goblin: number; moved: Awaited<ReturnType<typeof windowMove>> }> {
+    const f = await openFight([{ creature: 'Goblin Warrior' }]);
+    const [goblin] = f.foes as [number];
+    toughen(f.pc);
+    place(f.pc, 5, 5);
+    place(goblin, 6, 5);
+    order(f, [f.pc, goblin]);
+    unseenAlone(goblin, 'table');
+    plant(goblin);
+    const moved = await windowMove(f, { x: 2, y: 5 });
+    return { f, goblin, moved };
+  }
+
+  it('known gap, pinned today: the goblin strikes, and the reply\'s move field names it nowhere', async () => {
+    const { f, goblin, moved } = await walkPastHiddenStriker();
+    expect(opportunityBy(f, goblin).map((e) => e.target_id)).toEqual([f.pc]);
+    const shown = JSON.stringify(moved.move);
+    expect(shown).not.toMatch(new RegExp(PLANTED));
+    expect(shown).not.toMatch(new RegExp(`"id":${goblin}\\b`));
+  });
+
+  it.skip("known gap, wanted, skipped until a later package takes hidden creatures out of the player's data: the reply's log names no hidden striker", async () => {
+    const { moved } = await walkPastHiddenStriker();
+    expect(JSON.stringify(moved.log)).not.toMatch(new RegExp(PLANTED));
+  });
+});
+
 // --- 4: a later part of one blow is logged with its own amount --------------------------
 
 describe('a later part of one hit at 0 hit points', () => {

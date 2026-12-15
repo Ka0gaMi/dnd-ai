@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { publishV0Run, reportsRoot } from './publish.mjs';
-import { runHarness, SCENARIOS, type HarnessOptions } from './v0-play.mjs';
+import { runHarness, SCENARIOS, verdictOf, type HarnessOptions } from './v0-play.mjs';
 import { indexTotals, renderMarkdown, reportJson, slowest, summarise, type RunMeta } from './v0-report.mjs';
 
 const REPO = fileURLToPath(new URL('../../', import.meta.url));
@@ -98,7 +98,7 @@ async function main(argv: string[]): Promise<number> {
     );
   }
   process.stdout.write(`slowest reply: ${slowest(result)}\n`);
-  process.stdout.write(`${result.ok ? 'every invariant held' : 'INVARIANTS BROKEN, see the report'}\nreport: ${out}\n`);
+  process.stdout.write(`${verdictOf(result)}\nreport: ${out}\n`);
   return result.ok ? 0 : 1;
 }
 
