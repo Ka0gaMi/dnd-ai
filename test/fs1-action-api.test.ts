@@ -200,15 +200,20 @@ describe('the window plays the player character', () => {
     expect(ended.body.log.some((e: { kind: string }) => e.kind === 'turn_start')).toBe(true);
   });
 
-  it('reports a move that pauses at the edge of a foe reach with who may react, and nothing for the DM', async () => {
+  it('lets the foe a move leaves take its opportunity attack, then finishes the move, with nothing for the DM', async () => {
     const f = await openFight();
-    const paused = await act({ kind: 'move', actor_id: f.pc, to: { x: 1, y: 5 } });
-    expect(paused.status).toBe(200);
-    expect(paused.body.move.reached_target).toBe(false);
-    expect(paused.body.move.paused).toEqual({ remaining_target: { x: 1, y: 5 }, reactors: [{ id: f.goblin, name: 'Goblin Warrior' }] });
+    Math.random = () => NAT_1;
+    const moved = await act({ kind: 'move', actor_id: f.pc, to: { x: 1, y: 5 } });
+    expect(moved.status).toBe(200);
+    // Before package 3 this move stopped at the edge and named the goblin as a reactor; now the goblin swings and the move goes on.
+    expect(moved.body.move.reached_target).toBe(true);
+    expect(moved.body.move.paused).toBeUndefined();
+    expect(moved.body.move.opportunity_attacks).toEqual([{ id: f.goblin, name: 'Goblin Warrior' }]);
+    expect(moved.body.log.some((e: { kind: string; actor_id: number }) => e.kind === 'attack' && e.actor_id === f.goblin)).toBe(true);
+    expect(combatant(f.encounterId, f.pc)).toMatchObject({ x: 1, y: 5 });
     // The DM's hint names the tools to call; the window gets ids and names only.
-    expect(paused.text).not.toContain('waive_reactions');
-    expect(paused.text).not.toContain('out_of_turn');
+    expect(moved.text).not.toContain('waive_reactions');
+    expect(moved.text).not.toContain('may take an opportunity attack');
   });
 
   it('keeps the dm_note and the AC or DC a roll was made against out of every reply while DCs are hidden', async () => {

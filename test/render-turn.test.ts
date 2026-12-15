@@ -9,7 +9,6 @@ import {
   type BattleState,
   type CombatLogEntry,
   type CombatantView,
-  type EncounterRow,
 } from '../src/combat/state.js';
 
 let nextId = 1;
@@ -52,7 +51,7 @@ const combatant = (over: Partial<CombatantView> & Pick<CombatantView, 'id' | 'na
 
 const map: BattleMap = { w: 10, h: 5, rows: Array.from({ length: 5 }, () => '.'.repeat(10)), features: [] };
 
-const encounter: Omit<EncounterRow, 'map_json'> = {
+const encounter: BattleState['encounter'] = {
   id: 1,
   campaign_id: 1,
   scene_id: null,
@@ -65,6 +64,8 @@ const encounter: Omit<EncounterRow, 'map_json'> = {
   ended_at: null,
   outcome: null,
   driver: 'chat',
+  outcome_detail: null,
+  auto_party: false,
 };
 
 const entry = (over: Partial<CombatLogEntry> & Pick<CombatLogEntry, 'text'>): CombatLogEntry => ({

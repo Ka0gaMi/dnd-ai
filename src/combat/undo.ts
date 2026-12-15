@@ -277,3 +277,8 @@ export function restoreSnapshot(db: Db, encounterId: number, snapshot: CombatSna
 export function dropSnapshot(db: Db, id: number): void {
   db.prepare('DELETE FROM combat_undo WHERE id = ?').run(id);
 }
+
+/** Drops every snapshot newer than afterId (all of them by default): a window-run fight's undo fence. */
+export function dropAllSnapshots(db: Db, encounterId: number, afterId = 0): void {
+  db.prepare('DELETE FROM combat_undo WHERE encounter_id = ? AND id > ?').run(encounterId, afterId);
+}

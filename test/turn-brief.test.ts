@@ -12,7 +12,6 @@ import {
   type BattleState,
   type CombatantView,
   type CombatLogEntry,
-  type EncounterRow,
 } from '../src/combat/state.js';
 import { estimateTokens } from '../src/core/token-budget.js';
 import { openDb, type Db } from '../src/db/connection.js';
@@ -62,7 +61,7 @@ const combatant = (over: Partial<CombatantView> & Pick<CombatantView, 'id' | 'na
 
 const map: BattleMap = { w: 12, h: 5, rows: Array.from({ length: 5 }, () => '.'.repeat(12)), features: [] };
 
-const encounter: Omit<EncounterRow, 'map_json'> = {
+const encounter: BattleState['encounter'] = {
   id: 1,
   campaign_id: 1,
   scene_id: null,
@@ -75,6 +74,8 @@ const encounter: Omit<EncounterRow, 'map_json'> = {
   ended_at: null,
   outcome: null,
   driver: 'chat',
+  outcome_detail: null,
+  auto_party: false,
 };
 
 const glaive: LegalAction = { id: 'attack:Glaive', label: 'Attack: Glaive', hint: '+5 to hit, 1d10+3 slashing, reach 10 ft.' };

@@ -1,9 +1,12 @@
 // The window's own turn: one dispatcher that moves, attacks, uses and ends the turn through the engine the MCP tools call.
 import { z } from 'zod';
+import { openPendingRolls, resolvePendingRoll, RollError } from '../core/rolls.js';
 import { getSettings } from '../core/settings.js';
 import type { Db } from '../db/connection.js';
-import { advanceTurn, attack, moveToken, useAction } from './engine.js';
+import { driveFight } from './drive.js';
+import { advanceTurn, attack, useAction } from './engine.js';
 import { logFor, scrub } from './log-view.js';
+import { isSlip, moveWithReactions } from './runner.js';
 import {
   activeCombatant,
   activeEncounter,
@@ -11,7 +14,9 @@ import {
   listCombatants,
   type BattleState,
   type CombatLogEntry,
+  type EncounterRow,
 } from './state.js';
+import { dropAllSnapshots, dropSnapshot, snapshotCombat } from './undo.js';
 
 const ID = z.number().int();
 const POINT = z.strictObject({ x: z.number().int(), y: z.number().int() });
@@ -98,6 +103,10 @@ export const windowActionSchema = z.discriminatedUnion('kind', [
   ATTACK,
   USE,
   z.strictObject({ kind: z.literal('end_turn'), actor_id: ID }),
+  // Watch: the engine plays the party's characters too, until the window turns it off.
+  z.strictObject({ kind: z.literal('watch'), on: z.boolean() }),
+  // Resume: changes nothing itself, so the drive after the reply gets a stalled fight moving again.
+  z.strictObject({ kind: z.literal('resume') }),
 ]);
 
 export type WindowAction = z.infer<typeof windowActionSchema>;
@@ -129,16 +138,24 @@ export interface ActReply {
     movement_left: number;
     reached_target: boolean;
     paused?: PausedMove;
+    /** The foes that struck at the mover as it left their reach, before the move went on. */
+    opportunity_attacks?: Array<{ id: number; name: string }>;
   };
+}
+
+/** The active fight when the window runs it, or the refusal that stops a window action before it costs anything. */
+function requireWindowFight(db: Db, campaignId: number): EncounterRow {
+  const encounter = activeEncounter(db, campaignId);
+  if (!encounter) throw new ActRefusal('There is no fight running in this campaign. Start one first.', 404);
+  if (encounter.driver !== 'window') {
+    throw new ActRefusal('This fight is run from the chat, so the window cannot act in it. Say what you do in the chat instead.', 409);
+  }
+  return encounter;
 }
 
 /** The active fight, its driver and its active party member, or the refusal that stops a window action before it costs anything. */
 function requireWindowTurn(db: Db, campaignId: number, actorId: number): void {
-  const encounter = activeEncounter(db, campaignId);
-  if (!encounter) throw new ActRefusal('There is no fight running in this campaign. Start one first.', 404);
-  if (encounter.driver !== 'window') {
-    throw new ActRefusal('This fight is run from the chat, so the window cannot act in it. Tell your DM what you do instead.', 409);
-  }
+  const encounter = requireWindowFight(db, campaignId);
   const combatants = listCombatants(db, encounter.id);
   const active = activeCombatant(combatants, encounter.turn_index);
   const actor = combatants.find((c) => c.id === actorId);
@@ -151,10 +168,72 @@ function requireWindowTurn(db: Db, campaignId: number, actorId: number): void {
   }
 }
 
-/** An engine refusal the player will read: the AC or DC it may name is cut while the table hides them. */
+/** A sentence addressed to a DM: it names a tool, a snake_case parameter or a {…} call, says call or pass, or names the DM. */
+const DM_SPEAK = [/\b[a-z]+_[a-z0-9_]+\b/, /\{/, /\b(?:re-?call|call|pass)\b/i, /\bDM\b/];
+
+const PLAIN_FALLBACK = 'That cannot be done right now. Pick something else, or end the turn.';
+
+/**
+ * An engine refusal in the player's words: what is wrong stays, the sentences telling a DM which tool to call
+ * go. A sentence that turns to the DM part way keeps its opening clause when that says something by itself.
+ */
+export function playerWords(message: string): string {
+  const speaksToDm = (text: string): boolean => DM_SPEAK.some((pattern) => pattern.test(text));
+  const kept = message.split(/(?<=[.!?])\s+(?=[A-Z"(])/).flatMap((sentence) => {
+    if (!speaksToDm(sentence)) return [sentence.trim()];
+    const head = sentence.split(/:|;|\s-\s|,\s(?:or|then)\s/)[0]!.trim();
+    if (head === sentence.trim() || head.split(/\s+/).length < 4 || speaksToDm(head)) return [];
+    return [`${head.replace(/[,.]$/, '')}.`];
+  });
+  return kept.length > 0 ? kept.join(' ') : PLAIN_FALLBACK;
+}
+
+/** An engine refusal the player will read: in their words, and the AC or DC it may name cut while the table hides them. */
 function playerRefusal(db: Db, campaignId: number, err: Error): ActRefusal {
   const hidden = getSettings(db, campaignId).dc_disclosure !== 'shown';
-  return new ActRefusal(hidden ? scrub(err.message) : err.message, 409);
+  const words = playerWords(err.message);
+  return new ActRefusal(hidden ? scrub(words) : words, 409);
+}
+
+/** Turns watching on or off; on, any roll card already waiting is answered at once as the timeout would. */
+export function setWatch(db: Db, campaignId: number, on: boolean): ActReply {
+  const encounter = requireWindowFight(db, campaignId);
+  db.prepare('UPDATE encounter SET auto_party = ? WHERE id = ?').run(on ? 1 : 0, encounter.id);
+  if (on) {
+    for (const row of openPendingRolls(db, campaignId)) {
+      const context = row.context_json ? (JSON.parse(row.context_json) as { encounter_id?: number }) : null;
+      if (context?.encounter_id !== encounter.id) continue;
+      try {
+        resolvePendingRoll(db, row.id, undefined, 'auto');
+      } catch (err) {
+        if (!(err instanceof RollError)) throw err;
+      }
+    }
+  }
+  return reply(db, campaignId, 'watch', []);
+}
+
+const sweeps = new Map<number, Promise<void>>();
+
+/**
+ * Drives the fight on after a window action that has already been answered, inside the caller's lock scope.
+ * An error is logged and swallowed, never left as an unhandled rejection, so the lock always comes free.
+ */
+export function sweepAfterReply(db: Db, campaignId: number): Promise<void> {
+  const tracked: Promise<void> = driveFight(db, campaignId)
+    .catch((err: unknown) => {
+      console.error(new Date().toISOString(), `the fight drive for campaign ${campaignId} failed:`, err);
+    })
+    .finally(() => {
+      if (sweeps.get(campaignId) === tracked) sweeps.delete(campaignId);
+    });
+  sweeps.set(campaignId, tracked);
+  return tracked;
+}
+
+/** Settles once the campaign's running sweep is done, or at once when none runs. */
+export function sweepDone(campaignId: number): Promise<void> {
+  return sweeps.get(campaignId) ?? Promise.resolve();
 }
 
 /**
@@ -162,13 +241,30 @@ function playerRefusal(db: Db, campaignId: number, err: Error): ActRefusal {
  * The caller holds the campaign's combat lock; a refusal costs nothing, since every engine call runs under its own snapshot.
  */
 export async function act(db: Db, campaignId: number, action: WindowAction): Promise<ActReply> {
+  if (action.kind === 'watch') return setWatch(db, campaignId, action.on);
+  if (action.kind === 'resume') {
+    requireWindowFight(db, campaignId);
+    return reply(db, campaignId, 'resume', []);
+  }
   requireWindowTurn(db, campaignId, action.actor_id);
+  const encounterId = activeEncounter(db, campaignId)!.id;
   try {
     switch (action.kind) {
       case 'move': {
-        const moved = moveToken(db, { campaign_id: campaignId, combatant_id: action.actor_id, to: action.to });
+        // A move the foes strike at is several engine calls; one snapshot ahead of them lets the undo take it all back.
+        const mark = snapshotCombat(db, activeEncounter(db, campaignId)!, 'move_token');
+        let done: Awaited<ReturnType<typeof moveWithReactions>>;
+        try {
+          done = await moveWithReactions(db, campaignId, action.actor_id, { to: action.to });
+        } catch (err) {
+          dropSnapshot(db, mark.id);
+          throw err;
+        }
+        if (!done.interrupted) dropSnapshot(db, mark.id);
+        else dropAllSnapshots(db, encounterId, mark.id);
+        const moved = done.result;
         const paused = moved.paused_for_reactions;
-        return reply(db, campaignId, 'move', moved.log, {
+        return reply(db, campaignId, 'move', done.log, {
           move: {
             position: moved.position,
             movement_left: moved.movement_left,
@@ -181,6 +277,7 @@ export async function act(db: Db, campaignId: number, action: WindowAction): Pro
                   },
                 }
               : {}),
+            ...(done.reacted.length > 0 ? { opportunity_attacks: done.reacted } : {}),
           },
         });
       }
@@ -198,13 +295,14 @@ export async function act(db: Db, campaignId: number, action: WindowAction): Pro
       }
       case 'end_turn': {
         const done = await advanceTurn(db, campaignId);
+        // The turn that ended is out of the window's reach: undo takes back only the turn now running.
+        dropAllSnapshots(db, encounterId);
         return reply(db, campaignId, 'end_turn', done.log);
       }
     }
   } catch (err) {
     // The engine refuses with a plain Error; a programming slip stays an error rather than reading as a refusal.
-    const slip = err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError;
-    if (err instanceof Error && !(err instanceof ActRefusal) && !slip) throw playerRefusal(db, campaignId, err);
+    if (err instanceof Error && !(err instanceof ActRefusal) && !isSlip(err)) throw playerRefusal(db, campaignId, err);
     throw err;
   }
 }
