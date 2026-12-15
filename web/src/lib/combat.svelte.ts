@@ -1,4 +1,5 @@
 // The battle screen's state: the server's BattleState applied as it arrives, plus the fight log it writes.
+import { BeatQueue, beatPauseMs, isBeat, replyMayShow } from './beats';
 import type {
   BattleMap,
   BattleState,
@@ -386,13 +387,29 @@ function dedupeState(state: BattleState): BattleState {
   return legal_actions.length === state.legal_actions.length ? state : { ...state, legal_actions };
 }
 
+/** The store the window's own game store made, for the fight screen to reach its beats and replies. */
+let live: CombatStore | null = null;
+
+export function liveCombat(): CombatStore | null {
+  return live;
+}
+
 export class CombatStore {
   state = $state<BattleState | null>(null);
   log = $state<CombatLogEntry[]>([]);
   /** The last fight's summary, kept until the DM saves a checkpoint. */
   lastEnd = $state<EncounterEnd | null>(null);
+  /** Steps of the other side's turns still waiting to be shown, in a fight the window runs. */
+  beatsWaiting = $state(0);
   /** The encounter whose full log was already asked for, so later snapshots do not refetch it. */
   private historyFor: number | null = null;
+  private beats = new BeatQueue<CombatEventPayload>((payload) => this.show(payload));
+  private beatTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** The game store's own is the live one; the gallery's demo stores pass false. */
+  constructor(register = true) {
+    if (register) live = this;
+  }
 
   get active(): Combatant | null {
     const id = this.state?.active?.id;
@@ -408,8 +425,50 @@ export class CombatStore {
     return revertedLogIds(this.log);
   }
 
-  /** A `combat` event carries the whole state: apply it, no refetch. */
+  /** A `combat` event carries the whole state: apply it, no refetch; in a window-run fight the other side's steps wait their turn. */
   applyEvent(payload: CombatEventPayload): void {
+    // A step from another fight never waits behind this one's.
+    if (this.beats.size > 0 && this.state && this.state.encounter.id !== payload.encounter_id) this.skipBeats();
+    if (isBeat(this.state, payload, this.beats.size)) {
+      this.beats.push(payload);
+      this.pumpBeats();
+      return;
+    }
+    this.show(payload);
+  }
+
+  /** The act route's answer to the player's own call: shown at once, unless a waiting step or a newer event would be overtaken. */
+  applyReply(reply: { log: CombatLogEntry[]; state: BattleState | null }): void {
+    if (!replyMayShow(reply, this.beats.size, this.log[0]?.id ?? 0) || !reply.state) return;
+    this.show({ tool: 'act', encounter_id: reply.state.encounter.id, log: reply.log, state: reply.state });
+  }
+
+  /** Shows every waiting step at once. */
+  skipBeats(): void {
+    if (this.beatTimer !== null) clearTimeout(this.beatTimer);
+    this.beatTimer = null;
+    this.beats.skip();
+    this.beatsWaiting = 0;
+  }
+
+  /** The hook a reaction card will hold: while held no further step shows, and letting go carries on. */
+  holdBeatsForReaction(held: boolean): void {
+    this.beats.held = held;
+    if (!held) this.pumpBeats();
+  }
+
+  /** Shows one step if none showed within the pause, then waits the pause before the next. */
+  private pumpBeats(): void {
+    if (this.beatTimer === null && this.beats.tick()) {
+      this.beatTimer = setTimeout(() => {
+        this.beatTimer = null;
+        this.pumpBeats();
+      }, beatPauseMs());
+    }
+    this.beatsWaiting = this.beats.size;
+  }
+
+  private show(payload: CombatEventPayload): void {
     if (this.state && this.state.encounter.id !== payload.encounter_id) this.log = [];
     this.state = dedupeState(payload.state);
     this.log = mergeLog(this.log, payload.log, this.state.encounter.id);
@@ -418,6 +477,8 @@ export class CombatStore {
   }
 
   applySnapshot(encounter: BattleState | null | undefined): void {
+    // A snapshot is the fight as it stands now, so nothing older may still be waiting to show.
+    if (this.beats.size > 0) this.skipBeats();
     if (!encounter) {
       // The server only reports active encounters: keep the ended fight on screen for its summary.
       if (!this.lastEnd) this.clearEncounter();
@@ -453,6 +514,10 @@ export class CombatStore {
   }
 
   clearEncounter(): void {
+    if (this.beatTimer !== null) clearTimeout(this.beatTimer);
+    this.beatTimer = null;
+    this.beats.clear();
+    this.beatsWaiting = 0;
     this.state = null;
     this.log = [];
     this.lastEnd = null;

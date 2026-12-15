@@ -735,6 +735,8 @@ export interface BattleState {
     seed: number;
     visibility: Visibility;
     outcome: string | null;
+    /** Who runs the fight; absent on an older server, which only knew the chat. */
+    driver?: 'chat' | 'window';
   };
   map: BattleMap;
   round: number;

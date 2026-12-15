@@ -36,6 +36,7 @@ import Settings from '../components/Settings.svelte';
 import Story from '../components/Story.svelte';
 import Threads from '../components/Threads.svelte';
 import TownMap from '../components/TownMap.svelte';
+import TurnBar from '../components/TurnBar.svelte';
 import WizardAbilities from '../components/WizardAbilities.svelte';
 import WizardCharacter from '../components/WizardCharacter.svelte';
 import WizardSetting from '../components/WizardSetting.svelte';
@@ -52,10 +53,11 @@ import TopBar from '../shell/TopBar.svelte';
 import Trail from '../shell/Trail.svelte';
 import OverlayDemo from './demos/OverlayDemo.svelte';
 import ShellDemo from './demos/ShellDemo.svelte';
-import { empty, LONG_NAME, overBudget, stress } from './fixtures/stress';
+import { bossUp, javelinAim, longRefusal, retreatPreview, windowAmbush, windowStress } from './fixtures/fight';
+import { empty, EMPTY_ID, LONG_NAME, overBudget, stress } from './fixtures/stress';
 import type { FixtureWorld } from './fixtures/types';
 import { face, PLACE, vigilReport, westmarch } from './fixtures/westmarch';
-import { decisionStore, noop, noopAsync, rollStore } from './stores';
+import { decisionStore, noop, noopAsync, rollStore, sweepStore, turnDemo } from './stores';
 
 export type GroupId = 'stage' | 'page' | 'card' | 'lens' | 'line' | 'part' | 'shell';
 export const GROUPS: readonly GroupId[] = ['stage', 'page', 'card', 'lens', 'line', 'part', 'shell'];
@@ -111,12 +113,17 @@ const portraitOf = (combatant: { portrait_path: string | null }): string | null 
 export function buildEntries(now: string = new Date().toISOString()): Entry[] {
   const longOnly: Array<[VariantId, FixtureWorld]> = [['long', stress]];
   const nameOf = (world: FixtureWorld) => (id: number): string => world.battle.combatants.find((c) => c.id === id)?.name ?? `#${id}`;
+  /** Bram's turn in a fight the window runs: a walk previewed out of the wolf's reach and a javelin aimed at the prone goblin. */
+  const bramsTurn = () =>
+    turnDemo(windowAmbush, westmarch.campaignId, { plan: { cell: { x: 2, y: 3 }, preview: retreatPreview }, armed: 'Javelin', targetId: 4, aim: { targetId: 4, action: 'Javelin', preview: javelinAim } });
+  const westmarchLog = westmarch.combatLog;
 
   return [
     // --- stages ---
     {
       file: 'components/Battle.svelte', group: 'stage', wide: true,
-      ...perWorld((w, v) => demo(v, Battle, { battle: w.battle, log: w.combatLog, totals: totals(w.combatLog), campaignId: w.campaignId, portraitOf })),
+      normal: demo('normal', Battle, { battle: windowAmbush, log: westmarchLog, totals: totals(westmarchLog), campaignId: westmarch.campaignId, portraitOf, turn: bramsTurn(), keyless: true }),
+      stress: STRESS.map(([v, w]) => demo(v, Battle, { battle: w.battle, log: w.combatLog, totals: totals(w.combatLog), campaignId: w.campaignId, portraitOf, keyless: true })),
     },
     {
       file: 'components/Story.svelte', group: 'stage', wide: true,
@@ -248,7 +255,11 @@ export function buildEntries(now: string = new Date().toISOString()): Entry[] {
     },
 
     // --- maps and lenses ---
-    { file: 'components/BattleMap.svelte', group: 'lens', wide: true, ...perWorld((w, v) => demo(v, BattleMap, { battle: w.battle, log: w.combatLog, campaignId: w.campaignId })) },
+    {
+      file: 'components/BattleMap.svelte', group: 'lens', wide: true,
+      normal: demo('normal', BattleMap, { battle: windowAmbush, log: westmarchLog, campaignId: westmarch.campaignId, turn: bramsTurn() }),
+      stress: STRESS.map(([v, w]) => demo(v, BattleMap, { battle: w.battle, log: w.combatLog, campaignId: w.campaignId })),
+    },
     { file: 'components/RegionMap.svelte', group: 'lens', ...perWorld((w, v) => demo(v, RegionMap, { map: w.regionMap })) },
     { file: 'components/RegionMapPanel.svelte', group: 'lens', ...perWorld((w, v) => demo(v, RegionMapPanel, { campaignId: w.campaignId, version: 0 })) },
     {
@@ -271,6 +282,18 @@ export function buildEntries(now: string = new Date().toISOString()): Entry[] {
     {
       file: 'components/InitiativeBar.svelte', group: 'line', wide: true,
       ...perWorld((w, v) => demo(v, InitiativeBar, { combatants: w.battle.combatants, activeId: w.battle.active?.id ?? null, round: w.battle.round, surprised: surprisedIds(w.combatLog), portraitOf })),
+    },
+    {
+      file: 'components/TurnBar.svelte', group: 'line', wide: true,
+      normal: demo('normal', TurnBar, { turn: bramsTurn(), keyless: true }),
+      stress: [
+        demo('long', TurnBar, {
+          turn: turnDemo(windowStress, stress.campaignId, { armed: 'Heavy Crossbow of Saint Wendreth', nudge: { action: true, bonus: true }, note: longRefusal }),
+          keyless: true,
+        }),
+        demo('long', TurnBar, { turn: turnDemo(bossUp.state, westmarch.campaignId, { combat: sweepStore() }), keyless: true }),
+        demo('empty', TurnBar, { turn: turnDemo({ ...empty.battle, encounter: { ...empty.battle.encounter, driver: 'window' } }, EMPTY_ID), keyless: true }),
+      ],
     },
     {
       file: 'components/LastScene.svelte', group: 'line',

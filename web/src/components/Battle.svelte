@@ -4,9 +4,13 @@
   import FightLog from './FightLog.svelte';
   import Help from './Help.svelte';
   import InitiativeBar from './InitiativeBar.svelte';
+  import TurnBar from './TurnBar.svelte';
+  import { untrack } from 'svelte';
   import { undoCombat } from '../lib/api';
+  import { windowRun } from '../lib/beats';
   import { actionHelpKey } from '../lib/rulesHelp';
-  import { cardDistanceFt, conditionEffects, splitHint, surprisedIds, type Totals } from '../lib/combat.svelte';
+  import { cardDistanceFt, conditionEffects, liveCombat, splitHint, surprisedIds, type Totals } from '../lib/combat.svelte';
+  import { TurnController } from '../lib/turn.svelte';
   import type { BattleState, Combatant, CombatLogEntry } from '../lib/types';
   import { strings } from '../shell/strings';
 
@@ -16,13 +20,31 @@
     totals,
     campaignId,
     portraitOf = () => null,
+    turn: given = null,
+    keyless = false,
   }: {
     battle: BattleState;
     log: CombatLogEntry[];
     totals: Map<number, Totals>;
     campaignId: number;
     portraitOf?: (combatant: Combatant) => string | null;
+    /** The gallery hands in a controller already showing a preview; the window makes its own. */
+    turn?: TurnController | null;
+    /** Mounted without the fight's keys, as each gallery entry is. */
+    keyless?: boolean;
   } = $props();
+
+  // One controller for the panel's life: the map, the turn bar and the keys share it.
+  // svelte-ignore state_referenced_locally
+  const turn = given ?? new TurnController(liveCombat());
+  $effect.pre(() => {
+    const shown = battle;
+    const id = campaignId;
+    untrack(() => turn.sync(shown, id));
+  });
+
+  const byWindow = $derived(windowRun(battle));
+  const listed = $derived(byWindow ? turn.sorted.listed : battle.legal_actions);
 
   const party = $derived(battle.combatants.filter((c) => c.team === 'party'));
   const foes = $derived(battle.combatants.filter((c) => c.team !== 'party'));
@@ -40,7 +62,7 @@
   async function undo(): Promise<void> {
     try {
       await undoCombat(campaignId);
-      undoNote = 'Took back the last action.';
+      undoNote = strings.battle.undo.done;
     } catch (failure) {
       undoNote = failure instanceof Error ? failure.message : String(failure);
     }
@@ -48,15 +70,19 @@
   }
 </script>
 
-<div class="head">
-  <button type="button" class="label" aria-expanded={confirmUndo} onclick={() => (confirmUndo = !confirmUndo)}>
-    Undo last action
+{#snippet undoControls()}
+  <button type="button" class="label undo" aria-expanded={confirmUndo} onclick={() => (confirmUndo = !confirmUndo)}>
+    {strings.battle.undo.ask}
   </button>
   {#if confirmUndo}
-    <button type="button" class="label go" onclick={undo}>Take it back</button>
+    <button type="button" class="label undo go" onclick={undo}>{strings.battle.undo.confirm}</button>
   {/if}
   {#if undoNote}<span class="muted note">{undoNote}</span>{/if}
-</div>
+{/snippet}
+
+{#if !byWindow}
+  <div class="head">{@render undoControls()}</div>
+{/if}
 
 <InitiativeBar
   combatants={battle.combatants}
@@ -66,7 +92,11 @@
   {portraitOf}
 />
 
-<BattleMap {battle} {log} {campaignId} />
+<BattleMap {battle} {log} {campaignId} turn={byWindow ? turn : null} />
+
+{#if byWindow}
+  <TurnBar {turn} undo={undoControls} {keyless} />
+{/if}
 
 <section>
   <h2 class="section-title">Your side</h2>
@@ -108,11 +138,12 @@
   {/if}
 </section>
 
+{#if !byWindow || (turn.actor && listed.length > 0)}
 <section>
   <h2 class="section-title">What can I do</h2>
-  {#if active && active.team === 'party' && battle.legal_actions.length > 0}
+  {#if active && active.team === 'party' && listed.length > 0}
     <ul class="actions">
-      {#each battle.legal_actions as action (action.id)}
+      {#each listed as action (action.id)}
         {@const said = splitHint(action.hint)}
         <li>
           <span class="what"><Help k={actionHelpKey(action.id)} text={action.label} /></span>
@@ -125,13 +156,14 @@
         </li>
       {/each}
     </ul>
-    <p class="label ask">{strings.battle.pickOne}</p>
+    {#if !byWindow}<p class="label ask">{strings.battle.pickOne}</p>{/if}
   {:else if battle.active}
     <p class="empty">Waiting for {battle.active.name}…</p>
   {:else}
     <p class="empty">No one is up.</p>
   {/if}
 </section>
+{/if}
 
 <FightLog {log} combatants={battle.combatants} {totals} />
 
@@ -143,12 +175,12 @@
     gap: 0.4rem;
   }
 
-  .head button {
+  .undo {
     text-transform: none;
     letter-spacing: 0.04em;
   }
 
-  .head .go {
+  .undo.go {
     color: var(--accent);
     border-color: var(--accent);
   }
