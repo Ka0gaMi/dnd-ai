@@ -633,6 +633,82 @@ describe('keys while a call is in flight', () => {
     await flush();
     expect(slow.sent).toEqual([{ kind: 'use', actor_id: 1, action_name: 'dodge' }]);
   });
+
+  /** Help pressed with "Do it" during Dodge's call, then Shove opened and filled before the reply. */
+  function doItThenAnother(turn: TurnController): void {
+    void turn.choose(button(turn, 'dodge'));
+    void turn.choose(button(turn, 'help'));
+    turn.pickCreature('target_id', 2);
+    void turn.sendPicker();
+    void turn.choose(button(turn, 'shove'));
+    turn.pickCreature('target_id', 3);
+    expect(turn.picker?.id).toBe('shove');
+  }
+
+  it('sends a "Do it" pressed during a call once, with the picker it was pressed on, never the one open by then', async () => {
+    const slow = slowDeps();
+    const turn = new TurnController(null, slow.d);
+    turn.sync(fight(), 7);
+    doItThenAnother(turn);
+    expect(slow.sent).toHaveLength(1);
+    slow.answer();
+    await flush();
+    expect(slow.sent).toEqual([
+      { kind: 'use', actor_id: 1, action_name: 'dodge' },
+      { kind: 'use', actor_id: 1, action_name: 'help', target_id: 2 },
+    ]);
+    slow.answer();
+    await flush();
+    expect(slow.sent).toHaveLength(2);
+    // The second picker is the player's own work: it stays open with its picks, unsent.
+    expect(turn.picker).toMatchObject({ id: 'shove', picks: { target_id: { kind: 'creature', id: 3 } } });
+  });
+
+  it('drops a waiting "Do it" when the turn has passed, and sends nothing in its place', async () => {
+    const slow = slowDeps();
+    const combat = new CombatStore(false);
+    combat.applySnapshot(fight());
+    const turn = new TurnController(combat, slow.d);
+    turn.sync(combat.state!, 7);
+    doItThenAnother(turn);
+    combat.applySnapshot(fight({}, 3));
+    turn.sync(combat.state!, 7);
+    slow.answer();
+    await flush();
+    expect(slow.sent).toEqual([{ kind: 'use', actor_id: 1, action_name: 'dodge' }]);
+  });
+
+  it('drops a waiting "Do it" whose action is no longer legal, and sends nothing in its place', async () => {
+    for (const legal of [LEGAL.filter((a) => a.id !== 'help'), LEGAL.map((a) => (a.id === 'help' ? { ...a, needs: { ...help, unavailable: 'Your action is spent.' } } : a))]) {
+      const slow = slowDeps();
+      const combat = new CombatStore(false);
+      combat.applySnapshot(fight());
+      const turn = new TurnController(combat, slow.d);
+      turn.sync(combat.state!, 7);
+      doItThenAnother(turn);
+      // The event that Help is gone arrives before the reply.
+      combat.applySnapshot(fight({ legal_actions: legal }));
+      turn.sync(combat.state!, 7);
+      slow.answer();
+      await flush();
+      expect(slow.sent).toEqual([{ kind: 'use', actor_id: 1, action_name: 'dodge' }]);
+    }
+  });
+
+  it('drops a waiting turn-bar button with nothing to fill once its action is no longer legal', async () => {
+    const slow = slowDeps();
+    const combat = new CombatStore(false);
+    combat.applySnapshot(fight());
+    const turn = new TurnController(combat, slow.d);
+    turn.sync(combat.state!, 7);
+    void turn.choose({ id: 'dash', name: 'dash', text: 'Dash', hint: '', needs: { kind: 'use', fixed: { action_name: 'dash' }, fields: [] } });
+    void turn.choose(button(turn, 'dodge'));
+    combat.applySnapshot(fight({ legal_actions: LEGAL.filter((a) => a.id !== 'dodge') }));
+    turn.sync(combat.state!, 7);
+    slow.answer();
+    await flush();
+    expect(slow.sent).toEqual([{ kind: 'use', actor_id: 1, action_name: 'dash' }]);
+  });
 });
 
 // --- the fight screen's loose ends ----------------------------------------------------------

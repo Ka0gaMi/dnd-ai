@@ -311,8 +311,11 @@ export function buildEntries(now: string = new Date().toISOString()): Entry[] {
     },
     {
       file: 'components/DeathCard.svelte', group: 'card', wide: true,
-      normal: demo('normal', DeathCard, { name: 'Bram', fightOver: false, choices: ['rewind', 'back'], onchoose: noopAsync, onkeep: noopAsync }),
-      stress: [demo('long', DeathCard, { name: LONG_NAME, fightOver: true, choices: ['rewind', 'again', 'back'], onchoose: noopAsync, onkeep: noopAsync })],
+      normal: demo('normal', DeathCard, { name: 'Bram', fightOver: false, choices: ['fight-on', 'rewind', 'back'], onchoose: noopAsync, onkeep: noopAsync }),
+      stress: [
+        demo('long', DeathCard, { name: LONG_NAME, fightOver: true, choices: ['rewind', 'again', 'back'], onchoose: noopAsync, onkeep: noopAsync }),
+        demo('long', DeathCard, { name: LONG_NAME, fightOver: false, choices: ['fight-on', 'rewind', 'back'], onchoose: noopAsync, onkeep: noopAsync }),
+      ],
     },
     {
       file: 'components/TipCard.svelte', group: 'card', wide: true,

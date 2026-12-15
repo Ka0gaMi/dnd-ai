@@ -6,7 +6,8 @@ import RollPrompt from '../src/components/RollPrompt.svelte';
 import { BEAT_MS, BeatQueue, snapshotNewer } from '../src/lib/beats';
 import { closingChoices, closingWords, defeatSentence, endedWindowFight, skirmishOf } from '../src/lib/closing';
 import { CombatStore } from '../src/lib/combat.svelte';
-import { deathChoices, fallenLines, pcDied, railState, STALL_MS, stalledFight } from '../src/lib/fallen';
+import { fightKey, type FightKeyPress } from '../src/lib/act';
+import { deathCard, deathChoices, fallenLines, keepFoughtOn, pcDied, railState, STALL_MS, stalledFight } from '../src/lib/fallen';
 import { ReactionStore, type ReactionCard } from '../src/lib/reactions.svelte';
 import { rollLimit, rollTimer, RollPromptStore } from '../src/lib/rollprompt.svelte';
 import type { FightRecord, SkirmishItem } from '../src/lib/skirmish';
@@ -510,11 +511,70 @@ describe('going down and dying', () => {
     expect(pcDied(battle({ combatants: [{ ...borg, alive: false, hp_current: 0 }, elowen, ghoul] }))).toBe(true);
     expect(pcDied(battle({ combatants: [{ ...borg, hp_current: 0 }, elowen, ghoul] }))).toBe(false);
     expect(pcDied(null)).toBe(false);
-    // While the rest fight on, another go is refused by the server, so it is not offered.
-    expect(deathChoices({ fightOver: false, skirmishId: 3, hasCheckpoint: true })).toEqual(['rewind', 'back']);
+    // While the rest fight on, another go is refused by the server, so it is not offered; fighting on with them is.
+    expect(deathChoices({ fightOver: false, skirmishId: 3, hasCheckpoint: true })).toEqual(['fight-on', 'rewind', 'back']);
     expect(deathChoices({ fightOver: true, skirmishId: 3, hasCheckpoint: true })).toEqual(['rewind', 'again', 'back']);
     expect(deathChoices({ fightOver: true, skirmishId: null, hasCheckpoint: false })).toEqual(['back']);
     expect(strings.fightCards.death.what('Borg')).toBe('Borg has died.');
+  });
+});
+
+describe('the death card while the rest of the party fights on', () => {
+  const dead = { ...borg, alive: false, hp_current: 0 };
+  /** Elowen's turn, with the player character dead. */
+  const running = battle({ combatants: [dead, elowen, ghoul], active: 2 });
+  const ended = battle({ combatants: [dead, elowen, { ...ghoul, alive: false }], active: null, status: 'ended', outcome: 'victory' });
+  const roll: DockCard = { kind: 'roll', key: 'roll:9', seq: 9, at: 1000, label: '', what: '', enter: true };
+  const react: DockCard = { kind: 'reaction', key: 'reaction:4', seq: 4, at: 1000, label: '', what: '', enter: false };
+  /** The dock's front card, and whether it holds the fight's keys as `DOCK_HOLDS_KEYS` reads the page. */
+  const front = (cards: DockCard[]): DockCard | undefined => orderCards(cards, CARD_PRIORITY, heldCard(cards))[0];
+  const holds = (cards: DockCard[]): boolean => front(cards) !== undefined && front(cards)!.quiet !== true;
+  const key = (k: string, dockWaiting: boolean): FightKeyPress => ({ key: k, shift: false, modified: false, repeat: false, source: null, modalOpen: false, dockWaiting });
+  const companionTurn = { windowRun: true, myTurn: true, moveMode: false, armed: false, nudgeOpen: false };
+  const moving = { ...companionTurn, moveMode: true };
+
+  it('leaves the fight’s keys to a companion’s turn: M, the arrows and M again', () => {
+    const card = deathCard(running, null)!;
+    expect(card).toMatchObject({ kind: 'death', key: 'death', enter: false, quiet: true, what: 'Borg has died.' });
+    expect(holds([card])).toBe(false);
+    expect(fightKey(key('m', holds([card])), companionTurn)).toEqual({ kind: 'move-mode' });
+    expect(fightKey(key('ArrowRight', holds([card])), moving)).toEqual({ kind: 'cursor', dx: 1, dy: 0 });
+    expect(fightKey(key('m', holds([card])), moving)).toEqual({ kind: 'confirm-move' });
+    // Behind it a tip still waits, and the death card still leads it.
+    expect(front([tipCard('turn'), card])?.kind).toBe('death');
+  });
+
+  it('offers fighting on with the others; once taken it is gone for that fight, and a new snapshot does not bring it back', () => {
+    expect(deathChoices({ fightOver: false, skirmishId: 3, hasCheckpoint: true })).toEqual(['fight-on', 'rewind', 'back']);
+    expect(strings.fightCards.death['fight-on']).toBe('Fight on with the others');
+    expect(deathCard(running, running.encounter.id)).toBeNull();
+    const next = battle({ combatants: [dead, { ...elowen, x: 2 }, ghoul], active: 3 });
+    expect(keepFoughtOn(next, 5)).toBe(5);
+    expect(deathCard(next, keepFoughtOn(next, 5))).toBeNull();
+    // A moment with no fight state (a reconnect) keeps it; another fight, or a rewind that brings Borg back, lets it go.
+    expect(keepFoughtOn(null, 5)).toBe(5);
+    expect(keepFoughtOn(battle({ id: 6, combatants: [dead, elowen, ghoul] }), 5)).toBeNull();
+    expect(keepFoughtOn(battle({ combatants: [borg, elowen, ghoul] }), 5)).toBeNull();
+    expect(strings.fightCards.death.foughtOn('Borg')).toContain('Borg');
+  });
+
+  it('lets a roll or a reaction that arrives meanwhile take the front, and the fight’s keys with it', () => {
+    const card = deathCard(running, null)!;
+    for (const cards of [[card, react], [roll, card], [card, react, roll]]) {
+      expect(front(cards)?.kind).not.toBe('death');
+      expect(holds(cards)).toBe(true);
+      expect(fightKey(key('m', holds(cards)), companionTurn)).toEqual({ kind: 'none' });
+    }
+  });
+
+  it('stands as today once the fight is over: the closing card heads the scene, and the death card has its choices', () => {
+    expect(endedWindowFight(ended)).toBe(true);
+    expect(closingChoices({ skirmishId: 3, hasCheckpoint: true })).toEqual(['same', 'new', 'rewind', 'back']);
+    for (const foughtOn of [null, 5]) {
+      expect(deathCard(ended, foughtOn)).toMatchObject({ kind: 'death', quiet: false });
+    }
+    expect(deathChoices({ fightOver: true, skirmishId: 3, hasCheckpoint: true })).toEqual(['rewind', 'again', 'back']);
+    expect(deathCard(battle({ combatants: [dead, elowen, ghoul], driver: 'chat' }), null)).toBeNull();
   });
 });
 

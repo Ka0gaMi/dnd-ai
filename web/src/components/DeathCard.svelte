@@ -84,7 +84,7 @@
   </div>
 {/snippet}
 
-<!-- Not dismissible by accident: there is no close, and no key answers it. -->
+<!-- Not dismissible by accident: no key answers it, and only its own "fight on" puts it away while the fight runs. -->
 <section class="death">
   <CardFrame kind={words.kind} what={words.what(name)} {body} {actions} />
 </section>
