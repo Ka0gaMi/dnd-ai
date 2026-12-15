@@ -1,5 +1,5 @@
 // The fight record of a skirmish, read off the ended encounter and its fight log; it carries no foe's hit points.
-import { combatLog, listCombatants, type EncounterRow, type Team } from '../combat/state.js';
+import { combatLog, listCombatants, type EncounterRow, type OutcomeDetail, type Team } from '../combat/state.js';
 import type { Db } from '../db/connection.js';
 
 export interface RecordCombatant {
@@ -14,6 +14,8 @@ export interface RecordCombatant {
 
 export interface FightRecord {
   outcome: string | null;
+  /** What the foes did with a beaten party, as the battle state carried it while the fight ran; null for any other ending. */
+  outcome_detail: OutcomeDetail | null;
   rounds: number;
   combatants: RecordCombatant[];
   /** The most damage one blow dealt: every damage line of one action on one target, taken together. */
@@ -30,6 +32,16 @@ interface DamagePayload {
   downed?: boolean;
   dead?: boolean;
   result?: { applied?: number; hp_current?: number; downed?: boolean; dead?: boolean };
+}
+
+function outcomeDetail(encounter: EncounterRow): OutcomeDetail | null {
+  if (!encounter.outcome_detail) return null;
+  try {
+    const detail = JSON.parse(encounter.outcome_detail) as Partial<OutcomeDetail> | null;
+    return detail && typeof detail.defeat === 'string' && typeof detail.by === 'string' ? { defeat: detail.defeat, by: detail.by } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The record of an ended fight, totalled the way the engine's end-of-fight summary totals it; null while it runs. */
@@ -70,6 +82,7 @@ export function fightRecord(db: Db, encounter: EncounterRow): FightRecord | null
   const best = hits.reduce<(typeof hits)[number] | null>((top, hit) => (!top || hit.amount > top.amount ? hit : top), null);
   return {
     outcome: encounter.outcome,
+    outcome_detail: outcomeDetail(encounter),
     rounds: encounter.round,
     combatants: [...totals.values()],
     biggest_hit: best ? { by: byId.get(best.by)!.name, on: byId.get(best.on)!.name, amount: best.amount } : null,

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { CombatBusyError } from '../../combat/mutex.js';
 import { campaignListItem } from '../../core/campaign.js';
 import type { Db } from '../../db/connection.js';
-import { ownCharacters } from '../../skirmish/copy-character.js';
+import { ownCharacters, plannedParty } from '../../skirmish/copy-character.js';
 import { bestiary, difficultyOf, SkirmishRefusal } from '../../skirmish/foes.js';
 import { abandon, launchSkirmish, recipeFor, rematch, type Launched } from '../../skirmish/launch.js';
 import { getSkirmish, LIMITS, listSkirmishes, scenarioList, skirmishItem } from '../../skirmish/saves.js';
@@ -14,21 +14,27 @@ const foesSchema = z.array(z.object({ creature: z.string().trim().min(1).max(80)
 
 const optionsSchema = z.object({ class: z.string().trim().min(1).max(40).optional(), level: z.number().int().optional() }).strict();
 
+const partyFromSchema = z
+  .object({ character_id: z.number().int(), companion_ids: z.array(z.number().int()).max(20).optional() })
+  .strict();
+
 const launchSchema = z
   .object({
     scenario: z.string().trim().min(1).max(40),
     options: optionsSchema.optional(),
     foes: foesSchema.optional(),
     size: z.enum(LIMITS.sizes).optional(),
-    party_from: z
-      .object({ character_id: z.number().int(), companion_ids: z.array(z.number().int()).max(20).optional() })
-      .strict()
-      .optional(),
+    party_from: partyFromSchema.optional(),
   })
   .strict();
 
 const difficultySchema = z
-  .object({ scenario: z.string().trim().min(1).max(40), options: optionsSchema.optional(), foes: foesSchema.optional() })
+  .object({
+    scenario: z.string().trim().min(1).max(40),
+    options: optionsSchema.optional(),
+    foes: foesSchema.optional(),
+    party_from: partyFromSchema.optional(),
+  })
   .strict();
 
 const rematchSchema = z.object({ seed: z.enum(['same', 'new']) }).strict();
@@ -78,7 +84,9 @@ export default function registerSkirmishRoutes(app: Express, db: Db): void {
     }
     try {
       const recipe = recipeFor(parsed.data);
-      res.json({ difficulty: difficultyOf(SCENARIOS[recipe.scenario].party(recipe.options), recipe.foes) });
+      // The player's own character and companions are measured at their levels, refused as the launch refuses them.
+      const party = recipe.party_from ? plannedParty(db, recipe.party_from) : SCENARIOS[recipe.scenario].party(recipe.options);
+      res.json({ difficulty: difficultyOf(party, recipe.foes) });
     } catch (err) {
       refuse(res, err);
     }

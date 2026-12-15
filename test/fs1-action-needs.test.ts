@@ -126,17 +126,6 @@ function playerActions(f: Fight): LegalAction[] {
   return legalActions(active, active.character_id ? combatSheet(db, active.character_id) : null, true, { db, encounter, combatants });
 }
 
-function unequipArmor(combatantId: number): void {
-  const characterId = listCombatants(db, activeEncounterId()).find((c) => c.id === combatantId)!.character_id!;
-  const row = db.prepare('SELECT inventory_json FROM character WHERE id = ?').get(characterId) as { inventory_json: string };
-  const items = (JSON.parse(row.inventory_json) as Array<{ name: string; equipped?: boolean }>).map((item) =>
-    /armor/i.test(item.name) ? { ...item, equipped: false } : item,
-  );
-  db.prepare('UPDATE character SET inventory_json = ? WHERE id = ?').run(JSON.stringify(items), characterId);
-}
-
-const activeEncounterId = (): number => (db.prepare("SELECT id FROM encounter WHERE status = 'active' ORDER BY id DESC LIMIT 1").get() as { id: number }).id;
-
 const firstCandidates = (needs: ActionNeeds, field: NeedField): number[] => {
   if (field.kind !== 'creature' && field.kind !== 'creatures') return [];
   const option = needs.fields.find((one) => one.kind === 'choice' && one.required && one.options[0]?.candidates);
@@ -332,8 +321,6 @@ describe('every legal action round-trips from its needs alone', () => {
       { creature: 'Goblin Warrior', count: 3 },
     ]);
     const [[who, id]] = [...f.members];
-    // The practice Sorcerer is built in Leather Armor it is not trained in, which bars every spell; it fights without it here.
-    if (cls === 'Sorcerer') unequipArmor(id!);
     const tally = await roundTrip(f, `${cls} ${who}`, id!);
     console.log(report(tally));
     if (process.env.NEEDS_DUMP) writeFileSync(`${process.env.NEEDS_DUMP}.${cls}`, JSON.stringify({ ...tally, list: (stage(f, id!), playerActions(f)) }, null, 1));

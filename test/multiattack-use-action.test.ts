@@ -293,7 +293,7 @@ describe('undo_last_combat_action around a Multiattack', () => {
 describe('the turn view of a monster mid-Multiattack', () => {
   it('keeps listing its attacks while swings remain, and drops them after the last', async () => {
     const { sela, borg } = await selaVsBorg();
-    const attacks = () => getBattleState(db, campaignId)!.legal_actions.filter((a) => a.id.startsWith('attack:'));
+    const attacks = () => getBattleState(db, campaignId, false)!.legal_actions.filter((a) => a.id.startsWith('attack:'));
     const offered = (): string[] => attacks().map((a) => a.id);
     const all = ['attack:Scimitar', 'attack:Pistol', 'attack:Hand Crossbow'];
     expect(offered()).toEqual(all);

@@ -118,6 +118,59 @@ function resistanceCantrip(db: Db, encounter: EncounterRow, target: Combatant, a
 }
 
 /**
+ * One instance of damage, by creature: every part and rider of one hit, or a spell's damage and what rides on
+ * it. A creature is in it once the instance has reached it at 0 HP, with the damage it has taken down there.
+ */
+export type DamageInstance = Map<number, { carried: number }>;
+
+export const damageInstance = (): DamageInstance => new Map();
+
+/**
+ * A later part of an instance that already reached this character at 0 HP: temporary hit points soak it first,
+ * and what is left only counts toward the instance's massive damage, never toward another failure.
+ */
+function laterPartAtZero(
+  db: Db,
+  encounter: EncounterRow,
+  target: Combatant,
+  characterId: number,
+  input: { amount: number; type?: string | null; source?: string },
+  applied: number,
+  note: string | null,
+  carried: number,
+  instance: DamageInstance,
+): DamageResult {
+  const absorbed = target.alive ? Math.min(target.temp_hp, applied) : 0;
+  const pc = (amount: number) =>
+    applyPcDamage(db, {
+      campaign_id: encounter.campaign_id,
+      character_id: characterId,
+      amount,
+      type: input.type ?? undefined,
+      source: input.source,
+      mirror: false,
+    });
+  if (absorbed > 0) pc(absorbed);
+  const rest = target.alive ? applied - absorbed : 0;
+  const total = carried + rest;
+  instance.set(target.id, { carried: total });
+  // The instance's damage below 0 reaching the maximum is massive damage, which kills whatever the failures say.
+  if (rest > 0 && total >= target.hp_max) pc(total);
+  mirrorCharacter(db, target);
+  saveCombatant(db, target);
+  return {
+    rolled: input.amount,
+    applied,
+    absorbed_by_temp_hp: absorbed,
+    resistance: note,
+    hp_current: target.hp_current,
+    hp_max: target.hp_max,
+    downed: target.hp_current === 0 && target.alive,
+    dead: !target.alive,
+  };
+}
+
+/**
  * Applies damage of one type to one combatant. The PC and companions go through character.ts so their
  * sheets stay the single source of truth; monsters are resolved here against the combatant row.
  */
@@ -135,6 +188,8 @@ export function damageCombatant(
     ignore_resistance?: boolean;
     /** Overchannel's backlash: neither Resistance nor Immunity softens it. */
     ignore_immunity?: boolean;
+    /** The hit or casting this damage is one part of, so a creature at 0 HP owes its failures once for all of it. */
+    instance?: DamageInstance;
   },
 ): DamageResult {
   const read = damageFactor(damageLinesOf(db, target), input.type ?? null);
@@ -163,6 +218,13 @@ export function damageCombatant(
 
   const characterId = characterOf(target);
   let knockedOut = false;
+  // SRD 5.2.1, Damage at 0 Hit Points: "If you take any damage while you have 0 Hit Points, you suffer a Death
+  // Saving Throw failure", two from a Critical Hit; every part of one hit is that one damage, so it owes them once.
+  const prior = input.instance?.get(target.id);
+  if (characterId && prior && target.hp_current === 0) {
+    return laterPartAtZero(db, encounter, target, characterId, input, applied, note, prior.carried, input.instance!);
+  }
+  const hpBefore = target.hp_current;
   if (characterId) {
     const pcResult = applyPcDamage(db, {
       campaign_id: encounter.campaign_id,
@@ -196,6 +258,11 @@ export function damageCombatant(
     mirrorCharacter(db, target);
     saveCombatant(db, target);
     if (knockedOut) logKnockOut(db, encounter, target);
+    // Reaching them at 0, or dropping them there, puts them in the instance with what got past their hit points.
+    const below = applied - pcResult.absorbed_by_temp_hp - hpBefore;
+    if (input.instance && !knockedOut && target.hp_current === 0 && below >= 0 && (hpBefore > 0 || below > 0)) {
+      input.instance.set(target.id, { carried: below });
+    }
     return {
       rolled: input.amount,
       applied,
@@ -215,14 +282,18 @@ export function damageCombatant(
   // neutrals die at 0 HP.
   const diesAtZero = target.kind === 'monster' && target.team !== 'party';
   if (remaining > 0 && target.hp_current === 0 && !diesAtZero) {
-    // Damage at 0 HP undoes a stabilisation and costs a death save, two on a critical; massive damage still kills.
+    // Damage at 0 HP undoes a stabilisation and costs a death save, two on a critical, once per instance; the
+    // instance's damage down here reaching the maximum is massive damage, which still kills.
     target.flags = { ...target.flags, stable: undefined };
-    target.death_saves.failures += input.critical ? 2 : 1;
-    if (target.death_saves.failures >= 3 || remaining >= target.hp_max) target.alive = false;
+    if (!prior) target.death_saves.failures += input.critical ? 2 : 1;
+    const carried = (prior?.carried ?? 0) + remaining;
+    input.instance?.set(target.id, { carried });
+    if (target.death_saves.failures >= 3 || carried >= target.hp_max) target.alive = false;
   } else if (remaining > 0) {
     const after = target.hp_current - remaining;
     if (after <= 0) {
       target.hp_current = 0;
+      if (!input.knock_out && !diesAtZero) input.instance?.set(target.id, { carried: -after });
       if (input.knock_out) {
         // 2024 Knock Out: 1 HP and Unconscious, and it starts a Short Rest; no stable flag is needed.
         target.hp_current = 1;

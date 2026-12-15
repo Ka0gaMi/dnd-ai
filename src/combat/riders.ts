@@ -32,7 +32,7 @@ import { spendFeatureCost } from './resources.js';
 import { noteRoll } from './roll-record.js';
 import { criticalExpr, rollDamage } from './damage-math.js';
 import { askPlayer, rollSave } from './d20.js';
-import { mirrorCharacter, isDowned, damageCombatant, healCombatant } from './hp.js';
+import { mirrorCharacter, isDowned, damageCombatant, healCombatant, type DamageInstance } from './hp.js';
 import { afterDamage, type EffectInput, endEffect, attachEffect } from './effects.js';
 import { droppedToZero, afterKill } from './outcome.js';
 import { pushToken } from './movement.js';
@@ -305,6 +305,8 @@ export async function applyHitRiders(
   critical: boolean,
   /** True when the caller sums this rider damage with the rest of the hit and makes one concentration save. */
   deferAfterDamage = false,
+  /** The hit's own instance of damage, which the riders' damage is part of. */
+  instance?: DamageInstance,
 ): Promise<{ log: CombatLogEntry[]; applied: Array<Record<string, unknown>>; damage: number }> {
   const log: CombatLogEntry[] = [];
   const applied: Array<Record<string, unknown>> = [];
@@ -405,6 +407,7 @@ export async function applyHitRiders(
         type: rider.damage_type,
         source: `${attacker.name}'s ${rider.feature}`,
         critical,
+        ...(instance ? { instance } : {}),
         ...(boon && physical ? { ignore_resistance: true } : {}),
       });
       applied.push({
@@ -486,6 +489,7 @@ export async function applyHitRiders(
             amount: rolled.total,
             type: rider.damage.type,
             source: `${attacker.name}'s ${rider.feature}`,
+            ...(instance ? { instance } : {}),
           });
           applied.push({ feature: rider.feature, damage: result.applied, expr: rolled.expr, type: rider.damage.type });
           damageDealt += result.applied;
