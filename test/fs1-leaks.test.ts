@@ -364,8 +364,8 @@ describe('B3a: the target AC on the player attack card', () => {
   it('is on no surface of the roll while dc_disclosure is hidden', async () => {
     const { campaignId } = campaign('B3a');
     const { pc, goblin } = await goblinBeside(campaignId);
-    // An AC no other number in these replies carries, so any trace of it is the leak.
-    db.prepare('UPDATE combatant SET ac = 731 WHERE id = ?').run(goblin.id);
+    // An AC longer than any run of digits a timestamp or an id carries, so any trace of it is the leak.
+    db.prepare('UPDATE combatant SET ac = 73177 WHERE id = ?').run(goblin.id);
     updateSettings(db, campaignId, { player_rolls: 'all', cheat_mode: true });
     const socket = await playerSocket(campaignId);
     const clicker = answerCards(campaignId, 'cheat');
@@ -377,7 +377,7 @@ describe('B3a: the target AC on the player attack card', () => {
     }
     const seen = [...clicker.seen, ...socket.seen, ...(await afterwards(campaignId))];
     expect(clicker.cards.map((card) => card.roll_type)).toEqual(['attack']);
-    expect(leaking(withoutTokenAc(seen), /731/)).toEqual([]);
+    expect(leaking(withoutTokenAc(seen), /73177/)).toEqual([]);
   });
 });
 
