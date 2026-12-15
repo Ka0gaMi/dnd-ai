@@ -158,6 +158,14 @@ interface Worlds {
 const MUTATIONS: Record<string, (w: Worlds) => Mutation[] | Promise<Mutation[]>> = {
   // First, so the last combat action it takes back is still the Ready line and its dm_note.
   'POST /api/campaigns/:id/combat/undo': ({ main }) => [{ url: `/api/campaigns/${main.campaignId}/combat/undo` }],
+  // The planted fight becomes the window's to run on the player character's turn, so the reply is a real turn's log and state.
+  'POST /api/campaigns/:id/combat/act': async ({ main }) => {
+    const { activeEncounter, listCombatants } = await import('../src/combat/state.js');
+    const encounter = activeEncounter(db, main.campaignId)!;
+    const index = listCombatants(db, encounter.id).findIndex((c) => c.id === main.pcCombatant);
+    db.prepare("UPDATE encounter SET driver = 'window', turn_index = ? WHERE id = ?").run(index, encounter.id);
+    return [{ url: `/api/campaigns/${main.campaignId}/combat/act`, body: { kind: 'end_turn', actor_id: main.pcCombatant } }];
+  },
   'POST /api/campaigns/:id/journal': ({ main }) => [
     { url: `/api/campaigns/${main.campaignId}/journal`, body: { text: 'The bells rang at dusk.' }, ok: [201] },
   ],
