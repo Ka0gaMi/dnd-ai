@@ -254,12 +254,7 @@ function runMoveToken(
   const map = encounterMap(encounter);
   const ruling = input.ruling?.reason.trim();
   if (input.ruling && !ruling) throw new Error('A DM ruling needs a reason: what the player did to earn it.');
-  // Dragging a grappled creature halves the mover's speed unless it is Tiny or two or more sizes smaller.
-  const dragged = (mover.flags.grappling ?? [])
-    .map((id) => combatants.find((c) => c.id === id))
-    .filter((c): c is Combatant => c !== undefined && c.alive && c.flags.grappled_by === mover.id);
-  const heavy = dragged.some((c) => c.size !== 'T' && footprintSizes(mover.size) - footprintSizes(c.size) < 2);
-  const speedLimit = dragged.length > 0 && heavy ? Math.floor(mover.movement_left / 2) : mover.movement_left;
+  const { dragged, speed_limit: speedLimit } = walkBudget(mover, combatants);
   const budget = Math.min(speedLimit, input.max_ft ?? speedLimit);
 
   let target: Point;
@@ -307,62 +302,17 @@ function runMoveToken(
   // Movement that provokes no opportunity attacks (Forceful Blow, Withdraw, Tactical Shift, Remarkable Athlete) goes first.
   const freeFt = mover.flags.no_oa_move_ft ?? 0;
 
-  // Where along the path the mover first leaves this creature's reach, on movement that provokes.
-  const leaveAt = (c: Combatant): { combatant: Combatant; index: number } | null => {
-    const reach = reachOf(db, c);
-    let inReach = distanceBetween(mover, c) <= reach;
-    for (let i = 0; i < plan.path.length; i += 1) {
-      const step = plan.path[i]!;
-      const here = distanceBetween({ ...mover, x: step.x, y: step.y }, c);
-      if (here > reach && inReach && step.cost > freeFt) return { combatant: c, index: i };
-      inReach = here <= reach;
-    }
-    return null;
-  };
-  // Opportunity attacks interrupt the move: stop at the edge of the first reach the mover would leave,
-  // so the reaction can be resolved while it is still in reach.
-  const pending = mover.flags.disengaged
-    ? []
-    : combatants
-        // A creature being dragged along moves with the mover, so it never sees the mover leave its reach.
-        // Only one that could actually take the reaction does: awake, sighted, seeing the mover and not barred from it.
-        .filter(
-          (c) =>
-            c.id !== mover.id &&
-            c.alive &&
-            c.team !== mover.team &&
-            !c.reaction_used &&
-            !c.flags.no_opportunity_attacks &&
-            !dragged.includes(c) &&
-            !isIncapacitated(c.conditions) &&
-            !c.conditions.includes('blinded') &&
-            hasLineOfSight(map, c, mover),
-        )
-        .map(leaveAt)
-        .filter((p): p is { combatant: Combatant; index: number } => p !== null);
+  const walk = opportunityPauses(db, map, combatants, mover, plan.path, dragged);
   let pausedFor: Array<{ id: number; name: string; hint: string }> | null = null;
-  if (!input.waive_reactions && pending.length > 0) {
-    const firstIndex = Math.min(...pending.map((p) => p.index));
-    const leaving = pending.filter((p) => p.index === firstIndex).map((p) => p.combatant);
+  if (!input.waive_reactions && walk.pause) {
+    const { leaving, barred, stop_index: stopIndex } = walk.pause;
     pausedFor = leaving.map((c) => ({
       id: c.id,
       name: c.name,
       hint: `${c.name} may take an opportunity attack against ${mover.name} as they leave its reach; resolve it with attack {out_of_turn: true, reason: ...} or pass waive_reactions to move_token to let it go, then call move_token again to continue.`,
     }));
     recordOpportunities(db, encounter, leaving, mover);
-    // Addle and Staggering Blow: one barred whose reach this move leaves is named too, so its swing is refused whatever the reason says.
-    const barred = combatants
-      .filter((c) => c.id !== mover.id && c.alive && c.team !== mover.team && c.flags.no_opportunity_attacks && !dragged.includes(c))
-      .map(leaveAt)
-      .filter((p): p is { combatant: Combatant; index: number } => p !== null && p.index <= firstIndex)
-      .map((p) => p.combatant);
     recordBarred(db, encounter, barred, mover);
-    // The stop cell must be one the mover can end on: back off past anyone standing there (the plan let
-    // the mover pass through them, never finish on them), down to not moving at all.
-    let stopIndex = firstIndex - 1;
-    while (stopIndex >= 0 && !canStand(map, combatants, mover, plan.path[stopIndex]!.x, plan.path[stopIndex]!.y)) {
-      stopIndex -= 1;
-    }
     if (stopIndex < 0) {
       // Already at the edge: the pause moves nobody, so it leaves no undo snapshot. One log line says
       // whose reach holds the mover, so the turn text tells the DM without a battle-state read.
@@ -500,6 +450,93 @@ function runMoveToken(
       hint: `${c.name} may spend its reaction on an opportunity attack against ${mover.name}.`,
     })),
   });
+}
+
+/** The creatures the mover drags along and the feet it may walk: dragging halves speed unless the held one is Tiny or two sizes smaller. */
+export function walkBudget(mover: Combatant, combatants: Combatant[]): { dragged: Combatant[]; speed_limit: number } {
+  const dragged = (mover.flags.grappling ?? [])
+    .map((id) => combatants.find((c) => c.id === id))
+    .filter((c): c is Combatant => c !== undefined && c.alive && c.flags.grappled_by === mover.id);
+  const heavy = dragged.some((c) => c.size !== 'T' && footprintSizes(mover.size) - footprintSizes(c.size) < 2);
+  return { dragged, speed_limit: dragged.length > 0 && heavy ? Math.floor(mover.movement_left / 2) : mover.movement_left };
+}
+
+/** A foe whose reach the walk leaves, on movement that provokes, and the index of the step that leaves it. */
+export interface ReachLeft {
+  combatant: Combatant;
+  index: number;
+}
+
+/** Where a walk pauses for opportunity attacks: who it leaves first, who is barred, and the last path index to stop on (-1: hold). */
+export interface WalkPause {
+  first_index: number;
+  leaving: Combatant[];
+  barred: Combatant[];
+  stop_index: number;
+}
+
+/**
+ * Which foes could take an opportunity attack on this walk, and where move_token pauses for the first of them.
+ * Reads only: move_token writes the records and the preview shows the same answer.
+ */
+export function opportunityPauses(
+  db: Db,
+  map: BattleMap,
+  combatants: Combatant[],
+  mover: Combatant,
+  path: Array<Point & { cost: number }>,
+  dragged: Combatant[],
+): { pending: ReachLeft[]; pause: WalkPause | null } {
+  const freeFt = mover.flags.no_oa_move_ft ?? 0;
+  // Where along the path the mover first leaves this creature's reach, on movement that provokes.
+  const leaveAt = (c: Combatant): ReachLeft | null => {
+    const reach = reachOf(db, c);
+    let inReach = distanceBetween(mover, c) <= reach;
+    for (let i = 0; i < path.length; i += 1) {
+      const step = path[i]!;
+      const here = distanceBetween({ ...mover, x: step.x, y: step.y }, c);
+      if (here > reach && inReach && step.cost > freeFt) return { combatant: c, index: i };
+      inReach = here <= reach;
+    }
+    return null;
+  };
+  // Opportunity attacks interrupt the move: stop at the edge of the first reach the mover would leave,
+  // so the reaction can be resolved while it is still in reach.
+  const pending = mover.flags.disengaged
+    ? []
+    : combatants
+        // A creature being dragged along moves with the mover, so it never sees the mover leave its reach.
+        // Only one that could actually take the reaction does: awake, sighted, seeing the mover and not barred from it.
+        .filter(
+          (c) =>
+            c.id !== mover.id &&
+            c.alive &&
+            c.team !== mover.team &&
+            !c.reaction_used &&
+            !c.flags.no_opportunity_attacks &&
+            !dragged.includes(c) &&
+            !isIncapacitated(c.conditions) &&
+            !c.conditions.includes('blinded') &&
+            hasLineOfSight(map, c, mover),
+        )
+        .map(leaveAt)
+        .filter((p): p is ReachLeft => p !== null);
+  if (pending.length === 0) return { pending, pause: null };
+  const firstIndex = Math.min(...pending.map((p) => p.index));
+  const leaving = pending.filter((p) => p.index === firstIndex).map((p) => p.combatant);
+  // Addle and Staggering Blow: one barred whose reach this move leaves is named too, so its swing is refused whatever the reason says.
+  const barred = combatants
+    .filter((c) => c.id !== mover.id && c.alive && c.team !== mover.team && c.flags.no_opportunity_attacks && !dragged.includes(c))
+    .map(leaveAt)
+    .filter((p): p is ReachLeft => p !== null && p.index <= firstIndex)
+    .map((p) => p.combatant);
+  // The stop cell must be one the mover can end on: back off past anyone standing there (the plan let
+  // the mover pass through them, never finish on them), down to not moving at all.
+  let stopIndex = firstIndex - 1;
+  while (stopIndex >= 0 && !canStand(map, combatants, mover, path[stopIndex]!.x, path[stopIndex]!.y)) {
+    stopIndex -= 1;
+  }
+  return { pending, pause: { first_index: firstIndex, leaving, barred, stop_index: stopIndex } };
 }
 
 /** Each creature a paused move is leaving holds a record that it may make an opportunity attack on the mover. */
