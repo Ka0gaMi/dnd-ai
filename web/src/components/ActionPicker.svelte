@@ -12,6 +12,7 @@
     type NeedField,
   } from '../lib/needs';
   import type { TurnController } from '../lib/turn.svelte';
+  import { markersOf, targetName } from '../lib/unseen';
   import { strings } from '../shell/strings';
 
   let { turn }: { turn: TurnController } = $props();
@@ -25,9 +26,12 @@
   const missing = $derived(open ? missingFields(open.needs, open.picks, skip) : []);
   const ready = $derived(open !== null && !open.quick && canSend(open.needs, open.picks));
   const aiming = $derived(open && !open.quick ? activeMapField(open.needs, open.picks, open.aimed) : null);
-  const names = $derived(new Map((turn.battle?.combatants ?? []).map((c) => [c.id, c.name])));
-  const nameOf = (id: number): string => names.get(id) ?? `#${id}`;
-  const cellOf = (id: number) => turn.battle?.combatants.find((c) => c.id === id) ?? null;
+  const nameOf = (id: number): string => (turn.battle ? targetName(turn.battle, id) : `#${id}`);
+  const cellOf = (id: number) => {
+    const battle = turn.battle;
+    if (!battle) return null;
+    return battle.combatants.find((c) => c.id === id) ?? markersOf(battle).find((m) => m.id === id) ?? null;
+  };
 
   /** What the picker says politely as the picks change. */
   const status = $derived(
@@ -146,7 +150,7 @@
                       class="option"
                       class:keyed={open.keyed === id && aiming?.field === field.field}
                       aria-pressed={at !== null && at.x === who.x && at.y === who.y}
-                      onclick={() => turn.setPick(field.field, { kind: 'point', at: { x: who.x, y: who.y } })}>{who.name}</button
+                      onclick={() => turn.setPick(field.field, { kind: 'point', at: { x: who.x, y: who.y } })}>{nameOf(id)}</button
                     >
                   {/if}
                 {/each}

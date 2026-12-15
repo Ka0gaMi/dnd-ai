@@ -5,6 +5,7 @@
   import { nudgeText, type TurnButton } from '../lib/act';
   import { STALL_MS } from '../lib/fallen';
   import type { TurnController } from '../lib/turn.svelte';
+  import { isUnseenTurn } from '../lib/unseen';
   import { DOCK_HOLDS_KEYS, keySource, modalOpen } from '../shell/dock';
   import { strings } from '../shell/strings';
 
@@ -25,6 +26,7 @@
 
   const actor = $derived(turn.actor);
   const shownActive = $derived(turn.battle?.active ?? null);
+  const unseenTurn = $derived(turn.battle ? isUnseenTurn(turn.battle) : false);
   const sorted = $derived(turn.sorted);
   const locked = $derived(!turn.canAct);
   const economy = $derived(
@@ -87,7 +89,7 @@
 <section class="turnbar" aria-label={words.turn.label} data-busy={turn.busy ? '' : undefined}>
   <div class="head">
     {#if turn.watching}
-      <span class="who">{shownActive ? words.turn.watchingShown(shownActive.name) : words.turn.watching}</span>
+      <span class="who">{shownActive ? (unseenTurn ? words.turn.watchingUnseen : words.turn.watchingShown(shownActive.name)) : words.turn.watching}</span>
     {:else if actor}
       <span class="who">{words.turn.whose(actor.name)}</span>
       <span class="num move">{words.turn.movement(actor.movement_left)}</span>
@@ -97,7 +99,7 @@
         {/each}
       </ul>
     {:else if shownActive}
-      <span class="who">{turn.beatsWaiting > 0 ? words.turn.showing(shownActive.name) : words.turn.waiting(shownActive.name)}</span>
+      <span class="who">{turn.beatsWaiting > 0 ? (unseenTurn ? words.turn.showingUnseen : words.turn.showing(shownActive.name)) : unseenTurn ? words.turn.waitingUnseen : words.turn.waiting(shownActive.name)}</span>
     {:else}
       <span class="who">{words.turn.nobody}</span>
     {/if}
@@ -105,7 +107,7 @@
       <button type="button" class="skip" aria-label={words.turn.skipLabel} onclick={() => turn.skipBeats()}>{words.turn.skip}</button>
     {/if}
     {#if stallShown && turn.stalled && shownActive}
-      <span class="stalled">{words.turn.stalled(shownActive.name)}</span>
+      <span class="stalled">{unseenTurn ? words.turn.stalledUnseen : words.turn.stalled(shownActive.name)}</span>
       <button type="button" class="skip" onclick={() => turn.resume()}>{words.turn.resume}</button>
     {/if}
     <button type="button" class="watch" aria-pressed={turn.watching} title={words.turn.watchLabel} aria-label={words.turn.watchLabel} onclick={() => void turn.setWatch(!turn.watching)}>

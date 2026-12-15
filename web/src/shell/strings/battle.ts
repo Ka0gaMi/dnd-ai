@@ -36,12 +36,15 @@ export const battle = {
     watchLabel: 'Watch: the engine plays your side too',
     watching: 'The engine is playing both sides.',
     watchingShown: (name: string) => fill('The engine is playing both sides: showing {name}’s turn', { name }),
+    watchingUnseen: 'The engine is playing both sides: something unseen takes its turn',
     armed: (name: string) => fill('{name} is ready: pick a foe on the map.', { name }),
     endTurn: 'End turn',
     waiting: (name: string) => fill('Waiting for {name}…', { name }),
+    waitingUnseen: 'Something unseen takes its turn…',
     nobody: 'No one is up.',
     sending: 'Resolving…',
     showing: (name: string) => fill('Showing {name}’s turn', { name }),
+    showingUnseen: 'Showing an unseen creature’s turn',
     skip: 'Skip to now',
     skipLabel: 'Show the rest of the other side’s turns at once',
     noAttack: 'No attack is left this turn.',
@@ -51,7 +54,14 @@ export const battle = {
     down: (name: string) => fill('{name} is down at 0 hit points and makes a death saving throw at the start of each turn.', { name }),
     dead: (name: string) => fill('{name} has died.', { name }),
     stalled: (name: string) => fill('The fight has stopped on {name}’s turn.', { name }),
+    stalledUnseen: 'The fight has stopped on an unseen creature’s turn.',
     resume: 'Continue the fight',
+  },
+  /** A creature the party cannot perceive but whose place is known. */
+  unseen: {
+    name: 'Something unseen',
+    card: 'You cannot see it. Its place is marked on the map.',
+    tooltip: 'Something unseen is here.',
   },
   /** The end-turn nudge: asked once, in place, when part of the turn is unused. */
   nudge: {

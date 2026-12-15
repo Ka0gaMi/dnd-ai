@@ -12,6 +12,7 @@
   import { actionHelpKey } from '../lib/rulesHelp';
   import { cardDistanceFt, conditionEffects, liveCombat, splitHint, surprisedIds, type Totals } from '../lib/combat.svelte';
   import { TurnController } from '../lib/turn.svelte';
+  import { initiativeSlot, isUnseenTurn, markersOf } from '../lib/unseen';
   import type { BattleState, Combatant, CombatLogEntry } from '../lib/types';
   import { strings } from '../shell/strings';
 
@@ -52,6 +53,7 @@
 
   const party = $derived(battle.combatants.filter((c) => c.team === 'party'));
   const foes = $derived(battle.combatants.filter((c) => c.team !== 'party'));
+  const markers = $derived(markersOf(battle));
   const active = $derived(battle.combatants.find((c) => c.id === battle.active?.id) ?? null);
   const pc = $derived(battle.combatants.find((c) => c.kind === 'pc') ?? null);
   const effects = $derived(conditionEffects(log));
@@ -101,6 +103,7 @@
   round={battle.round}
   {surprised}
   {portraitOf}
+  unseenAt={initiativeSlot(battle)}
 />
 
 <BattleMap {battle} {log} {campaignId} turn={byWindow ? turn : null} />
@@ -129,7 +132,7 @@
 
 <section>
   <h2 class="section-title">Enemies</h2>
-  {#if foes.length === 0}
+  {#if foes.length === 0 && markers.length === 0}
     <p class="empty">No one left standing against you.</p>
   {:else}
     <div class="cards">
@@ -144,6 +147,12 @@
           {nameOf}
           distanceFt={cardDistanceFt(combatant, pc)}
         />
+      {/each}
+      {#each markers as marker (marker.id)}
+        <div class="unseen-foe">
+          <span class="name">{strings.battle.unseen.name}</span>
+          <span class="muted">{strings.battle.unseen.card}</span>
+        </div>
       {/each}
     </div>
   {/if}
@@ -169,6 +178,8 @@
       {/each}
     </ul>
     {#if !byWindow}<p class="label ask">{strings.battle.pickOne}</p>{/if}
+  {:else if battle.active && isUnseenTurn(battle)}
+    <p class="empty">{strings.battle.turn.waitingUnseen}</p>
   {:else if battle.active}
     <p class="empty">Waiting for {battle.active.name}…</p>
   {:else}
@@ -225,6 +236,20 @@
 
   .what {
     font-weight: 500;
+  }
+
+  .unseen-foe {
+    display: grid;
+    gap: 0.15rem;
+    padding: 0.45rem 0.55rem;
+    border: 1px dashed var(--line-strong);
+    border-radius: 4px;
+    background: var(--surface);
+    font-size: var(--t-13);
+  }
+
+  .unseen-foe .name {
+    font-weight: 600;
   }
 
   .gap {
