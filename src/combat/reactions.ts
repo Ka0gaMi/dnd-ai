@@ -8,6 +8,7 @@ import { isIncapacitated } from './conditions.js';
 import { sheetOf } from './engine-core.js';
 import type { ReactionOffer } from './features.js';
 import { distanceBetween } from './grid.js';
+import { perceives } from './perception.js';
 import { getCombatant, logCombat, type Combatant, type CombatLogEntry, type EncounterRow } from './state.js';
 
 /** The option every card carries: the chance goes by and nothing is spent. */
@@ -238,6 +239,8 @@ function meleeReaching(db: Db, reactor: Combatant, other: Combatant): string[] {
 /** The card for an opportunity attack on a mover leaving this party member's reach, or null when none is open. */
 export function opportunityCard(db: Db, reactor: Combatant, mover: Combatant): PlannedCard | null {
   if (!canReact(reactor) || reactor.reaction_used || reactor.flags.no_opportunity_attacks) return null;
+  // No card names a mover its holder cannot perceive; the walk does not pause for one either.
+  if (!perceives(reactor, mover)) return null;
   const weapons = meleeReaching(db, reactor, mover);
   if (weapons.length === 0) return null;
   const reason = `opportunity attack as ${mover.name} leaves its reach`;

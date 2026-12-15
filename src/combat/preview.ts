@@ -11,6 +11,7 @@ import { attackSources, defenceSources, type RollSource } from './features.js';
 import { canStand, distanceToPoint, planMove, type Point } from './grid.js';
 import { playerNotes, scrub } from './log-view.js';
 import { crowdedShot, opportunityPauses, tacticsBetween, walkBudget } from './movement.js';
+import { perceives } from './perception.js';
 import { attacksAllowed, requireEconomy, turnLimits, requireTurnLimit } from './resources.js';
 import { standardId } from './standard-actions.js';
 import {
@@ -104,11 +105,18 @@ export function previewMove(db: Db, campaignId: number, actorId: number, to: Poi
   const scary = frighteners(db, encounter, mover);
   const closer = (cell: Point): Combatant | undefined =>
     scary.find((one) => distanceToPoint(one, cell) < distanceToPoint(one, from));
-  const walk = opportunityPauses(db, map, combatants, mover, plan.path, dragged);
+  // Only a foe the mover perceives is weighed: the preview never names one, nor shows where its reach ends.
+  const walk = opportunityPauses(db, map, combatants, mover, plan.path, dragged, (c) => perceives(mover, c));
   const stopIndex = walk.pause?.stop_index ?? null;
   const stopsAt = stopIndex === null ? null : stopIndex < 0 ? from : { x: plan.path[stopIndex]!.x, y: plan.path[stopIndex]!.y };
   const afraid = closer(plan.destination) ?? (stopsAt && stopIndex! >= 0 ? closer(stopsAt) : undefined);
-  if (afraid) return refused(`${mover.name} is frightened of ${afraid.name} and cannot move closer to them. Move away or to one side.`);
+  if (afraid) {
+    return refused(
+      perceives(mover, afraid)
+        ? `${mover.name} is frightened of ${afraid.name} and cannot move closer to them. Move away or to one side.`
+        : `${mover.name} is frightened and cannot move closer to what frightens them. Move away or to one side.`,
+    );
+  }
   // Each foe in the order the walk meets it, so the first one named is the one the walk pauses for.
   const provokes = [...walk.pending]
     .sort((a, b) => a.index - b.index)
@@ -129,7 +137,7 @@ export function previewAttack(db: Db, campaignId: number, actorId: number, targe
   const { encounter, combatants, actor: attacker } = windowTurn(db, campaignId, actorId);
   const target = combatants.find((c) => c.id === targetId);
   // A foe the character cannot perceive is not on the player's board, so it is not there to aim at either.
-  if (!target || (target.team !== attacker.team && (target.flags.hidden === true || !target.visible))) {
+  if (!target || !perceives(attacker, target)) {
     throw new PreviewRefusal('There is nobody you can see there to aim at. Pick a target on the board.', 409);
   }
   const tactics = tacticsBetween(db, campaignId, attacker.id, target.id);

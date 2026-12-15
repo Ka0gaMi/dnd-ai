@@ -31,6 +31,7 @@ import {
 import { finish, sheetOf } from './engine-core.js';
 import { requireTurn, requireReaction, reactionText, recordTurnDone, requireTurnLimit } from './resources.js';
 import { frighteners } from './d20.js';
+import { perceives } from './perception.js';
 
 // --- finding a place to stand ----------------------------------------------
 
@@ -392,6 +393,7 @@ function runMoveToken(
     ? []
     : after.filter(
         (c) =>
+          perceives(c, { ...mover, ...from }) &&
           distanceBetween(mover, c) > reachOf(db, c) &&
           (freeFt > 0 ? leftOnPaidSteps(c) : before.includes(c) || walkedThroughReach(c)),
       );
@@ -474,7 +476,7 @@ export interface WalkPause {
 
 /**
  * Which foes could take an opportunity attack on this walk, and where move_token pauses for the first of them.
- * Reads only: move_token writes the records and the preview shows the same answer.
+ * Reads only: move_token writes the records; the preview passes known so it weighs only the foes its mover perceives.
  */
 export function opportunityPauses(
   db: Db,
@@ -483,6 +485,7 @@ export function opportunityPauses(
   mover: Combatant,
   path: Array<Point & { cost: number }>,
   dragged: Combatant[],
+  known?: (reactor: Combatant) => boolean,
 ): { pending: ReachLeft[]; pause: WalkPause | null } {
   const freeFt = mover.flags.no_oa_move_ft ?? 0;
   // Where along the path the mover first leaves this creature's reach, on movement that provokes.
@@ -514,7 +517,10 @@ export function opportunityPauses(
             !dragged.includes(c) &&
             !isIncapacitated(c.conditions) &&
             !c.conditions.includes('blinded') &&
-            hasLineOfSight(map, c, mover),
+            hasLineOfSight(map, c, mover) &&
+            // SRD 5.2.1: "You can make an Opportunity Attack when a creature that you can see leaves your reach."
+            perceives(c, mover) &&
+            (known === undefined || known(c)),
         )
         .map(leaveAt)
         .filter((p): p is ReachLeft => p !== null);
@@ -524,6 +530,7 @@ export function opportunityPauses(
   // Addle and Staggering Blow: one barred whose reach this move leaves is named too, so its swing is refused whatever the reason says.
   const barred = combatants
     .filter((c) => c.id !== mover.id && c.alive && c.team !== mover.team && c.flags.no_opportunity_attacks && !dragged.includes(c))
+    .filter((c) => known === undefined || known(c))
     .map(leaveAt)
     .filter((p): p is ReachLeft => p !== null && p.index <= firstIndex)
     .map((p) => p.combatant);

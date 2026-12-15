@@ -451,7 +451,7 @@ describe('aim preview', () => {
     const f = await openFight();
     const [goblin] = f.goblins as [number];
     place(goblin, 4, 5);
-    db.prepare('UPDATE combatant SET ac = 61, hp_max = 9713, hp_current = 8317 WHERE id = ?').run(goblin);
+    db.prepare('UPDATE combatant SET ac = 48271, hp_max = 739461, hp_current = 618352 WHERE id = ?').run(goblin);
     const shown = [
       await previewAim(f.pc, goblin, 'Greatsword'),
       await previewAim(f.pc, goblin, 'Shortbow'),
@@ -460,13 +460,13 @@ describe('aim preview', () => {
     ];
     for (const reply of shown) {
       expect(reply.status).toBe(200);
-      expect(reply.text).not.toMatch(/61|9713|8317|\bAC\b|\bDC\b/);
+      expect(reply.text).not.toMatch(/48271|739461|618352|\bAC\b|\bDC\b/);
     }
 
     setFlags(f.encounterId, goblin, { hidden: true });
     const hidden = await previewAim(f.pc, goblin, 'Greatsword');
     expect(hidden.status).toBe(409);
-    expect(hidden.text).not.toMatch(/Goblin|61|9713|8317/);
+    expect(hidden.text).not.toMatch(/Goblin|48271|739461|618352/);
     const unknown = await previewAim(f.pc, 9999, 'Greatsword');
     expect(unknown.status).toBe(409);
     expect(unknown.body.error).toBe(hidden.body.error);

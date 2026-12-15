@@ -6,6 +6,7 @@ import type { Db } from '../db/connection.js';
 import { driveFight } from './drive.js';
 import { advanceTurn, attack, useAction } from './engine.js';
 import { logFor, scrub } from './log-view.js';
+import { perceives } from './perception.js';
 import { previewMove } from './preview.js';
 import { letOpenReactionsGo } from './reactions.js';
 import { answerOffers, isSlip, moveWithReactions } from './runner.js';
@@ -275,13 +276,21 @@ export async function act(db: Db, campaignId: number, action: WindowAction): Pro
         if (!done.interrupted) dropSnapshot(db, mark.id);
         else dropAllSnapshots(db, encounterId, mark.id);
         const moved = done.result;
-        const paused = moved.paused_for_reactions;
+        // Who struck or may strike is named only where the mover now perceives them.
+        const fight = listCombatants(db, encounterId);
+        const mover = fight.find((c) => c.id === action.actor_id);
+        const known = (one: { id: number }): boolean => {
+          const other = fight.find((c) => c.id === one.id);
+          return mover !== undefined && other !== undefined && perceives(mover, other);
+        };
+        const paused = moved.paused_for_reactions?.filter(known);
+        const struck = done.reacted.filter(known);
         return reply(db, campaignId, 'move', done.log, {
           move: {
             position: moved.position,
             movement_left: moved.movement_left,
             reached_target: moved.reached_target,
-            ...(paused && moved.remaining_target
+            ...(paused && paused.length > 0 && moved.remaining_target
               ? {
                   paused: {
                     remaining_target: moved.remaining_target,
@@ -289,7 +298,7 @@ export async function act(db: Db, campaignId: number, action: WindowAction): Pro
                   },
                 }
               : {}),
-            ...(done.reacted.length > 0 ? { opportunity_attacks: done.reacted } : {}),
+            ...(struck.length > 0 ? { opportunity_attacks: struck } : {}),
           },
         });
       }

@@ -2997,6 +2997,8 @@ export function applyDamage(
     source?: string;
     critical?: boolean;
     mirror?: boolean;
+    /** What earlier parts of the same hit already did at 0 HP: massive damage weighs the whole hit, the log this part. */
+    carried?: number;
   },
 ) {
   const pc = loadPc(db, input.campaign_id, input.character_id);
@@ -3020,7 +3022,7 @@ export function applyDamage(
     deathSaveFailures = input.critical ? 2 : 1;
     pc.death_saves.failures += deathSaveFailures;
     // The same massive-damage rule that kills from above 0 HP kills outright down here too.
-    if (pc.death_saves.failures >= 3 || remaining >= pc.hp_max) died = true;
+    if (pc.death_saves.failures >= 3 || remaining + (input.carried ?? 0) >= pc.hp_max) died = true;
   } else if (remaining > 0) {
     const after = pc.hp_current - remaining;
     if (after <= 0) {

@@ -584,7 +584,7 @@ describe('what a card and its event carry', () => {
     });
     const { f, goblin } = await goblinFight(ROGUE);
     // Distinctive numbers that must not reach the card: the foe's AC and hit points.
-    db.prepare('UPDATE combatant SET ac = 37, hp_max = 291, hp_current = 287 WHERE id = ?').run(goblin);
+    db.prepare('UPDATE combatant SET ac = 48271, hp_max = 739461, hp_current = 618352 WHERE id = ?').run(goblin);
     expect((await act(f, { kind: 'end_turn', actor_id: f.pc })).status).toBe(200);
     const card = await nextCard(f);
     const loaded = (await getJson(`/api/campaigns/${f.campaignId}/reactions`)).body;
@@ -593,7 +593,7 @@ describe('what a card and its event carry', () => {
     unsubscribe();
 
     const ghostly = await ghoulFight();
-    db.prepare('UPDATE combatant SET ac = 37, hp_max = 291, hp_current = 287 WHERE id = ?').run(ghostly.ghoul);
+    db.prepare('UPDATE combatant SET ac = 48271, hp_max = 739461, hp_current = 618352 WHERE id = ?').run(ghostly.ghoul);
     order(ghostly.f, [ghostly.f.pc, ghostly.ghoul, ghostly.sella, ghostly.tam]);
     const seen: GameEvent[] = [];
     const listening = bus.subscribe((event) => {
@@ -610,7 +610,7 @@ describe('what a card and its event carry', () => {
     for (const surface of surfaces) {
       // Timestamps aside, which may hold any digits.
       const json = JSON.stringify(surface, (key, value: unknown) => (/_at$|^ts$/.test(key) ? undefined : value));
-      expect(json).not.toMatch(/\b(?:37|287|291)\b/);
+      expect(json).not.toMatch(/48271|739461|618352/);
       expect(json).not.toMatch(/\bAC\b|\bDC\b|hit points|\bHP\b/);
     }
     // The words the player reads: no tool, parameter, call or DM.
