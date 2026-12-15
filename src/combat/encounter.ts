@@ -60,6 +60,8 @@ export interface StartEncounterInput {
   extra_party?: number[];
   /** Character ids of the party members the ambush caught: they roll initiative with disadvantage. */
   surprised_ids?: number[];
+  /** Who runs the fight; the chat's start_encounter never sets it, so its fights stay 'chat'. */
+  driver?: 'chat' | 'window';
 }
 
 /** The SRD stat block for a creature name, as start_encounter and add_combatant place it. */
@@ -356,7 +358,7 @@ export async function startEncounter(db: Db, input: StartEncounterInput) {
   const encounterId = Number(
     db
       .prepare(
-        'INSERT INTO encounter (campaign_id, scene_id, status, round, turn_index, seed, map_json, visibility, started_at) VALUES (?, ?, ?, 1, 0, ?, ?, ?, ?)',
+        'INSERT INTO encounter (campaign_id, scene_id, status, round, turn_index, seed, map_json, visibility, started_at, driver) VALUES (?, ?, ?, 1, 0, ?, ?, ?, ?, ?)',
       )
       .run(
         input.campaign_id,
@@ -367,6 +369,7 @@ export async function startEncounter(db: Db, input: StartEncounterInput) {
         // The player owns the fog of war: the encounter opens on whatever the campaign setting says now.
         getSettings(db, input.campaign_id).visibility,
         nowIso(),
+        input.driver ?? 'chat',
       ).lastInsertRowid,
   );
   const encounter = refresh(db, encounterId);
