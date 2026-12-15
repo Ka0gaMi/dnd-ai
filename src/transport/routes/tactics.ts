@@ -1,6 +1,7 @@
 import type { Express } from 'express';
 import type { Db } from '../../db/connection.js';
 import { tacticsBetween } from '../../combat/engine.js';
+import { absentFrom, sightNow } from '../../combat/player-view.js';
 import { activeEncounter } from '../../combat/state.js';
 
 /** Distance, sight, cover, reach and range between two combatants, for the companion window tooltips. */
@@ -15,6 +16,12 @@ export default function registerTacticsRoutes(app: Express, db: Db): void {
     }
     if (!activeEncounter(db, id)) {
       res.status(404).json({ error: 'no active encounter' });
+      return;
+    }
+    // A creature the party cannot perceive answers as one that does not exist; a marker is only a target.
+    const { sight } = sightNow(db, id);
+    if (sight.unseen.has(from) || absentFrom(sight, to)) {
+      res.status(404).json({ error: 'no such combatant' });
       return;
     }
     try {

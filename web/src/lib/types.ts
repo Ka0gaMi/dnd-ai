@@ -732,6 +732,15 @@ export interface CombatLogEntry {
   ts: string;
 }
 
+/** An Invisible foe the party cannot see but can hear, known by cell and side alone. */
+export interface UnseenMarker {
+  id: number;
+  x: number;
+  y: number;
+  team: Team;
+  unseen: true;
+}
+
 export interface BattleState {
   encounter: {
     id: number;
@@ -750,7 +759,9 @@ export interface BattleState {
   round: number;
   turn_index: number;
   combatants: Combatant[];
-  active: { id: number; name: string; team: Team; kind: string } | null;
+  /** Present only when there is at least one unseen marker. */
+  unseen?: UnseenMarker[];
+  active: { id: number; name: string; team: Team; kind: string; unseen?: true } | null;
   legal_actions: LegalAction[];
   effects: CombatEffect[];
   log_tail: CombatLogEntry[];

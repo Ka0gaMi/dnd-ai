@@ -91,6 +91,10 @@ async function openFight(name: string, build: (campaignId: number) => Map<string
   // By id, not by the initiative just rolled, so the foe in reach is the same creature every run.
   const enemies = all.filter((c) => c.team === 'enemy').map((c) => c.id).sort((a, b) => a - b);
   db.prepare("UPDATE combatant SET hp_max = 500, hp_current = 500 WHERE team = 'enemy' AND encounter_id = ?").run(encounter.id);
+  // The standing ally lasts too: an area spell centred beside the caster must not end the fight in a defeat, which no snapshot puts back.
+  const standing = all.find((c) => c.id === near)!;
+  db.prepare('UPDATE combatant SET hp_max = 500, hp_current = 500 WHERE id = ?').run(near);
+  db.prepare('UPDATE character SET hp_max = 500, hp_current = 500 WHERE id = ?').run(standing.character_id);
   return { campaignId, encounterId: encounter.id, members, foes: enemies, near, fallen };
 }
 
@@ -196,6 +200,7 @@ async function roundTrip(f: Fight, member: string, actorId: number): Promise<Tal
   stage(f, actorId);
   const list = playerActions(f);
   tally.listed = list.length;
+  let lastSent = 'none';
   for (const action of list) {
     const needs = action.needs!;
     expect(needs, action.id).toBeDefined();
@@ -211,10 +216,13 @@ async function roundTrip(f: Fight, member: string, actorId: number): Promise<Tal
     }
     stage(f, actorId);
     const combatants = listCombatants(db, f.encounterId);
-    const mark = snapshotCombat(db, activeEncounter(db, f.campaignId)!, 'needs_round_trip');
+    const live = activeEncounter(db, f.campaignId);
+    if (!live) throw new Error(`the fight is over before ${member} ${action.id}; the last action sent was ${lastSent}`);
+    const mark = snapshotCombat(db, live, 'needs_round_trip');
     // A move is a click on the map: the cell north of the actor is free on this field.
     const body = needs.kind === 'move' ? { kind: 'move', actor_id: actorId, to: { x: 10, y: 9 } } : bodyFrom(needs, actorId, combatants);
     const res = await act(f.campaignId, body);
+    lastSent = `${action.id} ${JSON.stringify(body)} -> ${res.status}; encounter ${JSON.stringify(db.prepare('SELECT status, outcome FROM encounter WHERE id = ?').get(f.encounterId))}`;
     restoreSnapshot(db, f.encounterId, mark.snapshot);
     dropAllSnapshots(db, f.encounterId);
     tally.sent += 1;

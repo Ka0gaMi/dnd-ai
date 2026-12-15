@@ -1,4 +1,5 @@
 // The fight record of a skirmish, read off the ended encounter and its fight log; it carries no foe's hit points.
+import { partySight, UNSEEN_NAME } from '../combat/player-view.js';
 import { combatLog, listCombatants, type EncounterRow, type OutcomeDetail, type Team } from '../combat/state.js';
 import type { Db } from '../db/connection.js';
 
@@ -80,12 +81,17 @@ export function fightRecord(db: Db, encounter: EncounterRow): FightRecord | null
     if (entry.kind === 'heal' && payload?.amount && entry.target_id) totals.get(entry.target_id)!.healed += payload.amount;
   }
   const best = hits.reduce<(typeof hits)[number] | null>((top, hit) => (!top || hit.amount > top.amount ? hit : top), null);
+  // The player reads the record: a creature the party does not perceive as the fight ends stays out of it, or unnamed.
+  const { unseen } = partySight(combatants);
+  const named = (id: number): string => (unseen.has(id) ? UNSEEN_NAME : byId.get(id)!.name);
+  const unseenSet = new Set(combatants.filter((c) => unseen.has(c.id)).map((c) => c.name));
+  const detail = outcomeDetail(encounter);
   return {
     outcome: encounter.outcome,
-    outcome_detail: outcomeDetail(encounter),
+    outcome_detail: detail ? { ...detail, by: unseenSet.has(detail.by) ? UNSEEN_NAME : detail.by } : null,
     rounds: encounter.round,
-    combatants: [...totals.values()],
-    biggest_hit: best ? { by: byId.get(best.by)!.name, on: byId.get(best.on)!.name, amount: best.amount } : null,
-    dropped: dropped.map((id) => byId.get(id)!.name),
+    combatants: [...totals.values()].filter((c) => !unseen.has(c.id)),
+    biggest_hit: best ? { by: named(best.by), on: named(best.on), amount: best.amount } : null,
+    dropped: dropped.filter((id) => !unseen.has(id)).map((id) => byId.get(id)!.name),
   };
 }

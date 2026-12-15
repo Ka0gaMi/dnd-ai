@@ -43,6 +43,8 @@ import {
   type RollSource,
 } from './features.js';
 import { coverBetween, distanceBetween } from './grid.js';
+import { attackTargetSight } from './perception.js';
+import { partySight, playerName } from './player-view.js';
 import { sheetAbilityMod, type CombatSheet } from './sheet.js';
 import { boostsFor, type ClauseCtx } from './homebrew.js';
 import { underSnapshot } from './undo.js';
@@ -87,6 +89,7 @@ import {
   rollD20,
   askPlayer,
   applyD20Stance,
+  type D20Source,
 } from './d20.js';
 import { isDowned, damageCombatant, damageInstance, refreshVitals } from './hp.js';
 import { afterDamage } from './effects.js';
@@ -371,10 +374,12 @@ async function runAttack(
     throw new Error('knock_out needs a melee hit: a creature can only be knocked out by a blow within reach.');
   }
   const combatants = listCombatants(db, encounter.id);
+  const sight = partySight(combatants);
+  const targetUnseen = sight.unseen.has(target.id);
   const map = encounterMap(encounter);
   const distance = distanceBetween(attacker, target);
 
-  const extra: RollSource[] = [];
+  const extra: D20Source[] = [];
   if (input.grip === 'two_hands' && sheet && shieldEquipped(sheet)) {
     throw new Error(`${attacker.name} has a shield in the other hand and cannot swing ${action.name} two-handed.`);
   }
@@ -401,7 +406,13 @@ async function runAttack(
     if (distance > reach) throw new Error(`${target.name} is ${distance} ft away, beyond the ${reach} ft reach of ${action.name}.`);
   } else {
     const crowded = crowdedShot(db, encounter, attacker);
-    if (crowded) extra.push({ advantage: 'disadvantage', note: `${crowded}, so the shot is rushed` });
+    if (crowded) {
+      extra.push({
+        advantage: 'disadvantage',
+        note: `${crowded.name} is within 5 ft, so the shot is rushed`,
+        player_note: `${playerName(sight, crowded)} is within 5 ft, so the shot is rushed`,
+      });
+    }
     const normal = action.range_ft ?? 30;
     const long = action.long_range_ft ?? normal;
     if (distance > long) throw new Error(`${target.name} is ${distance} ft away, beyond the ${long} ft long range of ${action.name}.`);
@@ -430,7 +441,9 @@ async function runAttack(
   // What the target's own features do to the roll: a raging Barbarian that attacked recklessly is easier to hit.
   const targetSheet = sheetOf(db, target);
   if (targetSheet) {
-    extra.push(...defenceSources(targetSheet, target, { attacker, ...(opportunity ? { opportunity_attack: true } : {}) }));
+    const defences = defenceSources(targetSheet, target, { attacker, ...(opportunity ? { opportunity_attack: true } : {}) });
+    // An unseen target's defences still move the roll; the player is told nothing of them.
+    extra.push(...(targetUnseen ? defences.map((one) => ({ ...one, player_note: null })) : defences));
   }
   // The boosts this swing offers, worked out before the card goes out and again once it has been paid
   // for: the reply lists what is left, not what was on the table when the call started.
@@ -443,9 +456,12 @@ async function runAttack(
     ...(sheet ? {} : {}),
   };
   const attackBoosts = sheet ? boostsFor(sheet, sheet.features, boostCtx, ATTACK_HOOKS) : [];
+  // A target the attacker cannot see is attacked at Disadvantage; one its Blindsight or Truesight reaches is not.
+  const targetSight = attackTargetSight(attacker, target);
+  if (targetSight.unseen) extra.push(targetSight.unseen);
   const context = d20Context(db, encounter, attacker, {
     kind: 'attack',
-    target,
+    target: targetSight.target,
     distance_ft: distance,
     advantage: input.advantage,
     extra,
@@ -488,7 +504,7 @@ async function runAttack(
       expr: `1d20${signed(bonus)}${context.dice}`,
       purpose: `Attack: ${action.name}`,
       roll_type: 'attack',
-      dc: effectiveAc,
+      ...(targetUnseen ? {} : { dc: effectiveAc }),
       advantage,
       advantage_sources: rollSources,
       target_id: target.id,
@@ -525,7 +541,7 @@ async function runAttack(
     pre,
   );
   // An AC that unidentified gear raises is no number the player may read, whatever dc_disclosure says.
-  noteRoll(db, encounter, attacker, 'attack', action.name, rolled, { dc: targetAcHidden ? null : effectiveAc, hidden_bonus: hiddenOnRoll });
+  noteRoll(db, encounter, attacker, 'attack', action.name, rolled, { dc: targetAcHidden || targetUnseen ? null : effectiveAc, hidden_bonus: hiddenOnRoll });
   consumeBonusEffects(db, encounter, context.once_bonus_effects);
   // What a roll on your own turn spends: the record Reckless Attack reads, Brutal Strike's use, Steady Aim's Advantage.
   if (sheet && !input.out_of_turn) {
@@ -564,6 +580,7 @@ async function runAttack(
       purpose: action.name,
       dice: context.dice,
       ...(hiddenOnRoll ? { hidden_bonus: hiddenOnRoll } : {}),
+      ...(targetUnseen ? { unseen_target: true } : {}),
     });
     if (stance) {
       total = stance.total;
@@ -610,8 +627,22 @@ async function runAttack(
     ...stanceNotes,
     ...(peerlessAim ? ['Boon of Combat Prowess: the miss is turned into a hit (Peerless Aim)'] : []),
   ];
+  // The same notes as the party may read them: no unseen creature named, nothing told of an unseen target.
+  const playerForgone = brutal ? context.player_named.filter((one) => one.advantage === 'advantage').map((one) => one.note) : [];
+  const seenSwingNotes = [
+    ...context.player_notes.filter((note) => !playerForgone.includes(note)),
+    ...(brutal ? [`Brutal Strike: Advantage forgone${playerForgone.length ? ` (${playerForgone.join('; ')})` : ''}`] : []),
+    ...(lucky ? [lucky] : []),
+    ...(auraCover && !targetUnseen ? [auraCover] : []),
+    ...(sundered && !targetUnseen ? ['Sundering Blow: +5 on this attack roll'] : []),
+    ...(cut ? [cut.note.replace(cut.bard.name, playerName(sight, cut.bard, true))] : []),
+    ...(inspired ? [`Bardic Inspiration: +${inspired.roll} from the d${inspired.die} ${attacker.name} was holding`] : []),
+    ...stanceNotes,
+    ...(peerlessAim ? ['Boon of Combat Prowess: the miss is turned into a hit (Peerless Aim)'] : []),
+  ];
   // The same notes in the player's words: an unidentified item's clause names no number.
-  const playerSwingNotes = playerNotes(swingNotes, context.hidden_notes);
+  const playerSwingNotes = playerNotes(seenSwingNotes, context.hidden_notes);
+  const notesDiffer = context.hidden_notes.length > 0 || playerSwingNotes.length !== swingNotes.length || playerSwingNotes.some((note, i) => note !== swingNotes[i]);
   const swingText = (notes: string[]): string =>
     reactionText(
       reaction,
@@ -648,19 +679,23 @@ async function runAttack(
         ...(reaction ? { out_of_turn: true, reason: reaction } : {}),
         ...(opportunity ? { opportunity_attack: true } : {}),
         ...(targetAcHidden ? { target_ac_unknown: true } : {}),
-        ...(hiddenOnRoll
+        ...(hiddenOnRoll || notesDiffer
           ? {
               player_copy: {
-                ...(context.hidden_notes.length ? { text: swingText(playerSwingNotes) } : {}),
+                ...(notesDiffer ? { text: swingText(playerSwingNotes) } : {}),
                 payload: {
-                  roll: {
-                    ...rolled,
-                    total,
-                    natural,
-                    expr: maskedExpr(rolled.expr, hiddenOnRoll),
-                    output: maskFlat(rolled.output, hiddenOnRoll) ?? rolled.output,
-                  },
-                  ...(context.hidden_notes.length ? { notes: playerSwingNotes } : {}),
+                  ...(hiddenOnRoll
+                    ? {
+                        roll: {
+                          ...rolled,
+                          total,
+                          natural,
+                          expr: maskedExpr(rolled.expr, hiddenOnRoll),
+                          output: maskFlat(rolled.output, hiddenOnRoll) ?? rolled.output,
+                        },
+                      }
+                    : {}),
+                  ...(notesDiffer ? { notes: playerSwingNotes } : {}),
                 },
               },
             }

@@ -14,6 +14,7 @@ import express from 'express';
 import { WebSocketServer } from 'ws';
 import { bus } from '../core/bus.js';
 import { logFor } from '../combat/log-view.js';
+import { playerEvent } from '../combat/player-view.js';
 import { playerRolls } from '../combat/roll-record.js';
 import { recoverInterruptedFights } from '../combat/recover.js';
 import { activeEncounter, combatLog } from '../combat/state.js';
@@ -158,7 +159,8 @@ export function attachWebSocket(httpServer: Server, db: Db): WebSocketServer {
     let campaignId: number | null = null;
     const unsubscribe = bus.subscribe((event) => {
       if (campaignId !== null && event.campaign_id === campaignId) {
-        socket.send(JSON.stringify({ type: 'event', event }));
+        // A fight's event names no creature the party cannot perceive.
+        socket.send(JSON.stringify({ type: 'event', event: playerEvent(db, event) }));
       }
     });
     socket.on('message', (raw) => {

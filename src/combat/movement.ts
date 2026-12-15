@@ -4,6 +4,7 @@ import { actionsFor } from './actions.js';
 import { isIncapacitated, speedZeroBy } from './conditions.js';
 import {
   canStand,
+  cellsOf,
   CELL_FT,
   distanceToPoint,
   coverBetween,
@@ -451,6 +452,21 @@ function runMoveToken(
   });
 }
 
+/**
+ * House rule: a walk planned on the player's board, past a creature the party cannot perceive, stops on the last
+ * cell it can end on before the first step into that creature's space. Null when nothing unseen is in the way.
+ */
+export function stopBeforeUnseen(map: BattleMap, combatants: Combatant[], mover: Combatant, path: Point[], unseen: Combatant[]): Point | null {
+  const held = new Set(unseen.filter((c) => c.alive && c.id !== mover.id).flatMap((c) => cellsOf(c).map((cell) => `${cell.x},${cell.y}`)));
+  if (held.size === 0) return null;
+  const blocked = path.findIndex((step) => cellsOf({ ...mover, x: step.x, y: step.y }).some((cell) => held.has(`${cell.x},${cell.y}`)));
+  if (blocked < 0) return null;
+  for (let i = blocked - 1; i >= 0; i -= 1) {
+    if (canStand(map, combatants, mover, path[i]!.x, path[i]!.y)) return { x: path[i]!.x, y: path[i]!.y };
+  }
+  return { x: mover.x, y: mover.y };
+}
+
 /** The creatures the mover drags along and the feet it may walk: dragging halves speed unless the held one is Tiny or two sizes smaller. */
 export function walkBudget(mover: Combatant, combatants: Combatant[]): { dragged: Combatant[]; speed_limit: number } {
   const dragged = (mover.flags.grappling ?? [])
@@ -590,8 +606,8 @@ export function opportunityAttackOn(attacker: Combatant, target: Combatant): boo
   return attacker.flags.opportunity_against?.includes(target.id) === true && !attacker.flags.no_opportunity_attacks;
 }
 
-/** A ranged attack with a hostile that can see you within 5 ft is rushed: disadvantage. */
-export function crowdedShot(db: Db, encounter: EncounterRow, attacker: Combatant): string | null {
+/** A ranged attack with a hostile that can see you within 5 ft is rushed: disadvantage. The hostile, or null. */
+export function crowdedShot(db: Db, encounter: EncounterRow, attacker: Combatant): Combatant | null {
   const map = encounterMap(encounter);
   const foe = listCombatants(db, encounter.id).find(
     (c) =>
@@ -604,7 +620,7 @@ export function crowdedShot(db: Db, encounter: EncounterRow, attacker: Combatant
       !c.conditions.includes('blinded') &&
       hasLineOfSight(map, c, attacker),
   );
-  return foe ? `${foe.name} is within 5 ft` : null;
+  return foe ?? null;
 }
 
 const SIZE_ORDER: SizeCode[] = ['T', 'S', 'M', 'L', 'H', 'G'];

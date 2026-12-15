@@ -18,6 +18,7 @@
   import { tooltipPosition, type AnchorRect } from '../lib/tooltip';
   import { TacticsCache } from '../lib/tactics';
   import type { Aim, MovePlan, TurnController } from '../lib/turn.svelte';
+  import { markerAt, markersOf } from '../lib/unseen';
   import type { BattleState, Combatant, CombatLogEntry } from '../lib/types';
   import { strings } from '../shell/strings';
 
@@ -57,6 +58,7 @@
     terrain: string;
     feature: string | null;
     who: string | null;
+    marker: boolean;
     targetId: number | null;
     lines: string[];
     plan: string[];
@@ -88,6 +90,7 @@
   /** The walk the server previewed, the keyboard's cell cursor and the chosen foe. */
   let planLayer: Layer | null = null;
   const tokens = new Map<number, Group>();
+  const markerTokens = new Map<number, Group>();
   let drawnAttack = 0;
   /** Attacks from before the window opened are history, not something to flash on screen. */
   let openedAt = 0;
@@ -454,6 +457,53 @@
     tokenLayer?.batchDraw();
   }
 
+  /** Unseen markers: a dashed enemy-coloured square and a question mark, so colour is not the only signal. */
+  function syncMarkers(colours: ReturnType<typeof palette>): void {
+    const shown = new Set<number>();
+    const inset = Math.max(2, cell * 0.14);
+    for (const marker of markersOf(battle)) {
+      shown.add(marker.id);
+      let group = markerTokens.get(marker.id);
+      if (!group) {
+        group = new Group();
+        tokenLayer?.add(group);
+        markerTokens.set(marker.id, group);
+      }
+      group.destroyChildren();
+      group.opacity(1);
+      group.add(
+        new Rect({
+          x: inset,
+          y: inset,
+          width: cell - inset * 2,
+          height: cell - inset * 2,
+          stroke: colours.bad,
+          strokeWidth: 2,
+          dash: [4, 3],
+        }),
+      );
+      group.add(
+        new Text({
+          x: 0,
+          y: cell / 2 - cell * 0.3,
+          width: cell,
+          align: 'center',
+          text: '?',
+          fontSize: Math.max(9, cell * 0.55),
+          fontStyle: '600',
+          fontFamily: 'IBM Plex Mono, monospace',
+          fill: colours.bad,
+        }),
+      );
+      group.position({ x: marker.x * cell, y: marker.y * cell });
+    }
+    for (const [id, group] of markerTokens) {
+      if (shown.has(id)) continue;
+      group.destroy();
+      markerTokens.delete(id);
+    }
+  }
+
   /** The newest attack in the log, drawn once as a line from actor to target and cleared by a timer. */
   function drawAttack(colours: ReturnType<typeof palette>): void {
     const entry = log.find((e) => e.kind === 'attack');
@@ -480,6 +530,14 @@
       line.destroy();
       fxLayer?.batchDraw();
     }, ATTACK_MS);
+  }
+
+  /** Where a combatant or an unseen marker stands, for rings and target boxes. */
+  function placeOf(id: number): { id: number; x: number; y: number; footprint: number } | null {
+    const who = battle.combatants.find((c) => c.id === id);
+    if (who) return { id: who.id, x: who.x, y: who.y, footprint: who.footprint };
+    const marker = markersOf(battle).find((m) => m.id === id);
+    return marker ? { id: marker.id, x: marker.x, y: marker.y, footprint: 1 } : null;
   }
 
   /** The server's walk as a line of dots to an outlined cell; a walk that leaves a foe's reach is dashed in the warning colour. */
@@ -549,7 +607,7 @@
         }),
       );
     }
-    const target = targetId === null ? null : battle.combatants.find((c) => c.id === targetId);
+    const target = targetId === null ? null : placeOf(targetId);
     if (target) {
       const blocked = aim?.targetId === target.id && !aim.preview.can_attack;
       const span = target.footprint * cell;
@@ -581,7 +639,7 @@
     if (!layer || !field) return;
     const picked = field.kind === 'point' ? [] : pickedCreatures(picks, field.field);
     for (const id of mapCandidates(field)) {
-      const who = battle.combatants.find((c) => c.id === id);
+      const who = placeOf(id);
       if (!who) continue;
       const span = who.footprint * cell;
       const chosen = picked.includes(id);
@@ -713,6 +771,7 @@
     const featureIndex = featureAt(battle.map.features, at);
     const note = featureIndex >= 0 ? notes[featureIndex] : null;
     const who = occupant(cx, cy);
+    const marker = who ? null : markerAt(battle, at);
     // The tip hangs off the cell in viewport coordinates: the column would otherwise clip it.
     const left = rect.left + GUTTER + cx * cell;
     const top = rect.top + GUTTER + cy * cell;
@@ -722,6 +781,7 @@
       terrain: terrainWord(battle.map.rows[cy]?.[cx] ?? '.'),
       feature: note ? `${note.name} — ${note.text}` : null,
       who: who ? who.name : null,
+      marker: marker !== null,
       targetId: who?.id ?? null,
       lines: who ? linesFor(who) : [],
       plan: turn ? turn.linesAt(at) : [],
@@ -751,6 +811,7 @@
       themes.disconnect();
       clearTimeout(hoverTimer);
       tokens.clear();
+      markerTokens.clear();
       stage?.destroy();
       stage = null;
     };
@@ -766,6 +827,7 @@
     drawAxis(colours);
     drawTerrain(colours);
     syncTokens(colours);
+    syncMarkers(colours);
     drawAttack(colours);
   });
 
@@ -835,6 +897,7 @@
         bind:this={tipEl}
         style="left: {tipAt.left}px; top: {tipAt.top}px"
       >
+        {#if tip.marker}<span class="who">{strings.battle.unseen.tooltip}</span>{/if}
         <span class="label">{tip.coords} · {tip.terrain}</span>
         {#if tip.feature}<span class="muted">{tip.feature}</span>{/if}
         {#if tip.who}

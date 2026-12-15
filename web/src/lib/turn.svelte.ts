@@ -55,7 +55,8 @@ import {
 } from './needs';
 import { reachable, type CombatStore } from './combat.svelte';
 import { fallenLines, stalledFight } from './fallen';
-import type { BattleState, Combatant } from './types';
+import { blockedLine, foeTargets, markerAt, markersOf, targetName } from './unseen';
+import type { BattleState, Combatant, UnseenMarker } from './types';
 
 /** How long the pointer rests on a cell or a foe before a preview is worth asking for. */
 export const PREVIEW_MS = 120;
@@ -248,7 +249,10 @@ export class TurnController {
       const warning = provokeWarning(this.movePlan.preview.provokes);
       for (const text of moveWords(this.movePlan.preview)) lines.push({ text, warn: text === warning });
     }
-    if (this.aim) for (const text of aimWords(this.aim.preview, this.nameOf(this.aim.targetId))) lines.push({ text, warn: false });
+    if (this.aim) {
+      const name = this.battle ? targetName(this.battle, this.aim.targetId) : '';
+      for (const text of aimWords(this.aim.preview, name)) lines.push({ text, warn: false });
+    }
     else if (this.armed !== null && this.canAct) lines.push({ text: strings.battle.turn.armed(this.armed), warn: false });
     return lines;
   }
@@ -258,7 +262,7 @@ export class TurnController {
     const plan = this.movePlan;
     if (plan && plan.cell.x === cell.x && plan.cell.y === cell.y) return moveWords(plan.preview);
     const foe = this.livingAt(cell);
-    if (this.aim && foe?.id === this.aim.targetId) return aimWords(this.aim.preview, foe.name);
+    if (this.aim && foe?.id === this.aim.targetId) return aimWords(this.aim.preview, targetName(this.battle!, foe.id));
     return [];
   }
 
@@ -546,7 +550,7 @@ export class TurnController {
     }
     const who = this.livingAt(cell);
     if (!who) this.note = strings.picker.notCell;
-    else if (!field.candidates.includes(who.id)) this.note = strings.picker.notCandidate(who.name);
+    else if (!field.candidates.includes(who.id)) this.note = strings.picker.notCandidate(targetName(this.battle!, who.id));
     else {
       this.note = null;
       this.pickCreature(field.field, who.id);
@@ -560,7 +564,11 @@ export class TurnController {
     if (!open || !field) return;
     const list = mapCandidates(field);
     const keyed = cycle(list, open.keyed !== null && list.includes(open.keyed) ? open.keyed : null, step);
-    const at = keyed === null ? null : (this.battle?.combatants.find((c) => c.id === keyed) ?? null);
+    const battle = this.battle;
+    const at =
+      keyed === null || !battle
+        ? null
+        : (battle.combatants.find((c) => c.id === keyed) ?? markersOf(battle).find((m) => m.id === keyed) ?? null);
     this.picker = { ...open, keyed, cursor: field.kind === 'point' && at ? { x: at.x, y: at.y } : open.cursor };
     if (field.kind === 'point' && at) this.pickHover = { x: at.x, y: at.y };
   }
@@ -778,7 +786,12 @@ export class TurnController {
     if (!actor) return;
     const reply = await this.run(moveBody(actor.id, to));
     const paused = reply?.move?.paused;
-    if (paused) this.note = strings.battle.move.paused(nameList(paused.reactors.map((r) => r.name)));
+    if (paused) {
+      this.note = strings.battle.move.paused(nameList(paused.reactors.map((r) => r.name)));
+    } else {
+      const blocked = reply && reply.move?.reached_target === false ? blockedLine(reply.log) : null;
+      if (blocked !== null) this.note = blocked;
+    }
   }
 
   private async attack(targetId: number, action: string): Promise<void> {
@@ -877,26 +890,29 @@ export class TurnController {
   private targets(): number[] {
     const actor = this.actor;
     const action = this.armed;
-    if (!actor) return [];
-    return orderTargets(this.battle!.combatants, actor, (id) =>
+    const battle = this.battle;
+    if (!actor || !battle) return [];
+    const combatants = orderTargets(battle.combatants, actor, (id) =>
       action === null ? undefined : this.aims.get(this.aimCacheKey(id, action))?.can_attack,
     );
+    const markers = foeTargets(battle).filter((foe) => foe.unseen).map((foe) => foe.id);
+    return [...combatants, ...markers];
   }
 
-  private livingAt(cell: Point): Combatant | null {
-    return (
-      this.battle?.combatants.find(
-        (c) => c.alive && c.visible && cell.x >= c.x && cell.x < c.x + c.footprint && cell.y >= c.y && cell.y < c.y + c.footprint,
-      ) ?? null
+  private livingAt(cell: Point): Combatant | UnseenMarker | null {
+    const battle = this.battle;
+    if (!battle) return null;
+    const combatant = battle.combatants.find(
+      (c) => c.alive && c.visible && cell.x >= c.x && cell.x < c.x + c.footprint && cell.y >= c.y && cell.y < c.y + c.footprint,
     );
+    return combatant ?? markerAt(battle, cell);
   }
 
-  private livingFoe(id: number): Combatant | null {
-    return this.battle?.combatants.find((c) => c.id === id && c.alive && c.visible && c.team !== 'party') ?? null;
-  }
-
-  private nameOf(id: number): string {
-    return this.battle?.combatants.find((c) => c.id === id)?.name ?? '';
+  private livingFoe(id: number): boolean {
+    const battle = this.battle;
+    if (!battle) return false;
+    if (battle.combatants.some((c) => c.id === id && c.alive && c.visible && c.team !== 'party')) return true;
+    return markersOf(battle).some((m) => m.id === id);
   }
 }
 
