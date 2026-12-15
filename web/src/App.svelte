@@ -19,6 +19,7 @@
   import RegionMapPanel from './components/RegionMapPanel.svelte';
   import RollPrompt from './components/RollPrompt.svelte';
   import Settings from './components/Settings.svelte';
+  import Skirmish from './components/Skirmish.svelte';
   import Story from './components/Story.svelte';
   import WorldPanel from './components/WorldPanel.svelte';
   import { getCampaigns, getGlossary, getPortraitStatus, getRolls } from './lib/api';
@@ -33,6 +34,7 @@
     portraitVersion,
     wantCreaturePortrait,
   } from './lib/portraits.svelte';
+  import { campaignGone, loadSkirmishIds, sceneSwapKey, skirmishTrail } from './lib/skirmish';
   import { GameStore } from './lib/store.svelte';
   import type { CampaignListItem, Combatant, GlossaryEntry } from './lib/types';
   import Chronicle from './shell/Chronicle.svelte';
@@ -46,7 +48,6 @@
   import { prefs, type DrawerTab } from './shell/prefs';
   import {
     buildHash,
-    campaignMissing,
     createRouter,
     routeCampaign,
     SHELF,
@@ -69,7 +70,9 @@
 
   let route = $state<Route>(start);
   /** The open campaign: the route's own, kept while the settings page or the wizard is up. */
-  let campaignId = $state<number | null>(routeCampaign(start) ?? (start.name === 'shelf' ? null : remembered));
+  let campaignId = $state<number | null>(
+    routeCampaign(start) ?? (start.name === 'shelf' || start.name === 'skirmish' ? null : remembered),
+  );
   let campaigns = $state<CampaignListItem[]>([]);
   let glossary = $state<GlossaryEntry[]>([]);
   let fight = $state<FightView>('battle');
@@ -94,6 +97,8 @@
 
   const battle = $derived(store.combat.state);
   const inCombat = $derived(battle?.encounter.status === 'active');
+  /** A fight the window runs keeps "m" for its own move, so the Battle and Story swap is the tabs alone there. */
+  const swapKey = $derived(sceneSwapKey(battle));
   /** The open chapter tags the rows the "this chapter" filters work on. */
   const chapterId = $derived(store.snapshot?.story?.chapter?.id ?? null);
   const onShelf = $derived(route.name === 'shelf');
@@ -104,7 +109,9 @@
   const wide = $derived(
     route.name === 'stage' && (route.tab === 'map' || (route.tab === 'scene' && inCombat && fight === 'battle')),
   );
-  const crumbs = $derived(trail(route, store.snapshot?.campaign.name ?? null, campaignId));
+  const crumbs = $derived(
+    skirmishTrail(trail(route, store.snapshot?.campaign.name ?? null, campaignId), store.snapshot?.campaign.name),
+  );
   /** Every card waiting for an answer, from the two stores that hold them; the dock puts them in order. */
   const dockCards = $derived<DockCard[]>([
     ...store.prompts.queue.map((row) => ({
@@ -154,7 +161,7 @@
   /** "m" swaps the Scene between the fight and the story, and "c" opens the codex; "/" is the glossary's own. */
   function onkeydown(event: KeyboardEvent): void {
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
-    if (event.key === 'm' && inCombat) fight = fight === 'battle' ? 'story' : 'battle';
+    if (event.key === 'm' && swapKey) fight = fight === 'battle' ? 'story' : 'battle';
     if (event.key === 'c' && campaignId !== null) reveal('codex');
   }
 
@@ -166,7 +173,7 @@
         clearCampaign();
         campaignId = id;
       }
-    } else if (next.name === 'shelf') {
+    } else if (next.name === 'shelf' || next.name === 'skirmish') {
       if (campaignId !== null) clearCampaign();
       campaignId = null;
     } else if (next.name === 'settings' && campaignId === null) {
@@ -242,15 +249,16 @@
     return connectLive(store, id);
   });
 
-  /** A route naming a campaign the shelf does not hold, on first load or later (Back to a deleted story), lands on the shelf by replace. */
+  /** A route naming a campaign held neither among the stories nor the skirmish saves, on first load or later, lands on the shelf by replace. */
   $effect(() => {
     const id = campaignId;
     if (id === null || inGallery) return;
     let live = true;
-    getCampaigns()
-      .then((list) => {
+    // The skirmish list never rejects, so a failed skirmish route leaves the stories to decide alone.
+    Promise.all([getCampaigns(), loadSkirmishIds()])
+      .then(([list, skirmishes]) => {
         const held = list.filter((campaign) => !campaign.deleted_at).map((campaign) => campaign.id);
-        if (live && campaignMissing(router.current, held)) router.replace(SHELF);
+        if (live && campaignGone(routeCampaign(router.current), held, skirmishes)) router.replace(SHELF);
       })
       .catch(() => undefined);
     return () => {
@@ -293,7 +301,7 @@
           {strings.desk.fight[option]}
         </button>
       {/each}
-      <span class="kbd">{strings.desk.fight.key}</span>
+      {#if swapKey}<span class="kbd">{strings.desk.fight.key}</span>{/if}
     </div>
     {#if fight === 'battle'}
       <Battle {battle} log={store.combat.log} totals={store.combat.totals} {campaignId} {portraitOf} />
@@ -317,6 +325,9 @@
 {:else if route.name === 'new'}
   <Trail {crumbs} onnavigate={(next) => router.go(next)} />
   <NewStory onclose={closeWizard} onopen={(id) => router.replace(stageRoute(id))} />
+{:else if route.name === 'skirmish'}
+  <Trail {crumbs} onnavigate={(next) => router.go(next)} />
+  <Skirmish onopen={(id) => router.go(stageRoute(id))} />
 {:else if campaignId === null}
   <Trail {crumbs} onnavigate={(next) => router.go(next)} />
   <CampaignPicker
@@ -324,6 +335,7 @@
     onpick={(id) => router.go(stageRoute(id))}
     onrefresh={refreshCampaigns}
     onnew={() => router.go({ name: 'new' })}
+    onskirmish={() => router.go({ name: 'skirmish' })}
   />
 {:else}
   {@const openId = campaignId}

@@ -12,6 +12,7 @@ export type Route =
   | { name: 'new' }
   | { name: 'settings' }
   | { name: 'gallery' }
+  | { name: 'skirmish' }
   | { name: 'stage'; campaign: number; tab: StageTab }
   | { name: 'page'; campaign: number; kind: PageKind; id: number };
 
@@ -19,7 +20,7 @@ export const SHELF: Route = { name: 'shelf' };
 
 export const stageRoute = (campaign: number, tab: StageTab = 'scene'): Route => ({ name: 'stage', campaign, tab });
 
-/** The campaign a route belongs to, or null for the shelf, the wizard, the settings page and the gallery. */
+/** The campaign a route belongs to, or null for the shelf, the wizard, the settings page, the gallery and the skirmish page. */
 export function routeCampaign(route: Route): number | null {
   return route.name === 'stage' || route.name === 'page' ? route.campaign : null;
 }
@@ -39,6 +40,7 @@ export function parseHash(hash: string): Route | null {
   if (parts.length === 1 && parts[0] === 'new') return { name: 'new' };
   if (parts.length === 1 && parts[0] === 'settings') return { name: 'settings' };
   if (parts.length === 1 && parts[0] === 'gallery') return { name: 'gallery' };
+  if (parts.length === 1 && parts[0] === 'skirmish') return { name: 'skirmish' };
   if (parts[0] !== 'c') return null;
   const campaign = positiveId(parts[1]);
   if (campaign === null) return null;
@@ -63,6 +65,8 @@ export function buildHash(route: Route): string {
       return '#/settings';
     case 'gallery':
       return '#/gallery';
+    case 'skirmish':
+      return '#/skirmish';
     case 'stage':
       return `#/c/${route.campaign}/${route.tab}`;
     case 'page':
@@ -110,6 +114,8 @@ export function trail(route: Route, campaignName: string | null, settingsCampaig
         : [shelf, campaign(settingsCampaign), { label: words.settings, route: null }];
     case 'gallery':
       return [shelf, { label: words.gallery, route: null }];
+    case 'skirmish':
+      return [shelf, { label: strings.skirmish.trail, route: null }];
     case 'stage':
       return [shelf, campaign(route.campaign), { label: strings.desk.tabs[route.tab], route: null }];
     case 'page':

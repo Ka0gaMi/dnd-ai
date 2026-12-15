@@ -11,11 +11,14 @@
     onpick,
     onrefresh,
     onnew,
+    onskirmish,
   }: {
     campaigns: CampaignListItem[];
     onpick: (id: number) => void;
     onrefresh: () => Promise<void>;
     onnew: () => void;
+    /** The way to the skirmish page: one fight, no story. */
+    onskirmish: () => void;
   } = $props();
 
   const SNIPPET = 160;
@@ -69,7 +72,10 @@
   <h1>DnD AI</h1>
   <div class="head">
     <h2 class="section-title">Choose a campaign</h2>
-    <button class="new" onclick={onnew}>New story</button>
+    <span class="ways">
+      <button class="new" onclick={onnew}>New story</button>
+      <button class="skirmish" onclick={onskirmish}>{strings.campaigns.skirmish}</button>
+    </span>
   </div>
   {#if live.length === 0}
     <p class="empty prose">{strings.campaigns.empty}</p>
@@ -251,8 +257,9 @@
 
   .meta {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.25rem 0.5rem;
   }
 
   .pc {
@@ -277,6 +284,13 @@
 
   .head .section-title {
     flex: 1;
+  }
+
+  .ways {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
   }
 
   .new {
