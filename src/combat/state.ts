@@ -183,6 +183,16 @@ export interface EncounterRow {
   outcome: string | null;
   /** Who runs the fight: the chat's DM through the tools, or the player's window. */
   driver: EncounterDriver;
+  /** JSON of an OutcomeDetail: what the foes did with a beaten party; null for any other ending. */
+  outcome_detail: string | null;
+  /** 1 while the window watches and the engine plays the party's characters too. */
+  auto_party: number;
+}
+
+/** What the foes did with a beaten party, kept for a closing card and later waves; nothing is applied to the characters. */
+export interface OutcomeDetail {
+  defeat: string;
+  by: string;
 }
 
 export type EncounterDriver = 'chat' | 'window';
@@ -286,7 +296,10 @@ export interface CombatantView extends Omit<Combatant, 'stat_block'> {
 }
 
 export interface BattleState {
-  encounter: Omit<EncounterRow, 'map_json'>;
+  encounter: Omit<EncounterRow, 'map_json' | 'outcome_detail' | 'auto_party'> & {
+    outcome_detail: OutcomeDetail | null;
+    auto_party: boolean;
+  };
   map: BattleMap;
   round: number;
   turn_index: number;
@@ -800,6 +813,8 @@ export function battleState(db: Db, encounter: EncounterRow, forPlayer = true): 
       ended_at: encounter.ended_at,
       outcome: encounter.outcome,
       driver: encounter.driver,
+      outcome_detail: parse(encounter.outcome_detail ?? null, null as OutcomeDetail | null),
+      auto_party: encounter.auto_party === 1,
     },
     map: encounterMap(encounter),
     round: encounter.round,

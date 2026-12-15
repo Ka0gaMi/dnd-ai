@@ -15,6 +15,7 @@ import {
   logCombat,
   requireEncounter,
   saveCombatant,
+  type OutcomeDetail,
   type Team,
 } from './state.js';
 import { nowIso, xpForCr, refresh, finish } from './engine-core.js';
@@ -134,9 +135,11 @@ export interface CombatantSummary {
   alive: boolean;
 }
 
+/** detail is stored with the outcome for the window's closing card; the reply's shape does not change with it. */
 export function endEncounter(
   db: Db,
   input: { campaign_id: number; outcome: 'victory' | 'retreat' | 'defeat' | 'other'; summary?: string },
+  detail?: OutcomeDetail,
 ) {
   const encounter = requireEncounter(db, input.campaign_id);
   const combatants = listCombatants(db, encounter.id);
@@ -191,10 +194,11 @@ export function endEncounter(
   const defeated = combatants.filter((c) => c.team === 'enemy' && !c.alive);
   const xp = defeated.reduce((sum, c) => sum + xpForCr(c.stat_block?.cr ?? 0), 0);
   const ts = nowIso();
-  db.prepare('UPDATE encounter SET status = ?, ended_at = ?, outcome = ? WHERE id = ?').run(
+  db.prepare('UPDATE encounter SET status = ?, ended_at = ?, outcome = ?, outcome_detail = ? WHERE id = ?').run(
     'ended',
     ts,
     input.outcome,
+    detail ? JSON.stringify(detail) : null,
     encounter.id,
   );
 

@@ -1,5 +1,7 @@
 // A window-run fight the server died in the middle of: put back as it stood before the interrupted call.
 import type { Db } from '../db/connection.js';
+import { sweepAfterReply } from './act.js';
+import { tryCombatLock } from './mutex.js';
 import { dropSnapshot, lastSnapshot, restoreSnapshot } from './undo.js';
 
 interface OpenCombatRoll {
@@ -60,5 +62,7 @@ export function recoverInterruptedFights(db: Db): RecoveredFight[] {
     })();
     recovered.push({ encounter_id: fight.id, restored_tool: restore?.tool ?? null, closed_rolls: open.map((row) => row.id) });
   }
+  // A fight left on a foe's turn (a restart, a drive error, the step cap) goes on; one waiting on the player is left alone.
+  for (const fight of fights) void tryCombatLock(fight.campaign_id, () => sweepAfterReply(db, fight.campaign_id)).catch(() => undefined);
   return recovered;
 }
