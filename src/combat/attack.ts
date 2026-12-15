@@ -44,6 +44,7 @@ import {
 } from './features.js';
 import { coverBetween, distanceBetween } from './grid.js';
 import { attackTargetSight } from './perception.js';
+import { partySight } from './player-view.js';
 import { sheetAbilityMod, type CombatSheet } from './sheet.js';
 import { boostsFor, type ClauseCtx } from './homebrew.js';
 import { underSnapshot } from './undo.js';
@@ -372,6 +373,7 @@ async function runAttack(
     throw new Error('knock_out needs a melee hit: a creature can only be knocked out by a blow within reach.');
   }
   const combatants = listCombatants(db, encounter.id);
+  const targetUnseen = partySight(combatants).unseen.has(target.id);
   const map = encounterMap(encounter);
   const distance = distanceBetween(attacker, target);
 
@@ -492,7 +494,7 @@ async function runAttack(
       expr: `1d20${signed(bonus)}${context.dice}`,
       purpose: `Attack: ${action.name}`,
       roll_type: 'attack',
-      dc: effectiveAc,
+      ...(targetUnseen ? {} : { dc: effectiveAc }),
       advantage,
       advantage_sources: rollSources,
       target_id: target.id,
@@ -529,7 +531,7 @@ async function runAttack(
     pre,
   );
   // An AC that unidentified gear raises is no number the player may read, whatever dc_disclosure says.
-  noteRoll(db, encounter, attacker, 'attack', action.name, rolled, { dc: targetAcHidden ? null : effectiveAc, hidden_bonus: hiddenOnRoll });
+  noteRoll(db, encounter, attacker, 'attack', action.name, rolled, { dc: targetAcHidden || targetUnseen ? null : effectiveAc, hidden_bonus: hiddenOnRoll });
   consumeBonusEffects(db, encounter, context.once_bonus_effects);
   // What a roll on your own turn spends: the record Reckless Attack reads, Brutal Strike's use, Steady Aim's Advantage.
   if (sheet && !input.out_of_turn) {
@@ -568,6 +570,7 @@ async function runAttack(
       purpose: action.name,
       dice: context.dice,
       ...(hiddenOnRoll ? { hidden_bonus: hiddenOnRoll } : {}),
+      ...(targetUnseen ? { unseen_target: true } : {}),
     });
     if (stance) {
       total = stance.total;

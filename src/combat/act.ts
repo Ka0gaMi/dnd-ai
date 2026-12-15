@@ -7,7 +7,7 @@ import { driveFight } from './drive.js';
 import { advanceTurn, attack, useAction } from './engine.js';
 import { logFor, scrub } from './log-view.js';
 import { stopBeforeUnseen } from './movement.js';
-import { absentFrom, partySight } from './player-view.js';
+import { absentFrom, partySight, sightNow, unseenNames, unseenWords } from './player-view.js';
 import { previewMove } from './preview.js';
 import { letOpenReactionsGo } from './reactions.js';
 import { answerOffers, isSlip, moveWithReactions } from './runner.js';
@@ -203,7 +203,8 @@ export function playerWords(message: string): string {
 /** An engine refusal the player will read: in their words, and the AC or DC it may name cut while the table hides them. */
 function playerRefusal(db: Db, campaignId: number, err: Error): ActRefusal {
   const hidden = getSettings(db, campaignId).dc_disclosure !== 'shown';
-  const words = playerWords(err.message);
+  const { sight, combatants } = sightNow(db, campaignId);
+  const words = unseenWords(playerWords(err.message), unseenNames(sight, combatants));
   return new ActRefusal(hidden ? scrub(words) : words, 409);
 }
 
@@ -292,12 +293,14 @@ export async function act(db: Db, campaignId: number, action: WindowAction): Pro
         const known = (one: { id: number }): boolean => !partySight(listCombatants(db, encounterId)).unseen.has(one.id);
         const paused = moved.paused_for_reactions?.filter(known);
         const struck = done.reacted.filter(known);
-        const log = stop ? [...done.log, somethingInTheWay(db, campaignId, action.actor_id)] : done.log;
+        // Only a walk that ended on the last free cell before the unseen creature says something is in the way.
+        const blocked = stop !== null && moved.position.x === stop.x && moved.position.y === stop.y;
+        const log = blocked ? [...done.log, somethingInTheWay(db, campaignId, action.actor_id)] : done.log;
         return reply(db, campaignId, 'move', log, {
           move: {
             position: moved.position,
             movement_left: moved.movement_left,
-            reached_target: stop ? false : moved.reached_target,
+            reached_target: blocked ? false : moved.reached_target,
             ...(paused && paused.length > 0 && moved.remaining_target
               ? {
                   paused: {

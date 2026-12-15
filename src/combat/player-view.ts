@@ -72,11 +72,54 @@ export function stampUnseen(payload: unknown, combatants: Combatant[]): unknown 
 
 // --- the battle state ------------------------------------------------------------------
 
-/** Flag keys and nested keys that hold another combatant's id. */
-const REF_KEY = /^(?:id|.*_id|.*_ids|.*_by|.*_from|.*_against|grappling|paused_for|opportunity_attacks|reactors)$/;
+/** Every payload or flag key that holds a combatant id, read from what the engine writes. */
+const REF_KEYS = new Set([
+  'actor_id',
+  'target_id',
+  'target_ids',
+  'targets',
+  'source_id',
+  'attacker_id',
+  'reactor_id',
+  'trigger_id',
+  'mover_id',
+  'combatant_id',
+  'holder_id',
+  'ally_id',
+  'ally_target_id',
+  'prey_target_id',
+  'cleave_from',
+  'grappler_id',
+  'grappled_by',
+  'grappling',
+  'paused_for',
+  'opportunity_attacks',
+  'opportunity_against',
+  'opportunity_barred_against',
+  'multiattack_defense_from',
+  'reactors',
+  'concentration_of',
+  'hidden_from',
+  'frightened_of',
+  'charmed_by',
+  'against_id',
+  'by_id',
+  'until_start_of',
+  'monk_id',
+  'surprised_ids',
+]);
+
+const helpedByRef = (value: unknown, unseen: Set<number>): boolean =>
+  !!value &&
+  typeof value === 'object' &&
+  !Array.isArray(value) &&
+  ((typeof (value as { id?: unknown }).id === 'number' && unseen.has((value as { id: number }).id)) ||
+    (typeof (value as { against_id?: unknown }).against_id === 'number' &&
+      unseen.has((value as { against_id: number }).against_id)));
 
 const refersTo = (value: unknown, key: string, unseen: Set<number>): boolean => {
-  if (typeof value === 'number') return REF_KEY.test(key) && unseen.has(value);
+  if (key === 'helped_by' && helpedByRef(value, unseen)) return true;
+  if (typeof value === 'number') return REF_KEYS.has(key) && unseen.has(value);
   if (Array.isArray(value)) return value.some((one) => refersTo(one, key, unseen));
   if (value && typeof value === 'object') return Object.entries(value).some(([inner, one]) => refersTo(one, inner, unseen));
   return false;
@@ -175,13 +218,13 @@ const DROP = Symbol('drop');
 /** A payload with every reference to an unseen creature taken out and its name put in plain words. */
 function scrubPayload(value: unknown, key: string, unseen: Set<number>, names: string[]): unknown {
   if (typeof value === 'string') return unseenWords(value, names);
-  if (typeof value === 'number') return REF_KEY.test(key) && unseen.has(value) ? DROP : value;
+  if (typeof value === 'number') return REF_KEYS.has(key) && unseen.has(value) ? DROP : value;
   if (Array.isArray(value)) {
     return value.map((one) => scrubPayload(one, key, unseen, names)).filter((one) => one !== DROP);
   }
   if (value && typeof value === 'object') {
+    if (key === 'helped_by' && helpedByRef(value, unseen)) return DROP;
     const object = value as Record<string, unknown>;
-    if (typeof object.id === 'number' && unseen.has(object.id)) return DROP;
     const out: Record<string, unknown> = {};
     for (const [inner, one] of Object.entries(object)) {
       const kept = scrubPayload(one, inner, unseen, names);
@@ -233,6 +276,52 @@ function moveWords(text: string, names: string[]): string {
     });
 }
 
+/** What a line about an unseen target may keep from its payload: the party member's own action and roll. */
+const UNSEEN_TARGET_KEYS = ['action', 'roll', 'natural', 'advantage', 'hit', 'critical', 'out_of_turn', 'type'];
+
+/** Numbers that identify rows or records, never combatants: kept even on a line about an unseen target. */
+const NON_COMBATANT_ID_KEYS = [
+  'call_id',
+  'encounter_id',
+  'effect_id',
+  'effect_ids',
+  'log_id',
+  'pending_roll_id',
+  'campaign_id',
+  'character_id',
+  'event_id',
+  'homebrew_id',
+  'scene_id',
+  'current_scene_id',
+  'action_id',
+  'log_from',
+  'reverted_log_ids',
+];
+const TARGET_SAFE_KEYS = [...UNSEEN_TARGET_KEYS, ...NON_COMBATANT_ID_KEYS];
+
+/** A target's own words with amounts, hit points, AC, save results and conditions taken out. */
+function targetWords(text: string, names: string[]): string {
+  return unseenWords(text, names)
+    .replace(/\s*\([^)]*\b(?:save|check|HP)\b[^)]*\)/gi, '')
+    .replace(/\s*\([^)]*\d+d\d+[^)]*\)/gi, '')
+    .replace(/\s*\(\s*-?\d+\s*,\s*-?\d+\s*\)/g, '')
+    .replace(/\b\d+(?:d\d+)?\s+(?=(?:[a-z]+\s+)?(?:damage|hit points?|HP|temporary hit points?|ft|feet)\b)/gi, '')
+    .replace(/\s+vs (?:AC|DC) \d+/gi, '')
+    .replace(/\b(?:AC|DC)\s+\d+/gi, '')
+    .replace(/\b(save|check) \d+\b/gi, '$1')
+    .replace(
+      /\b(?:is|are|falls?|drops?|dies?|becomes?|keeps?)\s+(?:now\s+)?(?:knocked\s+)?(?:slowed|sapped|prone|dead|unconscious|restrained|grappled|stunned|incapacitated|charmed|frightened|poisoned|blinded|deafened|petrified|paralyzed|turned|knocked out|its feet)\b[^.;]*/gi,
+      '',
+    )
+    .replace(/\bdrops dead\b/gi, '')
+    .replace(/\b\d+d\d+\b/gi, '')
+    .replace(/\b\d+\b/g, '')
+    .replace(/\(\s*\)|\[\s*\]/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([.,;:])/g, '$1')
+    .trim();
+}
+
 /**
  * One player log line with every creature the party could not perceive when it was written left unnamed and
  * unplaced, or null where the line is about such a creature alone. A line written in plain view stays as it was.
@@ -245,7 +334,12 @@ function maskLine(entry: CombatLogEntry, nameOf: Map<number, string>): CombatLog
   const names = byLength([...unseen].map((id) => nameOf.get(id)));
   const actorU = entry.actor_id !== null && unseen.has(entry.actor_id);
   const targetU = entry.target_id !== null && unseen.has(entry.target_id);
-  const clean: CombatLogEntry = { ...entry, payload: p };
+  const dropTurnIndex = (payload: Record<string, unknown>): Record<string, unknown> => {
+    if (unseen.size === 0 || !('turn_index' in payload)) return payload;
+    const { turn_index: _index, ...rest } = payload;
+    return rest;
+  };
+  const clean: CombatLogEntry = { ...entry, payload: dropTurnIndex(p) };
   if (!actorU && !targetU && !refersTo(p, '', unseen) && !mentions(entry.text, names) && !mentions(JSON.stringify(p), names)) {
     return clean;
   }
@@ -256,8 +350,26 @@ function maskLine(entry: CombatLogEntry, nameOf: Map<number, string>): CombatLog
     actor_id: actorU ? null : entry.actor_id,
     target_id: targetU ? null : entry.target_id,
     text: mentions(text, names) ? unseenWords(text, names) : text,
-    payload,
+    payload: dropTurnIndex(payload),
   });
+  if (targetU && !actorU) {
+    if (entry.actor_id === null) return null;
+    if (entry.kind === 'attack') {
+      const action = typeof p.action === 'string' ? ` with ${p.action}` : '';
+      return line(`${actorName ?? 'Someone'} attacks something unseen${action}: ${outcome(p)}.`, pick(p, TARGET_SAFE_KEYS) as Record<string, unknown>);
+    }
+    if (entry.kind === 'damage' || entry.kind === 'feature_damage') {
+      const type = typeof p.type === 'string' && p.type ? `${p.type} ` : '';
+      return line(`${UNSEEN_NAME} takes ${type}damage.`, pick(p, ['type', ...NON_COMBATANT_ID_KEYS]) as Record<string, unknown>);
+    }
+    if (entry.kind === 'save') {
+      const action = typeof p.action === 'string' && p.action ? ` by ${p.action}` : '';
+      return line(`${UNSEEN_NAME} is caught${action}.`, pick(p, TARGET_SAFE_KEYS) as Record<string, unknown>);
+    }
+    const payload = pick(p, TARGET_SAFE_KEYS) as Record<string, unknown>;
+    const scrubbed = scrubPayload(payload, '', unseen, names) as Record<string, unknown>;
+    return line(targetWords(entry.text, names), scrubbed);
+  }
   switch (entry.kind) {
     case 'turn_start':
       return actorU ? line(`${UNSEEN_NAME} takes its turn.`, pick(p, ['round'])) : line(entry.text, scrubPayload(p, '', unseen, names) as Record<string, unknown>);
@@ -353,12 +465,25 @@ export function playerPurpose(db: Db, campaignId: number, purpose: string): stri
   return unseenWords(purpose, unseenNames(sight, combatants));
 }
 
+/** Whether a payload is a reaction card. */
+const isCard = (value: unknown): boolean =>
+  !!value &&
+  typeof value === 'object' &&
+  !Array.isArray(value) &&
+  'trigger_id' in value &&
+  'reactor_id' in value &&
+  Array.isArray((value as { options?: unknown }).options);
+
 /**
  * A /ws event as the player may read it: its text with no unseen creature named, and a fight's closing summary
  * without them. Combat events already carry the player's state and log, made when the call finished.
  */
 export function playerEvent(db: Db, event: GameEvent): GameEvent {
-  const payload = event.payload as { encounter_id?: unknown; summary?: { combatants?: Array<{ id: number }>; defeated?: Array<{ name: string }> } } | null;
+  const payload = event.payload as {
+    encounter_id?: unknown;
+    card?: unknown;
+    summary?: { combatants?: Array<{ id: number }>; defeated?: Array<{ name: string }> };
+  } | null;
   const encounterId = typeof payload?.encounter_id === 'number' ? payload.encounter_id : activeEncounter(db, event.campaign_id)?.id;
   if (encounterId === undefined) return event;
   const combatants = listCombatants(db, encounterId);
@@ -366,13 +491,23 @@ export function playerEvent(db: Db, event: GameEvent): GameEvent {
   if (sight.unseen.size === 0) return event;
   const names = unseenNames(sight, combatants);
   const text = mentions(event.text, names) ? unseenWords(event.text, names) : event.text;
+  let maskedPayload: unknown = event.payload;
+  if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+    const raw = payload as Record<string, unknown>;
+    if (isCard(raw)) maskedPayload = playerReaction(db, raw);
+    else if (isCard(raw.card)) maskedPayload = { ...raw, card: playerReaction(db, raw.card as Record<string, unknown>) };
+  }
   const summary = event.kind === 'combat' ? payload?.summary : undefined;
-  if (!summary) return text === event.text ? event : { ...event, text };
+  if (!summary) {
+    if (text === event.text && maskedPayload === event.payload) return event;
+    return { ...event, text, ...(maskedPayload === event.payload ? {} : { payload: maskedPayload }) };
+  }
   return {
     ...event,
     text,
     payload: {
       ...payload,
+      ...(maskedPayload === event.payload ? {} : (maskedPayload as Record<string, unknown>)),
       summary: {
         ...summary,
         ...(summary.combatants ? { combatants: summary.combatants.filter((c) => !sight.unseen.has(c.id)) } : {}),
@@ -388,4 +523,40 @@ export function playerEventTexts<T extends { text: string }>(db: Db, campaignId:
   if (sight.unseen.size === 0) return events;
   const names = unseenNames(sight, combatants);
   return events.map((event) => (mentions(event.text, names) ? { ...event, text: unseenWords(event.text, names) } : event));
+}
+
+/** The player's copy of a reaction card: no unseen name, and no id of a creature left out of the copy. */
+export function playerReaction<T>(db: Db, card: T): T;
+export function playerReaction<T>(db: Db, campaignId: number, card: T): T;
+export function playerReaction<T>(db: Db, second: T | number, third?: T): T {
+  const passedCampaign = typeof second === 'number' ? second : undefined;
+  const card = (third === undefined ? second : third) as T;
+  const source = card as Record<string, unknown>;
+  const campaignId = typeof source.campaign_id === 'number' ? source.campaign_id : passedCampaign;
+  const encounterId = typeof source.encounter_id === 'number' ? source.encounter_id : undefined;
+  let combatants: Combatant[] = [];
+  if (encounterId !== undefined) combatants = listCombatants(db, encounterId);
+  else if (campaignId !== undefined) {
+    const encounter = activeEncounter(db, campaignId);
+    if (encounter) combatants = listCombatants(db, encounter.id);
+  }
+  const sight = partySight(combatants);
+  if (sight.unseen.size === 0) return card;
+  const names = unseenNames(sight, combatants);
+  const visit = (value: unknown, key: string): unknown => {
+    if (typeof value === 'string') return unseenWords(value, names);
+    if (typeof value === 'number') {
+      if (!sight.unseen.has(value)) return value;
+      if (REF_KEYS.has(key) || key === 'trigger_id') return absentFrom(sight, value) ? null : value;
+      return value;
+    }
+    if (Array.isArray(value)) return value.map((one) => visit(one, key));
+    if (value && typeof value === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [inner, one] of Object.entries(value as Record<string, unknown>)) out[inner] = visit(one, inner);
+      return out;
+    }
+    return value;
+  };
+  return visit(source, '') as T;
 }

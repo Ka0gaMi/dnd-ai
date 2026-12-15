@@ -316,6 +316,29 @@ describe('a stopped walk', () => {
     await flush();
     expect(turn.note).toBe('Something is in the way.');
   });
+
+  it('keeps the pause note when the reply carries both a pause and a blocked line', async () => {
+    const state = battle();
+    const blocked = logEntry({ id: 2, kind: 'move_blocked', text: 'Something is in the way.' });
+    const turn = new TurnController(
+      null,
+      deps({
+        send: async () =>
+          reply(state, [blocked], {
+            position: { x: 2, y: 2 },
+            movement_left: 30,
+            reached_target: false,
+            paused: { remaining_target: { x: 6, y: 2 }, reactors: [{ id: 3, name: 'Goblin' }] },
+          }),
+      }),
+    );
+    turn.sync(state, 7);
+    turn.onKey(press('m'));
+    turn.onKey(press('ArrowLeft'));
+    turn.onKey(press(' '));
+    await flush();
+    expect(turn.note).toBe(strings.battle.move.paused('Goblin'));
+  });
 });
 
 describe('the fight log with unseen entries', () => {

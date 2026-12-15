@@ -609,6 +609,8 @@ export async function applyD20Stance(
     dice?: string;
     /** The part of bonus unidentified gear adds, kept off the reroll's card. */
     hidden_bonus?: number;
+    /** The target is unseen to the party, so the reroll's card names no target AC. */
+    unseen_target?: boolean;
   },
 ): Promise<{ total: number; natural: number | null; notes: string[] } | null> {
   const sheet = sheetOf(db, roller);
@@ -638,7 +640,7 @@ export async function applyD20Stance(
       expr: `1d20${signed(bonus)}${ask.dice ?? ''}`,
       purpose: `${stance.feature}: ${ask.purpose} rerolled`,
       roll_type: kind === 'check' ? 'check' : kind,
-      dc: ask.dc,
+      ...(ask.unseen_target ? {} : { dc: ask.dc }),
       advantage: ask.advantage,
       ...(ask.advantage_sources?.length ? { advantage_sources: ask.advantage_sources } : {}),
       ...(ask.hidden_bonus ? { hidden_bonus: ask.hidden_bonus } : {}),

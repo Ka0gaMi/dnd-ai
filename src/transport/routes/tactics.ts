@@ -18,9 +18,9 @@ export default function registerTacticsRoutes(app: Express, db: Db): void {
       res.status(404).json({ error: 'no active encounter' });
       return;
     }
-    // A creature the party cannot perceive answers as one that does not exist; an unseen marker is on the board.
+    // A creature the party cannot perceive answers as one that does not exist; a marker is only a target.
     const { sight } = sightNow(db, id);
-    if (absentFrom(sight, from) || absentFrom(sight, to)) {
+    if (sight.unseen.has(from) || absentFrom(sight, to)) {
       res.status(404).json({ error: 'no such combatant' });
       return;
     }
