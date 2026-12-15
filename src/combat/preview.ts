@@ -58,7 +58,7 @@ function windowTurn(db: Db, campaignId: number, actorId: number): { encounter: E
   const encounter = activeEncounter(db, campaignId);
   if (!encounter) throw new PreviewRefusal('There is no fight running in this campaign. Start one first.', 404);
   if (encounter.driver !== 'window') {
-    throw new PreviewRefusal('This fight is run from the chat, so the window cannot act in it. Tell your DM what you do instead.', 409);
+    throw new PreviewRefusal('This fight is run from the chat, so the window cannot act in it. Say what you do in the chat instead.', 409);
   }
   const combatants = listCombatants(db, encounter.id);
   const active = activeCombatant(combatants, encounter.turn_index);

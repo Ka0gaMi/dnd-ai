@@ -128,9 +128,25 @@ const CALLS: Record<string, (w: World) => Call[]> = {
   '/api/campaigns/:id/region-map': (w) => [{ url: `/api/campaigns/${w.campaignId}/region-map` }],
   '/api/campaigns/:id/entities/:eid/buildings': (w) =>
     w.entityIds.map((eid) => ({ url: `/api/campaigns/${w.campaignId}/entities/${eid}/buildings` })),
+  // The planted fight is the window's by the time these are read (handToWindow), so both previews answer for a real turn.
+  '/api/campaigns/:id/combat/preview/move': (w) => {
+    const at = db.prepare('SELECT x, y FROM combatant WHERE id = ?').get(w.pcCombatant) as { x: number; y: number };
+    return [{ url: `/api/campaigns/${w.campaignId}/combat/preview/move?actor=${w.pcCombatant}&x=${at.x + 1}&y=${at.y}` }];
+  },
+  '/api/campaigns/:id/combat/preview/attack': (w) => [
+    { url: `/api/campaigns/${w.campaignId}/combat/preview/attack?actor=${w.pcCombatant}&target=${w.foeCombatant}&action=Greatsword` },
+  ],
   '/api/skirmishes': () => [{ url: '/api/skirmishes' }],
   '/api/skirmishes/bestiary': () => [{ url: '/api/skirmishes/bestiary' }, { url: '/api/skirmishes/bestiary?q=goblin' }],
 };
+
+/** Hands the planted fight to the window on the player character's turn, so the window's own routes answer for a real turn. */
+async function handToWindow(w: World): Promise<void> {
+  const { activeEncounter, listCombatants } = await import('../src/combat/state.js');
+  const encounter = activeEncounter(db, w.campaignId)!;
+  const index = listCombatants(db, encounter.id).findIndex((c) => c.id === w.pcCombatant);
+  db.prepare("UPDATE encounter SET driver = 'window', turn_index = ? WHERE id = ?").run(index, encounter.id);
+}
 
 /** GET /api routes left uncalled, each with the reason. A route in neither list fails the test. */
 const EXEMPT: Record<string, string> = {};
@@ -162,10 +178,8 @@ const MUTATIONS: Record<string, (w: Worlds) => Mutation[] | Promise<Mutation[]>>
   'POST /api/campaigns/:id/combat/undo': ({ main }) => [{ url: `/api/campaigns/${main.campaignId}/combat/undo` }],
   // The planted fight becomes the window's to run on the player character's turn, so the reply is a real turn's log and state.
   'POST /api/campaigns/:id/combat/act': async ({ main }) => {
-    const { activeEncounter, listCombatants } = await import('../src/combat/state.js');
-    const encounter = activeEncounter(db, main.campaignId)!;
-    const index = listCombatants(db, encounter.id).findIndex((c) => c.id === main.pcCombatant);
-    db.prepare("UPDATE encounter SET driver = 'window', turn_index = ? WHERE id = ?").run(index, encounter.id);
+    // The undo before this may have put the turn back, so the fight is handed over again.
+    await handToWindow(main);
     return [{ url: `/api/campaigns/${main.campaignId}/combat/act`, body: { kind: 'end_turn', actor_id: main.pcCombatant } }];
   },
   'POST /api/campaigns/:id/journal': ({ main }) => [
@@ -995,6 +1009,7 @@ beforeAll(async () => {
   }
   await client.close();
 
+  await handToWindow(world);
   for (const route of Object.keys(CALLS)) {
     const results: Fetched[] = [];
     for (const call of CALLS[route]!(world)) results.push(await getJson(call.url));
