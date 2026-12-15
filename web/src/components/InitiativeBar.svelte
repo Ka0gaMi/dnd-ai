@@ -2,6 +2,7 @@
   import Help from './Help.svelte';
   import Portrait from './Portrait.svelte';
   import type { Combatant } from '../lib/types';
+  import { strings } from '../shell/strings';
 
   let {
     combatants,
@@ -9,6 +10,7 @@
     round,
     surprised = new Set(),
     portraitOf = () => null,
+    unseenAt = null,
   }: {
     combatants: Combatant[];
     activeId: number | null;
@@ -16,16 +18,28 @@
     /** Who was caught out when the fight began, as the initiative entries marked them. */
     surprised?: Set<number>;
     portraitOf?: (combatant: Combatant) => string | null;
+    /** Where an unseen creature's turn sits in the shown order. */
+    unseenAt?: number | null;
   } = $props();
 
   const order = $derived([...combatants].sort((a, b) => a.initiative_order - b.initiative_order));
 </script>
 
+{#snippet unseenChip()}
+  <li class="unseen active" aria-current="step">
+    <span class="mark" aria-hidden="true">?</span>
+    <span class="who">
+      <span class="name">{strings.battle.unseen.name}</span>
+    </span>
+  </li>
+{/snippet}
+
 <section>
   <h2 class="section-title">Initiative · round <span class="num">{round}</span></h2>
   <ol>
-    {#each order as combatant (combatant.id)}
-      <li class={combatant.team} class:active={combatant.id === activeId} class:down={!combatant.alive}>
+    {#each order as combatant, i (combatant.id)}
+      {#if unseenAt === i}{@render unseenChip()}{/if}
+      <li class={combatant.team} class:active={combatant.id === activeId} class:down={!combatant.alive} aria-current={combatant.id === activeId ? 'step' : undefined}>
         <Portrait
           path={portraitOf(combatant)}
           monogram={combatant.marker}
@@ -43,6 +57,7 @@
         </span>
       </li>
     {/each}
+    {#if unseenAt !== null && unseenAt >= order.length}{@render unseenChip()}{/if}
   </ol>
 </section>
 
@@ -79,6 +94,19 @@
     border-color: var(--accent);
     border-left-color: var(--accent);
     box-shadow: 0 1px 0 var(--accent);
+  }
+
+  .mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    font-family: var(--font-num);
+    font-weight: 600;
+    color: var(--accent);
   }
 
   li.down .name,

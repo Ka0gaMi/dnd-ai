@@ -53,6 +53,7 @@ import WizardTone from '../components/WizardTone.svelte';
 import WorldPanel from '../components/WorldPanel.svelte';
 import { closingChoices, closingWords } from '../lib/closing';
 import { conditionEffects, surprisedIds, totals } from '../lib/combat.svelte';
+import { initiativeSlot } from '../lib/unseen';
 import { TIP_IDS } from '../lib/tips';
 import { defaultDials } from '../lib/presets';
 import { standardScores } from '../lib/wizard';
@@ -67,6 +68,7 @@ import ShellDemo from './demos/ShellDemo.svelte';
 import { DEFEATS, leavingReach, sixOptions } from './fixtures/cards';
 import { bossUp, javelinAim, longRefusal, retreatPreview, windowAmbush, windowStress } from './fixtures/fight';
 import { casterTurn, longTurn } from './fixtures/pickers';
+import { markerFight, unseenTurn } from './fixtures/unseen';
 import {
   abandoned,
   defeat,
@@ -148,7 +150,10 @@ export function buildEntries(now: string = new Date().toISOString()): Entry[] {
     {
       file: 'components/Battle.svelte', group: 'stage', wide: true,
       normal: demo('normal', Battle, { battle: windowAmbush, log: westmarchLog, totals: totals(westmarchLog), campaignId: westmarch.campaignId, portraitOf, turn: bramsTurn(), keyless: true }),
-      stress: STRESS.map(([v, w]) => demo(v, Battle, { battle: w.battle, log: w.combatLog, totals: totals(w.combatLog), campaignId: w.campaignId, portraitOf, keyless: true })),
+      stress: [
+        ...STRESS.map(([v, w]) => demo(v, Battle, { battle: w.battle, log: w.combatLog, totals: totals(w.combatLog), campaignId: w.campaignId, portraitOf, keyless: true })),
+        demo('long', Battle, { battle: markerFight, log: westmarchLog, totals: totals(westmarchLog), campaignId: westmarch.campaignId, portraitOf, turn: turnDemo(markerFight, westmarch.campaignId), keyless: true }),
+      ],
     },
     {
       file: 'components/Story.svelte', group: 'stage', wide: true,
@@ -336,7 +341,10 @@ export function buildEntries(now: string = new Date().toISOString()): Entry[] {
     {
       file: 'components/BattleMap.svelte', group: 'lens', wide: true,
       normal: demo('normal', BattleMap, { battle: windowAmbush, log: westmarchLog, campaignId: westmarch.campaignId, turn: bramsTurn() }),
-      stress: STRESS.map(([v, w]) => demo(v, BattleMap, { battle: w.battle, log: w.combatLog, campaignId: w.campaignId })),
+      stress: [
+        ...STRESS.map(([v, w]) => demo(v, BattleMap, { battle: w.battle, log: w.combatLog, campaignId: w.campaignId })),
+        demo('long', BattleMap, { battle: markerFight, log: westmarchLog, campaignId: westmarch.campaignId }),
+      ],
     },
     { file: 'components/RegionMap.svelte', group: 'lens', ...perWorld((w, v) => demo(v, RegionMap, { map: w.regionMap })) },
     { file: 'components/RegionMapPanel.svelte', group: 'lens', ...perWorld((w, v) => demo(v, RegionMapPanel, { campaignId: w.campaignId, version: 0 })) },
@@ -359,7 +367,11 @@ export function buildEntries(now: string = new Date().toISOString()): Entry[] {
     { file: 'components/Now.svelte', group: 'line', ...perWorld((w, v) => demo(v, Now, { now: w.snapshot.now ?? null })) },
     {
       file: 'components/InitiativeBar.svelte', group: 'line', wide: true,
-      ...perWorld((w, v) => demo(v, InitiativeBar, { combatants: w.battle.combatants, activeId: w.battle.active?.id ?? null, round: w.battle.round, surprised: surprisedIds(w.combatLog), portraitOf })),
+      normal: demo('normal', InitiativeBar, { combatants: westmarch.battle.combatants, activeId: westmarch.battle.active?.id ?? null, round: westmarch.battle.round, surprised: surprisedIds(westmarch.combatLog), portraitOf }),
+      stress: [
+        ...STRESS.map(([v, w]) => demo(v, InitiativeBar, { combatants: w.battle.combatants, activeId: w.battle.active?.id ?? null, round: w.battle.round, surprised: surprisedIds(w.combatLog), portraitOf })),
+        demo('long', InitiativeBar, { combatants: unseenTurn.combatants, activeId: null, round: unseenTurn.round, surprised: new Set<number>(), portraitOf, unseenAt: initiativeSlot(unseenTurn) }),
+      ],
     },
     {
       file: 'components/TurnBar.svelte', group: 'line', wide: true,
@@ -372,6 +384,7 @@ export function buildEntries(now: string = new Date().toISOString()): Entry[] {
         demo('long', TurnBar, { turn: turnDemo(bossUp.state, westmarch.campaignId, { combat: sweepStore() }), keyless: true }),
         // Watching: the engine plays the party's turn too, and only the switch and Skip are live.
         demo('long', TurnBar, { turn: turnDemo({ ...windowAmbush, encounter: { ...windowAmbush.encounter, auto_party: true } }, westmarch.campaignId), keyless: true }),
+        demo('long', TurnBar, { turn: turnDemo(unseenTurn, westmarch.campaignId), keyless: true }),
         demo('empty', TurnBar, { turn: turnDemo({ ...empty.battle, encounter: { ...empty.battle.encounter, driver: 'window' } }, EMPTY_ID), keyless: true }),
       ],
     },
