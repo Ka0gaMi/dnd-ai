@@ -112,7 +112,7 @@
   {/if}
 
   <dl class="stats">
-    {#if hp.ac}
+    {#if hp.ac && combatant.ac !== null}
       <div><dt class="label"><Help k="ac" text="AC" /></dt><dd class="num">{combatant.ac}{combatant.ac_unknown ? ' +?' : ''}</dd></div>
     {/if}
     <div><dt class="label"><Help k="speed" text="Speed" /></dt><dd class="num">{combatant.speed} ft</dd></div>

@@ -55,6 +55,15 @@ export function featureNotes(features: MapFeature[]): FeatureNote[] {
   });
 }
 
+/** The feature a cell belongs to, by its own cells; a feature from an older server, without them, by its bounds. */
+export function featureAt(features: MapFeature[], cell: { x: number; y: number }): number {
+  return features.findIndex((f) =>
+    Array.isArray(f.cells)
+      ? f.cells.some((c) => c.x === cell.x && c.y === cell.y)
+      : cell.x >= f.x && cell.x < f.x + f.w && cell.y >= f.y && cell.y < f.y + f.h,
+  );
+}
+
 export const terrainWord = (cell: string): string =>
   cell === '#' ? 'Blocked, full cover' : cell === '~' ? 'Difficult ground, double cost' : 'Open ground';
 
@@ -116,7 +125,7 @@ export function tokenTooltip(combatant: Combatant, context: TooltipContext): str
   } else if (hp.bar) lines.push(woundWord(hp.fraction));
   else if (hp.bloodied) lines.push('Bloodied');
 
-  if (hp.ac) lines.push(`AC ${combatant.ac}${combatant.ac_unknown ? ' +?' : ''}`);
+  if (hp.ac && combatant.ac !== null) lines.push(`AC ${combatant.ac}${combatant.ac_unknown ? ' +?' : ''}`);
   if (combatant.conditions.length > 0) lines.push(combatant.conditions.join(', '));
   const states = flagChips(combatant, context.nameOf ?? ((id) => `#${id}`));
   if (states.length > 0) lines.push(states.map((state) => state.label).join(' · '));

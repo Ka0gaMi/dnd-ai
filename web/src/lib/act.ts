@@ -3,6 +3,7 @@ import { shellKeyIgnored, type KeySource } from '../shell/dock';
 import { strings } from '../shell/strings';
 import { requests } from './api';
 import { cellKey, tokenDistanceFt } from './combat.svelte';
+import { placeOf, type ActionNeeds, type GroupKey } from './needs';
 import type { BattleState, Combatant, CombatLogEntry, LegalAction } from './types';
 
 export interface Point {
@@ -10,12 +11,17 @@ export interface Point {
   y: number;
 }
 
-/** One thing the window asks the active party member to do; the server's `windowActionSchema` takes more, sent by later pickers. */
+/** A body built from an action's `needs`: its fixed fields and the player's picks, each under the engine's own name. */
+export type NeedsBody = { kind: 'attack' | 'use'; actor_id: number; action_name: string } & { [field: string]: unknown };
+
+/** One thing the window asks of the act route, as the server's `windowActionSchema` takes it. */
 export type WindowAction =
   | { kind: 'move'; actor_id: number; to: Point }
   | { kind: 'attack'; actor_id: number; target_id: number; action_name: string }
   | { kind: 'use'; actor_id: number; action_name: string }
-  | { kind: 'end_turn'; actor_id: number };
+  | { kind: 'end_turn'; actor_id: number }
+  | { kind: 'watch'; on: boolean }
+  | NeedsBody;
 
 /** The act route's answer, in the player's view. */
 export interface ActReply {
@@ -66,6 +72,7 @@ export const attackBody = (actorId: number, targetId: number, actionName: string
 });
 export const useBody = (actorId: number, actionName: string): WindowAction => ({ kind: 'use', actor_id: actorId, action_name: actionName });
 export const endTurnBody = (actorId: number): WindowAction => ({ kind: 'end_turn', actor_id: actorId });
+export const watchBody = (on: boolean): WindowAction => ({ kind: 'watch', on });
 
 /** A refusal (409), a busy fight or a bad body (400) throws an ApiError carrying the server's sentence for the player. */
 export const postAct = (campaignId: number, body: WindowAction): Promise<ActReply> =>
@@ -96,32 +103,77 @@ export function actionPlace(action: LegalAction): ActionPlace {
 
 export interface TurnButton {
   id: string;
-  /** The name the act route takes. */
+  /** The name the act route takes for an attack or a plain action; the legal action's id for one with needs. */
   name: string;
-  /** The server's label, less the "Attack: " the group heading already says. */
+  /** The server's label, less the prefix the group heading already says. */
   text: string;
   hint: string;
+  /** What it needs, when the engine said; absent on an older server or a chat-run fight. */
+  needs?: ActionNeeds;
+  /** Why the engine would refuse it now: shown disabled with this reason. */
+  unavailable?: string;
+}
+
+export interface ButtonGroup {
+  key: Exclude<GroupKey, 'attack'>;
+  label: string;
+  buttons: TurnButton[];
 }
 
 export interface SortedActions {
   attacks: TurnButton[];
+  /** Every button that is not an attack, in the order of the engine's list. */
   uses: TurnButton[];
+  /** The same buttons in their turn-bar groups: spells, features, Bonus Actions, then the standard actions. */
+  groups: ButtonGroup[];
   listed: LegalAction[];
 }
 
+const GROUP_ORDER: ReadonlyArray<ButtonGroup['key']> = ['spell', 'feature', 'bonus', 'standard'];
+
+/** The prefix a group heading already says, dropped from the button. */
+const PREFIX: Record<GroupKey, RegExp> = {
+  attack: /^Attack:\s*/,
+  spell: /^Cast\s+/,
+  feature: /^$/,
+  bonus: /^Bonus action:\s*/,
+  standard: /^$/,
+};
+
 export function sortActions(actions: readonly LegalAction[]): SortedActions {
-  const sorted: SortedActions = { attacks: [], uses: [], listed: [] };
+  const sorted: SortedActions = { attacks: [], uses: [], groups: [], listed: [] };
+  const groups = new Map<ButtonGroup['key'], TurnButton[]>();
+  const add = (key: ButtonGroup['key'], button: TurnButton): void => {
+    sorted.uses.push(button);
+    groups.set(key, [...(groups.get(key) ?? []), button]);
+  };
   for (const action of actions) {
-    const place = actionPlace(action);
-    if (place === 'attack') {
+    if (!action.needs) {
+      const place = actionPlace(action);
+      if (place === 'attack') {
+        const name = action.id.slice('attack:'.length);
+        sorted.attacks.push({ id: action.id, name, text: action.label.replace(PREFIX.attack, ''), hint: action.hint });
+      } else if (place === 'use') {
+        add('standard', { id: action.id, name: action.id, text: action.label, hint: action.hint });
+      } else if (place === 'listed') {
+        sorted.listed.push(action);
+      }
+      continue;
+    }
+    const place = placeOf(action.id, action.label, action.needs);
+    if (place.kind === 'listed') sorted.listed.push(action);
+    if (place.kind !== 'button') continue;
+    const unavailable = action.needs.unavailable ? { unavailable: action.needs.unavailable } : {};
+    if (place.group === 'attack') {
       const name = action.id.slice('attack:'.length);
-      sorted.attacks.push({ id: action.id, name, text: action.label.replace(/^Attack:\s*/, ''), hint: action.hint });
-    } else if (place === 'use') {
-      sorted.uses.push({ id: action.id, name: action.id, text: action.label, hint: action.hint });
-    } else if (place === 'listed') {
-      sorted.listed.push(action);
+      sorted.attacks.push({ id: action.id, name, text: action.label.replace(PREFIX.attack, ''), hint: action.hint, needs: action.needs, ...unavailable });
+    } else {
+      const text = action.label.replace(PREFIX[place.group], '') || action.label;
+      add(place.group, { id: action.id, name: action.id, text, hint: action.hint, needs: action.needs, ...unavailable });
     }
   }
+  const words = strings.battle.turn.groups;
+  sorted.groups = GROUP_ORDER.filter((key) => groups.has(key)).map((key) => ({ key, label: words[key], buttons: groups.get(key)! }));
   return sorted;
 }
 
@@ -310,15 +362,19 @@ export interface FightKeyPress {
   modalOpen: boolean;
   /** A card at the front of the dock is waiting for an answer. */
   dockWaiting: boolean;
+  /** The keyboard was inside the turn bar (its buttons and the open picker), where Tab on a control moves the focus. */
+  inTurnBar?: boolean;
 }
 
 export interface FightKeyState {
   windowRun: boolean;
-  /** The active combatant is the player's and the window may act now. */
+  /** The active combatant is the player's to play; a call may still be in flight. */
   myTurn: boolean;
   moveMode: boolean;
   armed: boolean;
   nudgeOpen: boolean;
+  /** A picker is open: what its map field takes (creatures or a cell), or 'panel' when nothing is left to pick on the map. */
+  picking?: 'creature' | 'point' | 'panel' | null;
 }
 
 export type FightKey =
@@ -330,7 +386,13 @@ export type FightKey =
   | { kind: 'target'; step: 1 | -1 }
   | { kind: 'attack' }
   | { kind: 'end-turn' }
-  | { kind: 'cancel' };
+  | { kind: 'cancel' }
+  | { kind: 'pick-next'; step: 1 | -1 }
+  | { kind: 'pick-cursor'; dx: number; dy: number }
+  | { kind: 'pick' };
+
+/** The keys that send something: they wait for a call in flight to come back, then apply once. */
+export const SENDING_KEYS: ReadonlySet<FightKey['kind']> = new Set(['confirm-move', 'attack', 'end-turn']);
 
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 const NONE: FightKey = { kind: 'none' };
@@ -343,8 +405,12 @@ export function fightKey(press: FightKeyPress, state: FightKeyState): FightKey {
   if (press.key === 'Enter' || !state.windowRun || !state.myTurn || press.modified || press.dockWaiting) return NONE;
   if (shellKeyIgnored({ repeat: press.repeat, source: press.source, modalOpen: press.modalOpen })) return NONE;
   const onControl = press.source === 'button' || press.source === 'link' || press.source === 'control';
+  const onMap = state.picking === 'creature' || state.picking === 'point';
   const arrow = ARROWS[press.key];
-  if (arrow) return state.moveMode ? { kind: 'cursor', dx: arrow[0], dy: arrow[1] } : NONE;
+  if (arrow) {
+    if (state.moveMode) return { kind: 'cursor', dx: arrow[0], dy: arrow[1] };
+    return state.picking === 'point' ? { kind: 'pick-cursor', dx: arrow[0], dy: arrow[1] } : NONE;
+  }
   switch (press.key) {
     case 'm':
     case 'M':
@@ -352,18 +418,22 @@ export function fightKey(press: FightKeyPress, state: FightKeyState): FightKey {
     case ' ':
       // A focused button or link keeps Space for itself.
       if (onControl) return NONE;
-      return state.moveMode ? { kind: 'confirm-move' } : state.armed ? { kind: 'attack' } : NONE;
+      if (state.moveMode) return { kind: 'confirm-move' };
+      return onMap ? { kind: 'pick' } : state.armed ? { kind: 'attack' } : NONE;
     case 'a':
     case 'A':
       return { kind: 'arm-next' };
-    case 'Tab':
-      // Tab walks the foes only while an attack is ready, so it moves the keyboard through the page the rest of the time.
-      return state.armed && !state.moveMode ? { kind: 'target', step: press.shift ? -1 : 1 } : NONE;
+    case 'Tab': {
+      // Tab walks the foes (or a picker's ringed creatures) only from outside the turn bar's controls; there it moves the keyboard.
+      if (state.moveMode || (press.inTurnBar && onControl)) return NONE;
+      const step = press.shift ? -1 : 1;
+      return onMap ? { kind: 'pick-next', step } : state.armed ? { kind: 'target', step } : NONE;
+    }
     case 'e':
     case 'E':
       return { kind: 'end-turn' };
     case 'Escape':
-      return state.moveMode || state.armed || state.nudgeOpen ? { kind: 'cancel' } : NONE;
+      return state.moveMode || state.armed || state.nudgeOpen || (state.picking ?? null) !== null ? { kind: 'cancel' } : NONE;
     default:
       return NONE;
   }

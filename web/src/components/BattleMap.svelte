@@ -1,4 +1,6 @@
 <script lang="ts">
+  // The stage's own pointer handlers read Konva.DD, which only the core bundle registers: without it a hover throws.
+  import 'konva/lib/_CoreInternals';
   import { Group } from 'konva/lib/Group';
   import { Layer } from 'konva/lib/Layer';
   import { Stage } from 'konva/lib/Stage';
@@ -10,8 +12,9 @@
   import { Text } from 'konva/lib/shapes/Text';
   import { onMount, untrack } from 'svelte';
   import { getTactics } from '../lib/api';
-  import { reachable, visibleHp } from '../lib/combat.svelte';
-  import { LEGEND_ITEMS, featureNotes, terrainWord, tokenTooltip } from '../lib/mapkey';
+  import { reachableShown, visibleHp } from '../lib/combat.svelte';
+  import { LEGEND_ITEMS, featureAt, featureNotes, terrainWord, tokenTooltip } from '../lib/mapkey';
+  import { mapCandidates, pickedCreatures, type MapField, type Picks } from '../lib/needs';
   import { tooltipPosition, type AnchorRect } from '../lib/tooltip';
   import { TacticsCache } from '../lib/tactics';
   import type { Aim, MovePlan, TurnController } from '../lib/turn.svelte';
@@ -102,9 +105,9 @@
     ),
   );
   const active = $derived(battle.combatants.find((c) => c.id === battle.active?.id) ?? null);
-  const reachableCells = $derived(
-    active && active.team === 'party' ? reachable(battle.map, battle.combatants, active) : new Set<string>(),
-  );
+  /** A picker aiming on the map: the walk's shading would only mislead, so it steps aside. */
+  const picking = $derived(turn?.picker != null && !turn.picker.quick);
+  const reachableCells = $derived(picking ? new Set<string>() : reachableShown(battle, active));
   const notes = $derived(featureNotes(battle.map.features));
   const pc = $derived(battle.combatants.find((c) => c.kind === 'pc') ?? null);
   const names = $derived(new Map(battle.combatants.map((c) => [c.id, c.name])));
@@ -486,10 +489,12 @@
     cursor: { x: number; y: number } | null,
     targetId: number | null,
     aim: Aim | null,
+    pick: { field: MapField | null; picks: Picks; keyed: number | null; cursor: { x: number; y: number } | null; hover: { x: number; y: number } | null } | null,
   ): void {
     const layer = planLayer;
     if (!layer) return;
     layer.destroyChildren();
+    if (pick) drawPick(colours, pick.field, pick.picks, pick.keyed, pick.cursor, pick.hover);
     const mid = (x: number, y: number): number[] => [(x + 0.5) * cell, (y + 0.5) * cell];
     const actor = turn?.actor ?? null;
     if (plan && actor) {
@@ -563,6 +568,84 @@
     layer.batchDraw();
   }
 
+  /** What a picker shows on the map: its candidates ringed, the picked ones heavier, the keyboard's choice boxed, and the area as a guide. */
+  function drawPick(
+    colours: ReturnType<typeof palette>,
+    field: MapField | null,
+    picks: Picks,
+    keyed: number | null,
+    cursor: { x: number; y: number } | null,
+    hover: { x: number; y: number } | null,
+  ): void {
+    const layer = planLayer;
+    if (!layer || !field) return;
+    const picked = field.kind === 'point' ? [] : pickedCreatures(picks, field.field);
+    for (const id of mapCandidates(field)) {
+      const who = battle.combatants.find((c) => c.id === id);
+      if (!who) continue;
+      const span = who.footprint * cell;
+      const chosen = picked.includes(id);
+      layer.add(
+        new Rect({
+          x: who.x * cell - 2,
+          y: who.y * cell - 2,
+          width: span + 4,
+          height: span + 4,
+          stroke: colours.accent,
+          strokeWidth: chosen ? 4 : 2,
+          dash: chosen ? undefined : [5, 3],
+          cornerRadius: 3,
+        }),
+      );
+      if (chosen) layer.add(new Circle({ x: who.x * cell + span - 3, y: who.y * cell + 3, radius: Math.max(3, cell * 0.14), fill: colours.accent }));
+      if (keyed === id) {
+        layer.add(new Rect({ x: who.x * cell - 5, y: who.y * cell - 5, width: span + 10, height: span + 10, stroke: colours.ink, strokeWidth: 2, dash: [3, 3] }));
+      }
+    }
+    if (field.kind !== 'point') return;
+    const pick = picks[field.field];
+    const at = pick?.kind === 'point' ? pick.at : null;
+    if (at) drawArea(colours, field, at, false);
+    const aim = hover ?? cursor;
+    if (aim && (!at || aim.x !== at.x || aim.y !== at.y)) drawArea(colours, field, aim, true);
+    if (cursor) {
+      layer.add(new Rect({ x: cursor.x * cell + 1, y: cursor.y * cell + 1, width: cell - 2, height: cell - 2, stroke: colours.ink, strokeWidth: 2, dash: [3, 3] }));
+    }
+  }
+
+  /** One point and the area drawn from it: a guide only, since who it catches is the engine's call. */
+  function drawArea(colours: ReturnType<typeof palette>, field: Extract<MapField, { kind: 'point' }>, at: { x: number; y: number }, guess: boolean): void {
+    const layer = planLayer!;
+    const cx = (at.x + 0.5) * cell;
+    const cy = (at.y + 0.5) * cell;
+    const style = { stroke: colours.accent, strokeWidth: 2, dash: guess ? [6, 4] : undefined, fill: fade(colours.accent, guess ? 0.1 : 0.18) };
+    layer.add(new Rect({ x: at.x * cell + 1.5, y: at.y * cell + 1.5, width: cell - 3, height: cell - 3, stroke: colours.accent, strokeWidth: 2 }));
+    const area = field.area;
+    if (!area) return;
+    const size = (area.size_ft / 5) * cell;
+    const actor = turn?.actor ?? null;
+    if (area.shape === 'sphere' || area.shape === 'cube' || !actor) {
+      layer.add(area.shape === 'cube' ? new Rect({ x: cx - size / 2, y: cy - size / 2, width: size, height: size, ...style }) : new Circle({ x: cx, y: cy, radius: size, ...style }));
+      return;
+    }
+    const ox = (actor.x + actor.footprint / 2) * cell;
+    const oy = (actor.y + actor.footprint / 2) * cell;
+    const length = Math.hypot(cx - ox, cy - oy);
+    if (length === 0) return;
+    const ux = (cx - ox) / length;
+    const uy = (cy - oy) / length;
+    // A cone is as wide as it is long at its end; a line is one cell wide.
+    const half = area.shape === 'cone' ? size / 2 : cell / 2;
+    const start = area.shape === 'cone' ? 0 : half;
+    const ex = ox + ux * size;
+    const ey = oy + uy * size;
+    const points =
+      area.shape === 'cone'
+        ? [ox, oy, ex - uy * half, ey + ux * half, ex + uy * half, ey - ux * half]
+        : [ox - uy * start, oy + ux * start, ex - uy * half, ey + ux * half, ex + uy * half, ey - ux * half, ox + uy * start, oy - ux * start];
+    layer.add(new Line({ points, closed: true, ...style }));
+  }
+
   const occupant = (cx: number, cy: number): Combatant | null =>
     battle.combatants.find(
       (c) =>
@@ -627,9 +710,7 @@
     }
     const cx = at.x;
     const cy = at.y;
-    const featureIndex = battle.map.features.findIndex(
-      (f) => cx >= f.x && cx < f.x + f.w && cy >= f.y && cy < f.y + f.h,
-    );
+    const featureIndex = featureAt(battle.map.features, at);
     const note = featureIndex >= 0 ? notes[featureIndex] : null;
     const who = occupant(cx, cy);
     // The tip hangs off the cell in viewport coordinates: the column would otherwise clip it.
@@ -696,8 +777,29 @@
     const cursor = turn?.moveMode ? turn.cursor : null;
     const targetId = turn?.armed !== null ? (turn?.targetId ?? null) : null;
     const aim = turn?.aim ?? null;
+    const open = turn?.picker ?? null;
+    const pick =
+      open && !open.quick
+        ? { field: turn!.pickField, picks: open.picks, keyed: open.keyed, cursor: open.cursor, hover: turn!.pickHover }
+        : null;
     if (!stage || width === 0) return;
-    drawPlan(palette(), plan, cursor, targetId, aim);
+    drawPlan(palette(), plan, cursor, targetId, aim, pick);
+  });
+
+  /** While a picker aims at creatures, the ones it cannot take fade back. */
+  $effect(() => {
+    void theme;
+    void battle;
+    void log;
+    const field = turn?.pickField ?? null;
+    const allowed = field && field.kind !== 'point' ? new Set(field.candidates) : null;
+    if (!stage || width === 0) return;
+    for (const [id, group] of tokens) {
+      const who = battle.combatants.find((c) => c.id === id);
+      const base = who && !who.alive ? 0.4 : 1;
+      group.opacity(allowed && !allowed.has(id) ? base * 0.35 : base);
+    }
+    tokenLayer?.batchDraw();
   });
 
   /** The tooltip follows the previews as their answers arrive. */
