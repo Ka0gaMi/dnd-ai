@@ -275,12 +275,6 @@ export interface OfferingResult {
   deflect_redirect_available?: { attacker_id: number; within_ft: number };
 }
 
-/** The one a class reaction offer is for: the bard its hint names (Cutting Words), else the creature that was hit. */
-function offerHolder(offer: ReactionOffer, hitId: number | undefined): number | undefined {
-  const named = /\bactor_id: (\d+)/.exec(offer.hint);
-  return named ? Number(named[1]) : hitId;
-}
-
 /**
  * The cards an engine result's offers raise for party members the player clicks for, one per member in the
  * engine's order. Bardic Inspiration held for a later swing, boosts and the like are not reactions and stay out.
@@ -308,8 +302,7 @@ export function offerCards(db: Db, encounter: EncounterRow, result: OfferingResu
   };
   const hitName = result.target_id === undefined ? null : getCombatant(db, encounter.id, result.target_id).name;
   for (const offer of result.reactions_available ?? []) {
-    const holderId = offerHolder(offer, result.target_id);
-    if (holderId === undefined) continue;
+    const holderId = offer.holder_id;
     const trigger =
       holderId === result.target_id
         ? `${attacker.name} has just ${result.hit ? 'hit' : 'attacked'} ${hitName}.`

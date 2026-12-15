@@ -601,7 +601,7 @@ export function reactionOffers(sheet: CombatSheet, ask: Ask<DamageTakenAsk>): Re
   const out: ReactionOffer[] = [];
   for (const { handler, feature } of liveFeatures(sheet)) {
     const offer = handler.onDamageTaken?.({ ...ask, sheet, feature });
-    if (offer) out.push(offer);
+    if (offer) out.push({ ...offer, holder_id: ask.actor.id });
   }
   return out;
 }

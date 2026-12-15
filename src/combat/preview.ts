@@ -1,6 +1,8 @@
 // What a move or an attack would mean, worked out from the current state for the window's hover; nothing is written.
 import { getSettings } from '../core/settings.js';
 import type { Db } from '../db/connection.js';
+import { ActRefusal, requireWindowTurn } from './act.js';
+import { heavyWeaponSource } from './attack.js';
 import { findAction, isAttack, weaponAbility, weaponOfAction } from './actions.js';
 import { isIncapacitated, speedZeroBy } from './conditions.js';
 import { charmedBy, d20Context, frighteners } from './d20.js';
@@ -12,10 +14,7 @@ import { crowdedShot, opportunityPauses, tacticsBetween, walkBudget } from './mo
 import { attacksAllowed, requireEconomy, turnLimits, requireTurnLimit } from './resources.js';
 import { standardId } from './standard-actions.js';
 import {
-  activeCombatant,
-  activeEncounter,
   encounterMap,
-  listCombatants,
   listEffects,
   type Combatant,
   type EncounterRow,
@@ -53,24 +52,14 @@ export interface AttackPreview {
   reasons: string[];
 }
 
-/** The window's own turn in a fight it runs, with the same refusals act.ts gives before a window action. */
+/** The window's own turn in a fight it runs, refused by act.ts's own test with its texts and statuses. */
 function windowTurn(db: Db, campaignId: number, actorId: number): { encounter: EncounterRow; combatants: Combatant[]; actor: Combatant } {
-  const encounter = activeEncounter(db, campaignId);
-  if (!encounter) throw new PreviewRefusal('There is no fight running in this campaign. Start one first.', 404);
-  if (encounter.driver !== 'window') {
-    throw new PreviewRefusal('This fight is run from the chat, so the window cannot act in it. Say what you do in the chat instead.', 409);
+  try {
+    return requireWindowTurn(db, campaignId, actorId);
+  } catch (err) {
+    if (err instanceof ActRefusal) throw new PreviewRefusal(err.message, err.status);
+    throw err;
   }
-  const combatants = listCombatants(db, encounter.id);
-  const active = activeCombatant(combatants, encounter.turn_index);
-  const actor = combatants.find((c) => c.id === actorId);
-  if (!active || !actor) throw new PreviewRefusal(`Nobody with id ${actorId} is in this fight. Pick one of your party from the board.`, 409);
-  if (actor.team !== 'party' || actor.kind === 'monster') {
-    throw new PreviewRefusal(`${actor.name} is not in your party, so you cannot act for them. Wait for your party's turn.`, 409);
-  }
-  if (active.id !== actor.id) {
-    throw new PreviewRefusal(`It is ${active.name}'s turn, not ${actor.name}'s. Wait for ${actor.name}'s turn.`, 409);
-  }
-  return { encounter, combatants, actor };
 }
 
 /** Why the mover cannot walk at all right now, in the player's words, or null. */
@@ -173,13 +162,16 @@ export function previewAttack(db: Db, campaignId: number, actorId: number, targe
   let reasons: string[] = [];
   if (weaponAttack && action) {
     const extra: RollSource[] = [];
+    // The attack's own order: a heavy weapon's Disadvantage first, then a rushed or long shot, then the features.
+    const weapon = sheet ? weaponOfAction(action.name, sheet) : undefined;
+    const heavy = heavyWeaponSource(sheet, weapon, action, attacker);
+    if (heavy) extra.push(heavy);
     if (!melee) {
       const crowded = crowdedShot(db, encounter, attacker);
       if (crowded) extra.push({ advantage: 'disadvantage', note: `${crowded}, so the shot is rushed` });
       if (range === 'long') extra.push({ advantage: 'disadvantage', note: `${distance} ft is long range for ${action.name}` });
     }
     if (sheet) {
-      const weapon = weaponOfAction(action.name, sheet);
       extra.push(
         ...attackSources(sheet, {
           actor: attacker,

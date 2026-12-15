@@ -7,7 +7,8 @@ import { isIncapacitated } from './conditions.js';
 import { sheetOf } from './engine-core.js';
 import { advanceTurn, attack, moveToken, useAction } from './engine.js';
 import { feedsOnFallen, strikesTheFallen } from './foe-nature.js';
-import { distanceBetween, hasLineOfSight, planMove, reachableCells, type Point } from './grid.js';
+import { canStand, distanceBetween, hasLineOfSight, planMove, reachableCells, type Point } from './grid.js';
+import { opportunityPauses, walkBudget } from './movement.js';
 import {
   askReaction,
   asksThePlayer,
@@ -227,6 +228,25 @@ async function opportunityAttack(db: Db, campaignId: number, reactor: Combatant,
 export type MoveResult = ReturnType<typeof moveToken>;
 
 /**
+ * The cell the rest of a move stops on to give the first creature not yet asked on this move its chance,
+ * by the planner move_token uses; null when nobody is left to ask or the walk cannot stop short of them.
+ */
+function nextUnaskedEdge(db: Db, encounter: EncounterRow, moverId: number, to: Point, asked: Set<number>): Point | null {
+  const combatants = listCombatants(db, encounter.id);
+  const mover = combatants.find((c) => c.id === moverId);
+  if (!mover) return null;
+  const map = encounterMap(encounter);
+  const { dragged, speed_limit: budget } = walkBudget(mover, combatants);
+  const plan = planMove(map, combatants, mover, to, budget);
+  if (plan.path.length === 0) return null;
+  const later = opportunityPauses(db, map, combatants, mover, plan.path, dragged).pending.filter((p) => !asked.has(p.combatant.id));
+  if (later.length === 0) return null;
+  let stop = Math.min(...later.map((p) => p.index)) - 1;
+  while (stop >= 0 && !canStand(map, combatants, mover, plan.path[stop]!.x, plan.path[stop]!.y)) stop -= 1;
+  return stop < 0 ? null : { x: plan.path[stop]!.x, y: plan.path[stop]!.y };
+}
+
+/**
  * One move to its end: each creature the mover leaves takes its opportunity attack (a party member the player
  * clicks for is asked on a card), then the move goes on while it can.
  */
@@ -239,11 +259,14 @@ export async function moveWithReactions(
   let result = moveToken(db, { campaign_id: campaignId, combatant_id: moverId, ...dest });
   const log = [...result.log];
   const reacted: Array<{ id: number; name: string }> = [];
+  // Everyone who has had their chance on this move; a reach the walk leaves later is still asked about.
+  const asked = new Set<number>();
   const interrupted = Boolean(result.paused_for_reactions);
   for (let leg = 1; leg < MAX_MOVE_LEGS && result.paused_for_reactions && result.remaining_target; leg += 1) {
     const encounter = activeEncounter(db, campaignId);
     if (!encounter) break;
     for (const pause of result.paused_for_reactions) {
+      asked.add(pause.id);
       const reactor = getCombatant(db, encounter.id, pause.id);
       // While the window watches, the engine takes a party member's chance as it takes a foe's.
       const lines =
@@ -255,14 +278,24 @@ export async function moveWithReactions(
     }
     const mover = getCombatant(db, encounter.id, moverId);
     if (!standing(mover) || mover.movement_left <= 0) break;
-    // A reactor that let its chance go would hold the mover at the same edge again, so the rest of the move waives.
+    // A reactor that let its chance go would hold the mover at the same edge again, so the walk waives past it:
+    // to the edge of the next reach not yet asked about, or to the end when there is none.
     const unspent = result.paused_for_reactions.some((p) => !getCombatant(db, encounter.id, p.id).reaction_used);
+    const target = result.remaining_target;
+    const edge = unspent ? nextUnaskedEdge(db, encounter, moverId, target, asked) : null;
     try {
+      if (edge) {
+        // The edge is a stop on the way, not the cell the move was for.
+        result = { ...moveToken(db, { campaign_id: campaignId, combatant_id: moverId, to: edge, waive_reactions: true }), reached_target: false };
+        log.push(...result.log);
+        const walked = getCombatant(db, encounter.id, moverId);
+        if (!standing(walked) || walked.movement_left <= 0) break;
+      }
       result = moveToken(db, {
         campaign_id: campaignId,
         combatant_id: moverId,
-        to: result.remaining_target,
-        ...(unspent ? { waive_reactions: true } : {}),
+        to: target,
+        ...(unspent && !edge ? { waive_reactions: true } : {}),
       });
       log.push(...result.log);
     } catch (err) {
