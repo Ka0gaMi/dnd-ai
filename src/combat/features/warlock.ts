@@ -34,8 +34,14 @@ function meleeWeapons(sheet: CombatSheet): Array<{ value: string; label: string 
 const pactWeaponSwing = (ask: AttackAsk): boolean =>
   hasInvocation(ask.sheet, 'Pact of the Blade') && ask.melee && ask.weapon !== undefined;
 
-/** A damaging Warlock cantrip: what Agonizing Blast, Repelling Blast and Eldritch Spear are chosen from. */
-const warlockCantrip = (spell: SpellInfo): boolean => spell.level === 0 && onClassList(spell, 'warlock');
+/**
+ * A damaging Warlock cantrip: what Agonizing Blast, Repelling Blast and Eldritch Spear are chosen from. The sheet does
+ * not record which cantrip each invocation was taken for, so every one that deals damage counts.
+ */
+const warlockCantrip = (spell: SpellInfo): boolean => spell.level === 0 && onClassList(spell, 'warlock') && spell.damage_type !== null;
+
+/** The character's levels in Warlock: the engine has no multiclassing, so all of them on a Warlock's sheet and none on another's. */
+const warlockLevels = (sheet: CombatSheet): number => (sheet.class_index === 'warlock' ? sheet.level : 0);
 
 export const WARLOCK: FeatureHandler[] = [
   {
@@ -80,14 +86,18 @@ export const WARLOCK: FeatureHandler[] = [
         ? [{ advantage: 'advantage', note: 'Eldritch Mind' }]
         : [],
     beforeCast: (ask) => {
+      // SRD 5.2.1, Eldritch Spear: "Choose one of your known Warlock cantrips that deals damage and has a range of 10+
+      // feet. When you cast that spell, its range increases by a number of feet equal to 30 times your Warlock level."
       if (!hasInvocation(ask.sheet, 'Eldritch Spear') || !warlockCantrip(ask.spell)) return [];
       if (ask.spell.range_ft === null || ask.spell.range_ft < 10) return [];
+      const levels = warlockLevels(ask.sheet);
+      if (levels === 0) return [];
       return [
         {
           kind: 'range',
-          least_ft: ask.spell.range_ft + 30 * ask.sheet.level,
+          least_ft: ask.spell.range_ft + 30 * levels,
           feature: 'Eldritch Spear',
-          note: `Eldritch Spear: the cantrip reaches ${ask.spell.range_ft + 30 * ask.sheet.level} ft.`,
+          note: `Eldritch Spear: the cantrip reaches ${ask.spell.range_ft + 30 * levels} ft.`,
         },
       ];
     },

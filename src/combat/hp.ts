@@ -141,7 +141,7 @@ function laterPartAtZero(
   instance: DamageInstance,
 ): DamageResult {
   const absorbed = target.alive ? Math.min(target.temp_hp, applied) : 0;
-  const pc = (amount: number) =>
+  const pc = (amount: number, earlier?: number) =>
     applyPcDamage(db, {
       campaign_id: encounter.campaign_id,
       character_id: characterId,
@@ -149,13 +149,15 @@ function laterPartAtZero(
       type: input.type ?? undefined,
       source: input.source,
       mirror: false,
+      ...(earlier === undefined ? {} : { carried: earlier }),
     });
   if (absorbed > 0) pc(absorbed);
   const rest = target.alive ? applied - absorbed : 0;
   const total = carried + rest;
   instance.set(target.id, { carried: total });
   // The instance's damage below 0 reaching the maximum is massive damage, which kills whatever the failures say.
-  if (rest > 0 && total >= target.hp_max) pc(total);
+  // The part is logged with its own amount; the earlier parts ride along only to weigh the massive damage.
+  if (rest > 0 && total >= target.hp_max) pc(rest, carried);
   mirrorCharacter(db, target);
   saveCombatant(db, target);
   return {

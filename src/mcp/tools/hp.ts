@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Db } from '../../db/connection.js';
 import { pcRow } from '../../core/campaign.js';
 import { applyDamage, checkModifier, concentrationOf, concentrationSaveDc, endConcentration, heal, inActiveEncounter, setTempHp } from '../../core/character.js';
+import { withCombatLock } from '../../combat/mutex.js';
 import { playerRollsStep, rollForTool } from '../../core/rolls.js';
 import { registerOpTool } from './op.js';
 import { reply } from './result.js';
@@ -68,43 +69,46 @@ export function registerHpTools(server: McpServer, db: Db): void {
         summary: 'Subtract damage, temporary hit points first',
         requires: [],
         uses: ['type', 'source', 'critical'],
-        run: async (args) => {
-          const { op, ...input } = args;
-          const held = concentrationOf(db, input.campaign_id, input.character_id);
-          const outsideFight = held !== null && !inActiveEncounter(db, input.campaign_id, heldHolderId(db, input));
-          const result = applyDamage(db, input);
-          const save =
-            held && outsideFight && result.status !== 'dead' && result.hp_current > 0 && result.damage_taken > 0
-              ? await concentrationSave(db, input, held.spell, result.damage_taken)
-              : null;
-          // Down but neither dead nor stabilised: the next call is the death save.
-          const next_step =
-            result.hp_current === 0 && result.status !== 'dead' && !result.stable
-              ? `${result.name} is at 0 HP and unconscious: call condition{op: death_save} at the start of each of their turns until they are stabilised or healed; condition{op: stabilize} or hp{op: heal} ends it.`
-              : undefined;
-          return reply(db, input.campaign_id, {
-            ...result,
-            ...(save ? { concentration_save: save } : {}),
-            ...(next_step ? { next_step } : {}),
-          });
-        },
+        run: (args) =>
+          withCombatLock(args.campaign_id, async () => {
+            const { op, ...input } = args;
+            const held = concentrationOf(db, input.campaign_id, input.character_id);
+            const outsideFight = held !== null && !inActiveEncounter(db, input.campaign_id, heldHolderId(db, input));
+            const result = applyDamage(db, input);
+            const save =
+              held && outsideFight && result.status !== 'dead' && result.hp_current > 0 && result.damage_taken > 0
+                ? await concentrationSave(db, input, held.spell, result.damage_taken)
+                : null;
+            // Down but neither dead nor stabilised: the next call is the death save.
+            const next_step =
+              result.hp_current === 0 && result.status !== 'dead' && !result.stable
+                ? `${result.name} is at 0 HP and unconscious: call condition{op: death_save} at the start of each of their turns until they are stabilised or healed; condition{op: stabilize} or hp{op: heal} ends it.`
+                : undefined;
+            return reply(db, input.campaign_id, {
+              ...result,
+              ...(save ? { concentration_save: save } : {}),
+              ...(next_step ? { next_step } : {}),
+            });
+          }),
       },
       heal: {
         summary: 'Restore hit points, wake a character at 0 HP and clear death saves',
         requires: [],
-        run: (args) => {
-          const { op, ...input } = args;
-          return reply(db, input.campaign_id, heal(db, input));
-        },
+        run: (args) =>
+          withCombatLock(args.campaign_id, () => {
+            const { op, ...input } = args;
+            return reply(db, input.campaign_id, heal(db, input));
+          }),
       },
       temp: {
         summary: 'Set the temporary hit point pool',
         requires: [],
         uses: ['source'],
-        run: (args) => {
-          const { op, ...input } = args;
-          return reply(db, input.campaign_id, setTempHp(db, input));
-        },
+        run: (args) =>
+          withCombatLock(args.campaign_id, () => {
+            const { op, ...input } = args;
+            return reply(db, input.campaign_id, setTempHp(db, input));
+          }),
       },
     },
     annotations: { ...WRITES },

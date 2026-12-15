@@ -37,6 +37,7 @@ import { coverBetween, distanceBetween, distanceToPoint, type AoeShape, type Cov
 import { scrub } from './log-view.js';
 import { masteryFor } from './mastery.js';
 import { crowdedShot, footprintSizes, reachOf } from './movement.js';
+import { perceives } from './perception.js';
 import {
   refuseSurgeUnderLimit,
   requireEconomy,
@@ -174,14 +175,6 @@ function sceneOf(list: LegalAction[], actor: Combatant, sheet: CombatSheet | nul
     return held;
   };
   return { ...fight, actor, sheet, map, seen, cover, heldDie, listed: list };
-}
-
-/** A creature the actor knows is there: never one the table hides, nor a foe that is hidden or invisible. */
-function perceives(actor: Combatant, other: Combatant): boolean {
-  if (other.id === actor.id) return true;
-  if (!other.visible) return false;
-  if (other.team === actor.team) return true;
-  return !other.flags.hidden && !other.conditions.includes('invisible');
 }
 
 const foesOf = (s: Scene): Combatant[] => s.seen.filter((c) => c.team !== s.actor.team);
