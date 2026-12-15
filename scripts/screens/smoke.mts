@@ -80,6 +80,11 @@ export async function runSmoke(browser: Browser, base: string, campaignId: numbe
       .catch(() => fail('moving one cell by M, an arrow and M changed nothing'));
     done.push('moved one cell');
 
+    // The move shows as soon as its event arrives, a moment before its reply frees the turn bar; a key pressed in between is dropped.
+    const free = async (what: string): Promise<void> => {
+      await page.locator(`${TURN} .act:not(:disabled)`).first().waitFor({ state: 'visible', timeout: 5_000 }).catch(() => fail(what));
+    };
+    await free('the turn bar stayed locked after the move');
     await page.keyboard.press('a');
     await page.locator(`${TURN} .act[aria-pressed="true"]`).waitFor({ state: 'visible', timeout: 5_000 }).catch(() => fail('A readied no attack'));
     done.push('readied an attack');
@@ -90,6 +95,7 @@ export async function runSmoke(browser: Browser, base: string, campaignId: numbe
     done.push(`answered ${rolls} roll card${rolls === 1 ? '' : 's'} with Enter`);
 
     await page.evaluate(WATCH);
+    await page.locator(`${TURN} .go:not(:disabled)`).first().waitFor({ state: 'visible', timeout: 5_000 }).catch(() => fail('the turn bar stayed locked after the attack'));
     await page.keyboard.press('e');
     // Part of the turn is unused, so the turn bar asks once: Shift+Tab reaches "End the turn anyway", and Enter presses it.
     const nudge = page.locator(`${TURN} .nudge`);
