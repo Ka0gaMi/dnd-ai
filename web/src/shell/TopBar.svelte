@@ -1,5 +1,7 @@
 <script module lang="ts">
+  import { isSkirmishSave } from '../lib/skirmish';
   import type { Snapshot } from '../lib/types';
+  import { strings as table } from './strings';
 
   /** The scene in progress: its title once it has one, and where the party stands, as the Story panel reads it. */
   export function sceneLine(snapshot: Snapshot | null): { title: string | null; place: string | null } {
@@ -7,6 +9,11 @@
       title: snapshot?.current_scene?.title ?? null,
       place: snapshot?.current_scene?.location_name ?? snapshot?.previous_scene?.location_name ?? null,
     };
+  }
+
+  /** What the bar says where no scene stands: a skirmish save is one fight with no story, a story waits for its first scene. */
+  export function noSceneLine(snapshot: Snapshot | null): string {
+    return isSkirmishSave(snapshot?.campaign.name) ? table.skirmish.topBar : table.topBar.noScene;
   }
 
   /** After a delete: `ondeleted` where the window gives one (it replaces the deleted story's entry), else the plain switch. */
@@ -197,7 +204,7 @@
     {:else if scene.title}
       <b class="place" title={scene.title}>{scene.title}</b>
     {:else}
-      <span class="empty">{words.noScene}</span>
+      <span class="empty" title={noSceneLine(snapshot)}>{noSceneLine(snapshot)}</span>
     {/if}
   </span>
   {#if now}

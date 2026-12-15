@@ -33,6 +33,10 @@ import RegionMapPanel from '../components/RegionMapPanel.svelte';
 import RegionPanel from '../components/RegionPanel.svelte';
 import RollPrompt from '../components/RollPrompt.svelte';
 import Settings from '../components/Settings.svelte';
+import Skirmish from '../components/Skirmish.svelte';
+import SkirmishFoes from '../components/SkirmishFoes.svelte';
+import SkirmishParty from '../components/SkirmishParty.svelte';
+import SkirmishShelf from '../components/SkirmishShelf.svelte';
 import Story from '../components/Story.svelte';
 import Threads from '../components/Threads.svelte';
 import TownMap from '../components/TownMap.svelte';
@@ -54,6 +58,7 @@ import Trail from '../shell/Trail.svelte';
 import OverlayDemo from './demos/OverlayDemo.svelte';
 import ShellDemo from './demos/ShellDemo.svelte';
 import { bossUp, javelinAim, longRefusal, retreatPreview, windowAmbush, windowStress } from './fixtures/fight';
+import { ownCharacters, ownCharactersLong, skirmishEmpty, skirmishList, skirmishSaveCard, skirmishStress, twelveFoes } from './fixtures/skirmish';
 import { empty, EMPTY_ID, LONG_NAME, overBudget, stress } from './fixtures/stress';
 import type { FixtureWorld } from './fixtures/types';
 import { face, PLACE, vigilReport, westmarch } from './fixtures/westmarch';
@@ -131,7 +136,28 @@ export function buildEntries(now: string = new Date().toISOString()): Entry[] {
     },
     {
       file: 'components/CampaignPicker.svelte', group: 'stage', wide: true,
-      ...perWorld((w, v) => demo(v, CampaignPicker, { campaigns: w.campaigns, onpick: noop, onrefresh: noopAsync, onnew: noop })),
+      normal: demo('normal', CampaignPicker, { campaigns: westmarch.campaigns, onpick: noop, onrefresh: noopAsync, onnew: noop, onskirmish: noop }),
+      stress: [
+        ...STRESS.map(([v, w]) => demo(v, CampaignPicker, { campaigns: w.campaigns, onpick: noop, onrefresh: noopAsync, onnew: noop, onskirmish: noop })),
+        // A skirmish save among the stories, as it shows until the server lists it apart.
+        demo('long', CampaignPicker, { campaigns: [...westmarch.campaigns, skirmishSaveCard], onpick: noop, onrefresh: noopAsync, onnew: noop, onskirmish: noop }),
+      ],
+    },
+    {
+      file: 'components/Skirmish.svelte', group: 'stage', wide: true,
+      normal: demo('normal', Skirmish, { onopen: noop, initial: skirmishList, characters: ownCharacters }),
+      stress: [
+        demo('long', Skirmish, { onopen: noop, initial: skirmishStress, characters: ownCharactersLong }),
+        demo('empty', Skirmish, { onopen: noop, initial: skirmishEmpty, characters: null }),
+      ],
+    },
+    {
+      file: 'components/SkirmishShelf.svelte', group: 'stage', wide: true,
+      normal: demo('normal', SkirmishShelf, { skirmishes: skirmishList.skirmishes, onopen: noop, onchanged: noop }),
+      stress: [
+        demo('long', SkirmishShelf, { skirmishes: skirmishStress.skirmishes, onopen: noop, onchanged: noop }),
+        demo('empty', SkirmishShelf, { skirmishes: [], onopen: noop, onchanged: noop }),
+      ],
     },
     {
       file: 'components/NewStory.svelte', group: 'stage', wide: true,
@@ -323,6 +349,25 @@ export function buildEntries(now: string = new Date().toISOString()): Entry[] {
       file: 'components/Portrait.svelte', group: 'part',
       normal: demo('normal', Portrait, { path: westmarch.snapshot.pc?.portrait_path ?? null, monogram: 'B', size: 64, round: true, name: westmarch.snapshot.pc?.name ?? '' }),
       stress: [demo('long', Portrait, { path: null, monogram: LONG_NAME.slice(0, 1), size: 24, name: LONG_NAME })],
+    },
+    {
+      file: 'components/SkirmishFoes.svelte', group: 'part',
+      normal: demo('normal', SkirmishFoes, {
+        limits: skirmishList.limits.foes, sizes: skirmishList.limits.sizes, foes: [{ creature: 'Goblin Warrior', count: 4 }, { creature: 'Goblin Boss', count: 1 }],
+        size: null, query: 'gob', onfoes: noop, onsize: noop,
+      }),
+      stress: [
+        demo('long', SkirmishFoes, { limits: skirmishList.limits.foes, sizes: skirmishList.limits.sizes, foes: twelveFoes, size: 'large', query: 'snake', onfoes: noop, onsize: noop }),
+        demo('empty', SkirmishFoes, { limits: skirmishList.limits.foes, sizes: skirmishList.limits.sizes, foes: [], size: null, onfoes: noop, onsize: noop }),
+      ],
+    },
+    {
+      file: 'components/SkirmishParty.svelte', group: 'part',
+      normal: demo('normal', SkirmishParty, { characters: ownCharacters, partyFrom: { character_id: 501, companion_ids: [502] }, onchange: noop }),
+      stress: [
+        demo('long', SkirmishParty, { characters: ownCharactersLong, partyFrom: { character_id: 601, companion_ids: [602, 603, 604] }, onchange: noop }),
+        demo('empty', SkirmishParty, { characters: [], partyFrom: null, onchange: noop }),
+      ],
     },
     { file: 'components/Fold.svelte', group: 'part', ...perWorld((w, v) => demo(v, ShellDemo, { part: 'fold', world: w })) },
 

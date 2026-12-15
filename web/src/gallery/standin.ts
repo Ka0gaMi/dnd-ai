@@ -5,6 +5,7 @@ import type { OptionDetail } from '../lib/progression';
 import type { RollResult } from '../lib/types';
 import { strings } from '../shell/strings';
 import { javelinAim, retreatPreview, stepPreview } from './fixtures/fight';
+import { bestiary, launched, ownCharacters, skirmishList } from './fixtures/skirmish';
 import type { FixtureWorld } from './fixtures/types';
 import { WORLDS } from './fixtures/stress';
 import { face, westmarch } from './fixtures/westmarch';
@@ -130,6 +131,22 @@ function entityAnswer(world: FixtureWorld, id: number, tail: string | undefined)
   }
 }
 
+/** The skirmish routes: the listing, the bestiary by name, the player's characters, a fixed difficulty word and a fixed launch. */
+function skirmishAnswer(verb: string, idText: string | undefined, action: string | undefined, query: URLSearchParams): StandInAnswer {
+  if (idText === undefined) return verb === 'POST' ? { status: 201, body: launched } : ok(skirmishList);
+  if (idText === 'bestiary') {
+    const wanted = (query.get('q') ?? '').trim().toLowerCase();
+    return ok({ creatures: bestiary.filter((creature) => creature.name.toLowerCase().includes(wanted)) });
+  }
+  if (idText === 'characters') return ok({ characters: ownCharacters });
+  if (idText === 'difficulty') return ok({ difficulty: 'Moderate' });
+  const found = skirmishList.skirmishes.find((item) => item.id === Number(idText));
+  if (!found) return missing;
+  if (action === 'rematch') return { status: 201, body: launched };
+  if (action === 'abandon') return ok({ skirmish: { ...found, state: 'ended' } });
+  return missing;
+}
+
 /** The fixture answer for one request; addresses outside /api/ are not the stand-in's and answer null. */
 export function answer(method: string, address: string, worlds: Record<number, FixtureWorld> = WORLDS): StandInAnswer | null {
   const url = new URL(address, 'http://gallery.invalid');
@@ -195,6 +212,8 @@ export function answer(method: string, address: string, worlds: Record<number, F
       return verb === 'POST' ? ok({ path: face('#7f9a52', '#5a3d22', '#d8cdb8') }) : missing;
     case 'presets':
       return ok(westmarch.presets);
+    case 'skirmishes':
+      return skirmishAnswer(verb, idText, action, query);
     default:
       return missing;
   }

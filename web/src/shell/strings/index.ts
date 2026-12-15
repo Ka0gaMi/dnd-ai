@@ -14,11 +14,12 @@ import { region } from './region';
 import { roll } from './roll';
 import { settings } from './settings';
 import { shell } from './shell';
+import { skirmish } from './skirmish';
 import { story } from './story';
 import { topBar } from './topBar';
 
 /** The English table: one entry per area, each from its own file. */
-export const en = { shell, desk, topBar, battle, campaigns, card, character, decision, entity, gallery, journal, levelUp, newStory, playProfile, region, roll, settings, story };
+export const en = { shell, desk, topBar, battle, campaigns, card, character, decision, entity, gallery, journal, levelUp, newStory, playProfile, region, roll, settings, skirmish, story };
 
 /** The shape every language's table must match, so a second table is checked key for key. */
 export type Strings = typeof en;
