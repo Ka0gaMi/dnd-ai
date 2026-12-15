@@ -5,7 +5,7 @@ import type { Db } from '../db/connection.js';
 import type { StatBlockAction } from '../srd/data.js';
 import { findSpell } from '../srd/lookup.js';
 import { playerWords } from './act.js';
-import { findAction, hasProperty, shieldEquipped, weaponAbility, weaponOfAction, type LegalAction } from './actions.js';
+import { bonusSwing, findAction, hasProperty, shieldEquipped, weaponAbility, weaponOfAction, type LegalAction } from './actions.js';
 import { heavyWeaponSource, hitDiceLeft } from './attack.js';
 import { speedZeroBy } from './conditions.js';
 import { charmedBy } from './d20.js';
@@ -209,14 +209,9 @@ function needsOf(s: Scene, action: LegalAction): ActionNeeds {
     if (id.startsWith('feature:')) return featureNeeds(s, id.slice('feature:'.length));
     if (id.startsWith('bonus:') || id.startsWith('action:')) {
       const name = id.slice(id.indexOf(':') + 1);
-      // The Martial Arts strike and its like: the engine has no attack roll yet for an attack taken as a Bonus Action.
-      const swing = s.sheet && findAction(s.actor, s.sheet, name).attack_bonus !== undefined;
-      return {
-        kind: 'use',
-        fixed: { action_name: name },
-        fields: [],
-        gap: swing ? 'An attack made as a Bonus Action cannot be rolled from the window yet.' : 'This action names its own targets in its text.',
-      };
+      // The Martial Arts strike is sent as the attack roll it is, and spends the Bonus Action.
+      if (s.sheet && bonusSwing(findAction(s.actor, s.sheet, name))) return attackNeeds(s, name);
+      return { kind: 'use', fixed: { action_name: name }, fields: [], gap: 'This action names its own targets in its text.' };
     }
     if (id.startsWith('reaction:')) {
       return { kind: 'none', fixed: {}, fields: [], gap: 'A reaction goes off when what triggers it happens, not on your turn.' };
@@ -366,19 +361,20 @@ const BRUTAL_NAMES: Record<string, string> = {
 function attackNeeds(s: Scene, name: string): ActionNeeds {
   const { actor, sheet } = s;
   const fixed = { action_name: name };
-  const action = findAction(actor, sheet, name);
+  const found = findAction(actor, sheet, name);
+  const action = bonusSwing(found) ?? found;
   const melee = action.kind === 'melee_weapon_attack';
   // The same bounds runAttack refuses past: the reach of a melee swing, the long range of a shot.
   const bound = melee ? (action.reach_ft ?? 5) : (action.long_range_ft ?? action.range_ft ?? 30);
   const charmed = (c: Combatant): boolean => actor.conditions.includes('charmed') && charmedBy(s.db, s.encounter, actor, c);
   const candidates = foesOf(s).filter((c) => distanceBetween(actor, c) <= bound && s.cover(c).line_of_sight && !charmed(c));
   const fields: NeedField[] = [creatureField('target_id', 'Target', true, ids(candidates))];
-  if (sheet) fields.push(...attackOptionFields(s, sheet, action, melee));
+  if (sheet) fields.push(...attackOptionFields(s, sheet, action, melee, found.kind === 'bonus_action'));
   return noCandidates({ kind: 'attack', fixed, fields }, action.name);
 }
 
 /** The options a swing may carry, each offered only where requireAttackOptions and runAttack would take it. */
-function attackOptionFields(s: Scene, sheet: CombatSheet, action: StatBlockAction, melee: boolean): NeedField[] {
+function attackOptionFields(s: Scene, sheet: CombatSheet, action: StatBlockAction, melee: boolean, bonus = false): NeedField[] {
   const { actor } = s;
   const weapon = weaponOfAction(action.name, sheet);
   const own = masteryFor(sheet, action);
@@ -435,7 +431,7 @@ function attackOptionFields(s: Scene, sheet: CombatSheet, action: StatBlockActio
   }
   const unarmed = !weapon;
   if (hasFeature(sheet, 'monk-stunning-strike') && accepts({ stunning_strike: true })) out.push(toggle('stunning_strike', 'Stunning Strike (1 Focus Point)'));
-  const flurry = (actor.flags.flurry_strikes ?? 0) > 0 && accepts({ flurry: true });
+  const flurry = !bonus && (actor.flags.flurry_strikes ?? 0) > 0 && accepts({ flurry: true });
   if (flurry) out.push(toggle('flurry', 'One of the Flurry of Blows strikes'));
   if (flurry && hasFeature(sheet, 'open-hand-technique')) {
     out.push({
@@ -474,7 +470,7 @@ function attackOptionFields(s: Scene, sheet: CombatSheet, action: StatBlockActio
   }
   if (heldDie() !== null && accepts({ inspiration: true })) out.push(toggle('inspiration', 'Add your Bardic Inspiration die if it would miss'));
   if (accepts({ peerless_aim: true })) out.push(toggle('peerless_aim', 'Peerless Aim'));
-  if (action.kind !== 'bonus_action' && hasFeature(sheet, 'devotion-sacred-weapon')) {
+  if (!bonus && hasFeature(sheet, 'devotion-sacred-weapon')) {
     if (accepts({ sacred_weapon: true })) out.push(toggle('sacred_weapon', 'Sacred Weapon: bless this weapon (Channel Divinity)'));
     if (accepts({ sacred_radiant: true })) out.push(toggle('sacred_radiant', 'Radiant damage (Sacred Weapon)'));
   }

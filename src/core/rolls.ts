@@ -708,6 +708,9 @@ export async function rollForTool(db: Db, input: RollInput): Promise<RollRecord>
  */
 export function playerRollsStep(db: Db, campaignId: number, isPlayerCharacter: boolean, step: RollStep): boolean {
   if (!isPlayerCharacter) return false;
+  // While the window watches a fight, the server rolls the player character's dice as it rolls a companion's.
+  const watched = db.prepare("SELECT 1 FROM encounter WHERE campaign_id = ? AND status = 'active' AND auto_party = 1").get(campaignId);
+  if (watched) return false;
   const settings = getSettings(db, campaignId);
   if (settings.roll_mode !== 'player' || settings.player_rolls === 'none') return false;
   return settings.player_rolls === 'all' || step !== 'damage';

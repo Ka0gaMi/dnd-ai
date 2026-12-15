@@ -86,6 +86,18 @@ export function planCopy(db: Db, from: PartyFrom, rematch = false): Row[] {
   return [pc, ...companions];
 }
 
+/** The party a copy would bring, as the difficulty word measures it: each member at their level, nothing copied. */
+export function plannedParty(db: Db, from: PartyFrom): SkirmishMember[] {
+  return planCopy(db, from).map((row, i) => ({
+    name: String(row.name),
+    class: String(row.class ?? row.species),
+    level: Number(row.level),
+    pc: i === 0,
+    species: String(row.species),
+    background: '',
+  }));
+}
+
 /** Every homebrew id a sheet's JSON points at, under homebrew_id or homebrew_ids, at any depth. */
 function homebrewIds(value: unknown, into: Set<number>): void {
   if (Array.isArray(value)) {

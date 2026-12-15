@@ -298,12 +298,7 @@ const MUTATIONS: Record<string, (w: Worlds) => Mutation[] | Promise<Mutation[]>>
     await abandon(db, made.skirmish_id);
     return [{ url: `/api/skirmishes/${made.skirmish_id}/rematch`, body: { seed: 'new' }, ok: [201] }];
   },
-  // The fight is ended first: a rewind across a live fight with an undo history fails on combat_undo's foreign key.
-  'POST /api/campaigns/:id/rewind': async ({ spare }) => {
-    const { endEncounter } = await import('../src/combat/engine.js');
-    endEncounter(db, { campaign_id: spare.campaignId, outcome: 'retreat' });
-    return [{ url: `/api/campaigns/${spare.campaignId}/rewind`, body: {} }];
-  },
+  'POST /api/campaigns/:id/rewind': ({ spare }) => [{ url: `/api/campaigns/${spare.campaignId}/rewind`, body: {} }],
   'DELETE /api/campaigns/:id': ({ spare }) => [{ url: `/api/campaigns/${spare.campaignId}` }],
 };
 

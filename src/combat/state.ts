@@ -824,7 +824,8 @@ export function battleState(db: Db, encounter: EncounterRow, forPlayer = true): 
     turn_index: encounter.turn_index,
     combatants: views,
     active: active ? { id: active.id, name: active.name, team: active.team, kind: active.kind } : null,
-    legal_actions: active
+    // The player's copy lists actions only for a combatant the player plays; a foe's to-hit and damage stay the DM's.
+    legal_actions: active && (!forPlayer || (active.team === 'party' && active.kind !== 'monster'))
       ? legalActions(
           active,
           active.character_id ? combatSheet(db, active.character_id) : null,

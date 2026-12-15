@@ -7,6 +7,7 @@ import type { Db } from '../db/connection.js';
 import type { StatBlockAction } from '../srd/data.js';
 import {
   actionsFor,
+  bonusSwing,
   findAction,
   gripDamage,
   hasProperty,
@@ -87,7 +88,7 @@ import {
   askPlayer,
   applyD20Stance,
 } from './d20.js';
-import { isDowned, damageCombatant, refreshVitals } from './hp.js';
+import { isDowned, damageCombatant, damageInstance, refreshVitals } from './hp.js';
 import { afterDamage } from './effects.js';
 import { droppedToZero, afterKill, applyOutcome, remindersOf } from './outcome.js';
 import { crowdedShot, forgetOpportunities, opportunityAttackOn } from './movement.js';
@@ -283,7 +284,10 @@ async function runAttack(
     );
   }
   const sheet = sheetOf(db, attacker);
-  const action = findAction(attacker, sheet, input.action_name);
+  const found = findAction(attacker, sheet, input.action_name);
+  // Martial Arts' bonus Unarmed Strike is a melee attack roll like any other, paid for with the Bonus Action.
+  const action = bonusSwing(found) ?? found;
+  const economy: 'action' | 'bonus' = found.kind === 'bonus_action' ? 'bonus' : 'action';
   if (!isAttack(action)) {
     throw new Error(`"${action.name}" is not an attack. Use use_action for spells, areas and abilities.`);
   }
@@ -331,10 +335,10 @@ async function runAttack(
   // A Flurry of Blows strike is paid for by the Focus Point already spent on the bonus action.
   const free = cleaving || input.flurry === true;
   if (!input.out_of_turn && !free) {
-    requireEconomy(attacker, action.kind === 'bonus_action' ? 'bonus' : 'action', action.name, swings);
+    requireEconomy(attacker, economy, action.name, swings);
   }
   // "When you take the Attack action": Sacred Weapon rides on one of that action's own attacks.
-  if (input.sacred_weapon && (free || input.out_of_turn || action.kind === 'bonus_action')) {
+  if (input.sacred_weapon && (free || input.out_of_turn || economy === 'bonus')) {
     throw new Error(
       'Sacred Weapon is taken when you take the Attack action: not on a bonus action, a Flurry strike, a cleave or a swing out of turn.',
     );
@@ -817,6 +821,8 @@ async function runAttack(
   // Every part of one hit and every rider it carries are one instance of damage, so they owe one
   // concentration save between them, against the damage they add up to.
   let instanceDamage = 0;
+  // The same instance costs a creature at 0 HP its death save failures once, for every part and rider together.
+  const instance = damageInstance();
   // Whether a part of this blow already fired the drop-to-0 hooks, so the end of the swing does not again.
   let dropHooked = false;
   for (const part of dealt) {
@@ -827,6 +833,7 @@ async function runAttack(
       type: part.type,
       source: `${attacker.name}'s ${action.name}`,
       critical,
+      instance,
       ...(overcomes(part.type) ? { ignore_resistance: true } : {}),
       ...(input.knock_out ? { knock_out: true } : {}),
     });
@@ -862,7 +869,7 @@ async function runAttack(
     if (!mitigation && target.alive) {
       riderRolls = await rollRiderDamage(db, encounter, attacker, target, ridersToApply, critical, 'attack', riderRolls);
     }
-    const resolved = await applyHitRiders(db, encounter, attacker, target, sheet, ridersToApply, riderRolls, critical, true);
+    const resolved = await applyHitRiders(db, encounter, attacker, target, sheet, ridersToApply, riderRolls, critical, true, instance);
     log.push(...resolved.log);
     featureEffects = resolved.applied;
     instanceDamage += resolved.damage;
@@ -961,8 +968,8 @@ async function runAttack(
   }
   if (!free) {
     // Spent before the swing is counted: a swing that opens the surged Action starts that Action's own count.
-    spendResource(attacker, action.kind === 'bonus_action' ? 'bonus' : 'action', input.out_of_turn, swings);
-    if (!input.out_of_turn && action.kind !== 'bonus_action') {
+    spendResource(attacker, economy, input.out_of_turn, swings);
+    if (!input.out_of_turn && economy !== 'bonus') {
       attacker.flags = { ...attacker.flags, attacks_used: (attacker.flags.attacks_used ?? 0) + 1 };
     }
   }

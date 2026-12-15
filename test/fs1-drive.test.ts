@@ -480,10 +480,12 @@ describe('watch mode', () => {
     place(f.pc, 3, 5);
     place(goblin, 9, 5);
     order(f, [f.pc, goblin]);
+    const before = (db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM pending_roll').get() as { id: number }).id;
     await watchToTheEnd(f);
     expect(encounterRow(f).outcome).toBe('victory');
-    const answered = db.prepare("SELECT COUNT(*) AS n FROM pending_roll WHERE campaign_id = ? AND source = 'auto'").get(f.campaignId) as { n: number };
-    expect(answered.n).toBeGreaterThan(0);
+    // A watched fight rolls the player character's dice as a companion's: no card is raised for them at all.
+    const raised = db.prepare('SELECT COUNT(*) AS n FROM pending_roll WHERE campaign_id = ? AND id > ?').get(f.campaignId, before) as { n: number };
+    expect(raised.n).toBe(0);
   });
 
   it('still completes the turns of a party member with a homebrew feature that grants an action', async () => {
@@ -504,13 +506,14 @@ describe('watch mode', () => {
       source: 'homebrew',
       mechanics: { homebrew_id: entry.id },
     });
-    expect(battleState(db, encounterRow(f)).legal_actions.length).toBeGreaterThan(0);
     const goblin = f.foes[0]!;
     toughen(f.pc);
     db.prepare('UPDATE combatant SET hp_current = 5, hp_max = 5 WHERE id = ?').run(goblin);
     place(f.pc, 3, 5);
     place(goblin, 9, 5);
     order(f, [f.pc, goblin]);
+    // On Borg's own turn, as the player's copy lists actions only for a combatant the player plays.
+    expect(battleState(db, encounterRow(f)).legal_actions.length).toBeGreaterThan(0);
     await watchToTheEnd(f);
     expect(encounterRow(f).outcome).toBe('victory');
   });

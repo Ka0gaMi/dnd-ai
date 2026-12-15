@@ -20,7 +20,7 @@ import { customSpellAction, findHomebrewSpell } from '../core/progression.js';
 import { SKILL_KEYS, type Ability } from '../core/rules.js';
 import { findSpell, HEALING_TIERS } from '../srd/lookup.js';
 import type { Db } from '../db/connection.js';
-import { actionsFor, isAttack, STANDARD_ACTIONS } from './actions.js';
+import { actionsFor, bonusSwing, isAttack, STANDARD_ACTIONS } from './actions.js';
 import { rulesOf } from './conditions.js';
 import {
   auraHalfCover,
@@ -120,6 +120,7 @@ import {
   mirrorCharacter,
   isDowned,
   damageCombatant,
+  damageInstance,
   refreshVitals,
   healCombatant,
   dropCondition,
@@ -545,6 +546,8 @@ async function runFeatureActionCall(
     const row: Record<string, unknown> = { target_id: who.id, name: who.name, save };
     // A creature already at 0 before this action has dropped already: its kill sets off no drop hook again.
     let whoBefore: number | null = who.hp_current;
+    // The feature's damage and the extra a failed save adds land at once: one instance for a creature at 0 HP.
+    const instance = damageInstance();
     if (forced.damage_expr && (!save.success || forced.half_on_save)) {
       const rolled = rollDamage(forced.damage_expr, false);
       noteRoll(db, encounter, actor, 'damage', action.name, rolled);
@@ -553,6 +556,7 @@ async function runFeatureActionCall(
         amount,
         type: forced.damage_type ?? null,
         source: `${actor.name}'s ${action.name}`,
+        instance,
       });
       row.damage = result;
       log.push(
@@ -579,6 +583,7 @@ async function runFeatureActionCall(
         amount: rolled.total,
         type: forced.extra_type ?? null,
         source: `${actor.name}'s ${forced.extra_note ?? action.name}`,
+        instance,
       });
       row.extra_damage = result;
       log.push(
@@ -1234,6 +1239,12 @@ async function runUseAction(
   if (potion) return drinkPotionInCombat(db, encounter, actor, sheet, potion, input);
   const reaction = requireReaction(actor, input.out_of_turn, input.reason);
   const known = actionsFor(actor, sheet).find((a) => a.name.toLowerCase() === input.action_name.trim().toLowerCase());
+  // Martial Arts' bonus Unarmed Strike rolls to hit like any attack, so it is never dealt here with no roll.
+  if (known && bonusSwing(known)) {
+    throw new Error(
+      `${known.name} is an attack roll: call attack {attacker_id, target_id, action_name: "${known.name}"} instead. Choose it as an attack against a creature within reach.`,
+    );
+  }
   // A monster's Multiattack is declared here; one on a sheet, or taken out of turn, keeps the generic path.
   if (!sheet && !input.out_of_turn && known?.name.toLowerCase() === 'multiattack') {
     return declareMultiattack(db, encounter, actor, known);
@@ -2221,11 +2232,14 @@ async function runGenericUseAction(
           ? Math.floor(foldedTotal / 2)
           : foldedTotal;
       const targetHpBefore = target.hp_current;
+      // The spell's damage and its riders are one instance: a creature at 0 HP owes its failures once for them.
+      const instance = damageInstance();
       damage = damageCombatant(db, encounter, target, {
         amount,
         type: damageType,
         source: `${actor.name}'s ${input.action_name}`,
         critical: criticalCast,
+        instance,
       });
       if (mitigation) {
         log.push(
@@ -2267,6 +2281,7 @@ async function runGenericUseAction(
           riderRolls,
           criticalCast,
           true,
+          instance,
         );
         log.push(...resolved.log);
         spellFeatures.push(...resolved.applied);

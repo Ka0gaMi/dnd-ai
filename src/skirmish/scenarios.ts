@@ -1,10 +1,12 @@
 // Skirmish scenarios: a seeded party built through the real creation and level-up paths, and the foes it meets.
 import type { MapSize, Terrain } from '../combat/map.js';
+import { armorPenalty, combatSheet } from '../combat/sheet.js';
 import {
   awardXp,
   COMPANION_SPELL_PICKS,
   createCharacter,
   createCompanion,
+  equipItem,
   grantFeature,
   levelUp,
   levelUpOptions,
@@ -349,7 +351,19 @@ function buildPc(db: Db, campaignId: number, m: SkirmishMember): number {
   for (let at = 2; at <= m.level; at += 1) {
     levelUp(db, { campaign_id: campaignId, character_id: id, choices: levelChoices(db, campaignId, id, build.order) });
   }
+  dressForClass(db, campaignId, id);
   return id;
+}
+
+/** Takes off what starting gear put on that the class is not trained in: such armour bars spellcasting and costs Disadvantage. */
+function dressForClass(db: Db, campaignId: number, id: number): void {
+  const sheet = combatSheet(db, id);
+  if (!sheet.armor_penalty.penalty) return;
+  for (const item of sheet.inventory) {
+    if (item.equipped && armorPenalty([item], sheet.proficiencies).penalty) {
+      equipItem(db, { campaign_id: campaignId, character_id: id, name: item.name, equipped: false });
+    }
+  }
 }
 
 /** Builds a scenario's whole party in the campaign and returns each member's character id by name. */
