@@ -24,11 +24,19 @@ import { mirrorCharacter, refreshVitals, healCombatant, dropCondition } from './
 import { killEntry, attachEffect } from './effects.js';
 
 /**
- * A creature reaching 0 hit points is something features key off: Dark One's Blessing pays whoever
- * struck the blow, and whoever was standing within 10 ft of it. Asked of every character on the field.
+ * A creature reaching 0 hit points is something features key off (Dark One's Blessing), asked of every
+ * character on the field. hpBefore is the victim's before the blow: at 0 it dropped already and sets nothing
+ * off again, and null leaves the hooks to a caller that fires them once the whole hit has landed.
  */
-export function droppedToZero(db: Db, encounter: EncounterRow, victim: Combatant, killer: Combatant | null): CombatLogEntry[] {
+export function droppedToZero(
+  db: Db,
+  encounter: EncounterRow,
+  victim: Combatant,
+  killer: Combatant | null,
+  hpBefore: number | null,
+): CombatLogEntry[] {
   const entries: CombatLogEntry[] = [];
+  if (hpBefore === null || hpBefore <= 0) return entries;
   for (const combatant of listCombatants(db, encounter.id)) {
     if (!combatant.character_id || !combatant.alive || combatant.hp_current === 0 || combatant.id === victim.id) continue;
     const sheet = combatSheet(db, combatant.character_id);
@@ -48,15 +56,16 @@ export function droppedToZero(db: Db, encounter: EncounterRow, victim: Combatant
   return entries;
 }
 
-/** The kill entry and everything a creature dropping to 0 hit points sets off. */
+/** The kill entry and everything a creature dropping to 0 hit points sets off; hpBefore as droppedToZero reads it. */
 export function afterKill(
   db: Db,
   encounter: EncounterRow,
   victim: Combatant,
   killer: Combatant | null,
   source: string,
+  hpBefore: number | null,
 ): CombatLogEntry[] {
-  return [killEntry(db, encounter, victim, source), ...droppedToZero(db, encounter, victim, killer)];
+  return [killEntry(db, encounter, victim, source), ...droppedToZero(db, encounter, victim, killer, hpBefore)];
 }
 
 /** The why at the end of a reminder line: "Feature: what it says - why it is yours". */

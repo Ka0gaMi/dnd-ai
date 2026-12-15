@@ -538,6 +538,8 @@ async function runFeatureActionCall(
       }),
     );
     const row: Record<string, unknown> = { target_id: who.id, name: who.name, save };
+    // A creature already at 0 before this action has dropped already: its kill sets off no drop hook again.
+    let whoBefore: number | null = who.hp_current;
     if (forced.damage_expr && (!save.success || forced.half_on_save)) {
       const rolled = rollDamage(forced.damage_expr, false);
       const amount = save.success ? Math.floor(rolled.total / 2) : rolled.total;
@@ -559,7 +561,10 @@ async function runFeatureActionCall(
         }),
       );
       log.push(...(await afterDamage(db, encounter, who, result.applied, 'use_action')));
-      if (result.dead) log.push(...afterKill(db, encounter, who, actor, `${actor.name}'s ${action.name}`));
+      if (result.dead) {
+        log.push(...afterKill(db, encounter, who, actor, `${actor.name}'s ${action.name}`, whoBefore));
+        whoBefore = null;
+      }
     }
     if (!save.success && forced.extra_expr) {
       const rolled = rollDamage(forced.extra_expr, false);
@@ -580,7 +585,7 @@ async function runFeatureActionCall(
           })${partyHp(who, ` - ${result.hp_current}/${result.hp_max} HP`)}.`,
         }),
       );
-      if (result.dead) log.push(...afterKill(db, encounter, who, actor, `${actor.name}'s ${forced.extra_note ?? action.name}`));
+      if (result.dead) log.push(...afterKill(db, encounter, who, actor, `${actor.name}'s ${forced.extra_note ?? action.name}`, whoBefore));
     }
     if (!save.success) {
       const laid: number[] = [];
@@ -2203,6 +2208,7 @@ async function runGenericUseAction(
         : evasion
           ? Math.floor(foldedTotal / 2)
           : foldedTotal;
+      const targetHpBefore = target.hp_current;
       damage = damageCombatant(db, encounter, target, {
         amount,
         type: damageType,
@@ -2255,8 +2261,11 @@ async function runGenericUseAction(
         instanceDamage += resolved.damage;
       }
       log.push(...(await afterDamage(db, encounter, target, instanceDamage, 'use_action')));
-      if (damage.dead) log.push(...afterKill(db, encounter, target, actor, `${actor.name}'s ${input.action_name}`));
-      else if (isDowned(db, encounter, target.id)) log.push(...droppedToZero(db, encounter, target, actor));
+      // A rider's kill leaves the hooks to the whole hit, so a creature that was up fires them here once.
+      if (damage.dead) log.push(...afterKill(db, encounter, target, actor, `${actor.name}'s ${input.action_name}`, targetHpBefore));
+      else if (isDowned(db, encounter, target.id) || !getCombatant(db, encounter.id, target.id).alive) {
+        log.push(...droppedToZero(db, encounter, target, actor, targetHpBefore));
+      }
 
       // A holder's damage-taken clause rides on this damage the way it rides on a weapon hit, once
       // per cast on the first hurt creature it fits.

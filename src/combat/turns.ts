@@ -407,6 +407,7 @@ async function auraTurnDamage(db: Db, encounter: EncounterRow, actor: Combatant)
   if (!actor.alive || actor.hp_current === 0) return [];
   const burning = holyNimbusDamage(actor, auraSources(db, encounter));
   if (!burning) return [];
+  const hpBefore = actor.hp_current;
   const result = damageCombatant(db, encounter, actor, {
     amount: burning.amount,
     type: 'radiant',
@@ -424,8 +425,8 @@ async function auraTurnDamage(db: Db, encounter: EncounterRow, actor: Combatant)
     }),
   ];
   entries.push(...(await afterDamage(db, encounter, actor, result.applied, 'advance_turn')));
-  if (result.dead) entries.push(...afterKill(db, encounter, actor, burning.from, `${burning.from.name}'s Holy Nimbus`));
-  else if (isDowned(db, encounter, actor.id)) entries.push(...droppedToZero(db, encounter, actor, burning.from));
+  if (result.dead) entries.push(...afterKill(db, encounter, actor, burning.from, `${burning.from.name}'s Holy Nimbus`, hpBefore));
+  else if (isDowned(db, encounter, actor.id)) entries.push(...droppedToZero(db, encounter, actor, burning.from, hpBefore));
   return entries;
 }
 

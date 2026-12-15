@@ -3,8 +3,10 @@
   import {
     awaitingPlayer,
     editedTotal,
+    hasUnknownBonus,
     modifierBreakdown,
     modifierText,
+    outcomeShown,
     rollLabel,
     secondsLeft,
     type RollPromptStore,
@@ -75,6 +77,8 @@
   /** A d20 test the player may buy a second roll of; damage is never one. */
   const inspirable = $derived(Boolean(roll) && inspiration && isD20(roll!.expr) && roll!.roll_type !== 'damage');
   const typedTotal = $derived(roll ? editedTotal(roll.expr, prompt.edit) : null);
+  /** Whether this result may say how it went: not on a preview the player only holds to decide on a reroll. */
+  const tellsOutcome = $derived(outcomeShown(prompt.phase, cheat, dcDisclosure));
 
   function handle(problem: unknown): void {
     if (problem instanceof ApiError && problem.status === 409) {
@@ -212,7 +216,7 @@
             {words.natural(chips.natural)}
           </span>
         {/if}
-        {#if chips?.outcome}<span class="chip {chips.outcome.tone}">{chips.outcome.label}</span>{/if}
+        {#if chips?.outcome && tellsOutcome}<span class="chip {chips.outcome.tone}">{chips.outcome.label}</span>{/if}
         {#if prompt.phase === 'preview'}<span class="label">{words.notSent}</span>{/if}
       </div>
     {/if}
@@ -269,7 +273,7 @@
             {/if}
           </span>
         {/if}
-        <span class="num">{words.total(typedTotal)}</span>
+        <span class="num">{hasUnknownBonus(roll.expr) ? words.totalUnknown(typedTotal) : words.total(typedTotal)}</span>
       </form>
     {/if}
   {/snippet}
