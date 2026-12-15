@@ -84,9 +84,11 @@ export function fightRecord(db: Db, encounter: EncounterRow): FightRecord | null
   // The player reads the record: a creature the party does not perceive as the fight ends stays out of it, or unnamed.
   const { unseen } = partySight(combatants);
   const named = (id: number): string => (unseen.has(id) ? UNSEEN_NAME : byId.get(id)!.name);
+  const unseenSet = new Set(combatants.filter((c) => unseen.has(c.id)).map((c) => c.name));
+  const detail = outcomeDetail(encounter);
   return {
     outcome: encounter.outcome,
-    outcome_detail: outcomeDetail(encounter),
+    outcome_detail: detail ? { ...detail, by: unseenSet.has(detail.by) ? UNSEEN_NAME : detail.by } : null,
     rounds: encounter.round,
     combatants: [...totals.values()].filter((c) => !unseen.has(c.id)),
     biggest_hit: best ? { by: named(best.by), on: named(best.on), amount: best.amount } : null,

@@ -22,6 +22,7 @@ import {
   type RestRollSource,
 } from './character.js';
 import { maskItemKeys, type RollBoost } from '../combat/homebrew.js';
+import { playerPurpose } from '../combat/player-view.js';
 import { fightColumns, type FightColumns, type FightRollType } from '../combat/roll-record.js';
 import {
   applyRollOverride,
@@ -314,6 +315,7 @@ export function openPendingRolls(db: Db, campaignId: number): Array<PendingRollR
 export function createPendingRoll(db: Db, input: RollInput & { campaign_id: number }): PendingRollRow {
   getCampaign(db, input.campaign_id);
   const ts = nowIso();
+  const purpose = playerPurpose(db, input.campaign_id, input.purpose);
   const id = Number(
     db
       .prepare(
@@ -322,7 +324,7 @@ export function createPendingRoll(db: Db, input: RollInput & { campaign_id: numb
       .run(
         input.campaign_id,
         input.expr,
-        input.purpose,
+        purpose,
         input.dc ?? null,
         input.roll_type ?? 'other',
         input.advantage ?? 'none',
@@ -409,8 +411,10 @@ export function applyRollBoost(db: Db, id: number, boostId: string): PendingRoll
     boost.bonus && context.modifier_parts?.length
       ? { modifier_parts: [...context.modifier_parts, { label: boost.name, value: boost.bonus }] }
       : {};
-  db.prepare('UPDATE pending_roll SET expr = ?, advantage = ?, context_json = ? WHERE id = ?').run(
+  const purpose = playerPurpose(db, row.campaign_id, row.purpose);
+  db.prepare('UPDATE pending_roll SET expr = ?, purpose = ?, advantage = ?, context_json = ? WHERE id = ?').run(
     expr,
+    purpose,
     advantage,
     JSON.stringify({ ...context, ...parts, boosts_chosen: [...chosen, boost.id], advantage_sources: sources }),
     id,
@@ -954,8 +958,9 @@ function recordRoll(
   // that was asked for, while the row keeps the whole pool for their ledger.
   const shown = withoutLuckPool(detail);
   const hidden = extra.hidden_bonus ?? 0;
-  const logged = maskedRoll({ ...shown, purpose }, hidden);
-  const stored = maskedRoll({ ...detail, purpose }, hidden);
+  const purposeWords = extra.hidden ? purpose : playerPurpose(db, campaignId, purpose);
+  const logged = maskedRoll({ ...shown, purpose: purposeWords }, hidden);
+  const stored = maskedRoll({ ...detail, purpose: purposeWords }, hidden);
   // The event is the player's dice log too, so it names the DC, after the purpose or in it, only when the table shows it.
   const told = forPlayer(db, campaignId, { dc: detail.dc, purpose: logged.purpose });
   const fight = fightOfPending(db, extra.pending_roll_id, Boolean(extra.hidden));
@@ -1006,5 +1011,5 @@ function recordRoll(
         ).lastInsertRowid,
     );
   })();
-  return { ...shown, id, purpose, campaign_id: campaign.id, ...(detail.rerolled ? { rerolled: detail.rerolled } : {}) };
+  return { ...shown, id, purpose: purposeWords, campaign_id: campaign.id, ...(detail.rerolled ? { rerolled: detail.rerolled } : {}) };
 }

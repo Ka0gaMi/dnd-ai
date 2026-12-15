@@ -125,9 +125,15 @@ export function playerBattleView(state: BattleState, combatants: Combatant[], si
     .filter((c) => sight.marked.has(c.id))
     .map((c) => ({ id: c.id, x: c.x, y: c.y, team: c.team, unseen: true }));
   const nulled = (id: number | null): number | null => (id !== null && unseen.has(id) ? null : id);
+  const detail = state.encounter.outcome_detail;
+  const hiddenBy = detail !== null && unseenNames(sight, combatants).includes(detail.by);
   return {
     ...state,
-    encounter: { ...state.encounter, turn_index: turnIndex },
+    encounter: {
+      ...state.encounter,
+      turn_index: turnIndex,
+      ...(hiddenBy && detail ? { outcome_detail: { ...detail, by: UNSEEN_NAME } } : {}),
+    },
     turn_index: turnIndex,
     combatants: shown,
     ...(markers.length > 0 ? { unseen: markers } : {}),
@@ -338,6 +344,13 @@ export function playerLines(db: Db, entries: CombatLogEntry[]): CombatLogEntry[]
 /** The names of the creatures the party cannot perceive in this fight, longest first. */
 export function unseenNames(sight: PartySight, combatants: Combatant[]): string[] {
   return byLength(combatants.filter((c) => sight.unseen.has(c.id)).map((c) => c.name));
+}
+
+/** A roll purpose with every unseen creature's name put in plain words; unchanged with no active fight or nothing unseen. */
+export function playerPurpose(db: Db, campaignId: number, purpose: string): string {
+  const { sight, combatants } = sightNow(db, campaignId);
+  if (sight.unseen.size === 0) return purpose;
+  return unseenWords(purpose, unseenNames(sight, combatants));
 }
 
 /**
