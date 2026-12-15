@@ -197,6 +197,17 @@ export function reachableCells(map: BattleMap, tokens: Token[], mover: Token, bu
     .filter((cell) => stand(cell.x, cell.y));
 }
 
+/** Can every living creature walk, on the terrain alone and with no movement budget, to within 5 ft of one on the other side? */
+export function sidesCanMeet(map: BattleMap, sideA: Token[], sideB: Token[]): boolean {
+  const a = sideA.filter((t) => t.alive);
+  const b = sideB.filter((t) => t.alive);
+  const meets = (mover: Token, others: Token[]): boolean =>
+    reachableCells(map, [mover], mover, Infinity).some((cell) =>
+      others.some((o) => boxDistance({ x: cell.x, y: cell.y, fp: FOOTPRINT[mover.size] }, boxOf(o)) <= CELL_FT),
+    );
+  return a.every((t) => b.length === 0 || meets(t, b)) && b.every((t) => a.length === 0 || meets(t, a));
+}
+
 const isGoal = (step: Point, target: Point, adjacent: boolean): boolean =>
   adjacent
     ? Math.max(Math.abs(step.x - target.x), Math.abs(step.y - target.y)) <= 1

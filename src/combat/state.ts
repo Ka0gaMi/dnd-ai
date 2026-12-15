@@ -20,7 +20,7 @@ import {
 } from './grid.js';
 import { maskItemKeys } from './homebrew.js';
 import { logFor, playerKeySalt } from './log-view.js';
-import type { BattleMap } from './map.js';
+import { featureCells, withFeatureCells, type BattleMap } from './map.js';
 import { anchorMechanics, combatSheet, type CombatSheet, type SheetFeature } from './sheet.js';
 
 /** What the 2024 actions leave on a combatant until its next turn, plus the grapples it is part of. */
@@ -340,7 +340,8 @@ export function requireEncounter(db: Db, campaignId: number): EncounterRow {
   return encounter;
 }
 
-export const encounterMap = (encounter: EncounterRow): BattleMap => JSON.parse(encounter.map_json) as BattleMap;
+export const encounterMap = (encounter: EncounterRow): BattleMap =>
+  withFeatureCells(JSON.parse(encounter.map_json) as BattleMap);
 
 function toCombatant(row: Record<string, unknown>): Combatant {
   return {
@@ -854,9 +855,16 @@ const CLOSE_FT = 30;
 function nearestFeature(state: BattleState, c: CombatantView): string | null {
   let best: { ft: number; text: string } | null = null;
   state.map.features.forEach((feature, index) => {
-    const nx = Math.min(Math.max(c.x, feature.x), feature.x + feature.w - 1);
-    const ny = Math.min(Math.max(c.y, feature.y), feature.y + feature.h - 1);
-    const ft = Math.max(Math.abs(c.x - nx), Math.abs(c.y - ny)) * 5;
+    // The feature's nearest own cell: fewest steps, then the straightest line, as the old box clamp chose.
+    let near: { x: number; y: number; steps: number; line: number } | null = null;
+    for (const cell of featureCells(state.map, feature)) {
+      const steps = Math.max(Math.abs(c.x - cell.x), Math.abs(c.y - cell.y));
+      const line = (c.x - cell.x) ** 2 + (c.y - cell.y) ** 2;
+      if (!near || steps < near.steps || (steps === near.steps && line < near.line)) near = { ...cell, steps, line };
+    }
+    if (!near) return;
+    const { x: nx, y: ny } = near;
+    const ft = near.steps * 5;
     if (ft > CLOSE_FT || (best && ft >= best.ft)) return;
     const name = feature.label.split(' (')[0]!;
     const mark = featureMark(index);
