@@ -279,7 +279,9 @@ export interface KnownStats {
   condition_immunities: string;
 }
 
-export interface CombatantView extends Omit<Combatant, 'stat_block'> {
+export interface CombatantView extends Omit<Combatant, 'stat_block' | 'ac'> {
+  /** Null in the player's copy for a foe while the table hides AC and DC numbers. */
+  ac: number | null;
   /** The player's copy only: unidentified gear adds AC that `ac` leaves out, shown as "+?". */
   ac_unknown?: true;
   footprint: number;
@@ -776,6 +778,8 @@ export function battleState(db: Db, encounter: EncounterRow, forPlayer = true): 
   const active = activeCombatant(combatants, encounter.turn_index);
   const marker = markers(combatants);
   const salt = forPlayer ? playerKeySalt(db, encounter.campaign_id) : '';
+  // While the table hides DCs, the player's copy names no DC an effect's save is made against, nor a foe's AC.
+  const dcHidden = forPlayer && getSettings(db, encounter.campaign_id).dc_disclosure !== 'shown';
   const views: CombatantView[] = combatants.map((c) => {
     const { stat_block, ...rest } = c;
     void stat_block;
@@ -783,7 +787,7 @@ export function battleState(db: Db, encounter: EncounterRow, forPlayer = true): 
     const sheet = c.kind !== 'monster' && c.character_id ? combatSheet(db, c.character_id) : null;
     return {
       ...rest,
-      ...(forPlayer ? playerAc(db, c, sheet) : {}),
+      ...(forPlayer ? (dcHidden && c.team === 'enemy' ? { ac: null } : playerAc(db, c, sheet)) : {}),
       flags: forPlayer ? playerFlags(c.flags, salt) : c.flags,
       footprint: footprintOf(c.size),
       armor_penalty: sheet?.armor_penalty.penalty ?? false,
@@ -796,8 +800,6 @@ export function battleState(db: Db, encounter: EncounterRow, forPlayer = true): 
       class_features: sheet ? classFeatures(sheet, c) : [],
     };
   });
-  // While the table hides DCs, the player's copy names no DC an effect's save is made against.
-  const dcHidden = forPlayer && getSettings(db, encounter.campaign_id).dc_disclosure !== 'shown';
   return {
     encounter: {
       id: encounter.id,
@@ -1043,7 +1045,7 @@ export interface CombatantVitals {
   hp_current: number;
   hp_max: number;
   temp_hp: number;
-  ac: number;
+  ac: number | null;
   conditions: string[];
   flags: CombatFlags;
   x: number;

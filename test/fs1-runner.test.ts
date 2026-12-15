@@ -328,6 +328,7 @@ describe('foes and the fallen', () => {
     // A Large swarm leaves them where they fell; a Large beast drags them off.
     expect(statBlockFor('Swarm of Bats').size.toLowerCase()).toBe('large');
     expect(defeatKind(statBlockFor('Swarm of Bats'))).toBe('left');
-    expect(defeatKind(statBlockFor('Goblin Warrior'))).toBe('left_for_dead');
+    // Owner's ruling (FS1a package 7): goblins rob a beaten party.
+    expect(defeatKind(statBlockFor('Goblin Warrior'))).toBe('robbed');
   });
 });

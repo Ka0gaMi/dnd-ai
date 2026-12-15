@@ -5,9 +5,19 @@ import type { StatBlockAction } from '../srd/data.js';
 import { actionsFor, legalActions } from './actions.js';
 import { isIncapacitated } from './conditions.js';
 import { sheetOf } from './engine-core.js';
-import { advanceTurn, attack, moveToken } from './engine.js';
+import { advanceTurn, attack, moveToken, useAction } from './engine.js';
 import { feedsOnFallen, strikesTheFallen } from './foe-nature.js';
 import { distanceBetween, hasLineOfSight, planMove, reachableCells, type Point } from './grid.js';
+import {
+  askReaction,
+  asksThePlayer,
+  letGoThisRound,
+  offerCards,
+  opportunityCard,
+  playerReacts,
+  type OfferingResult,
+  type ReactionCall,
+} from './reactions.js';
 import {
   activeCombatant,
   activeEncounter,
@@ -133,23 +143,71 @@ function approachCell(encounter: EncounterRow, db: Db, self: Combatant, target: 
   return { x: pick.x, y: pick.y };
 }
 
-/**
- * Seam for the party-reactions package: a party member whose reach an enemy's move leaves may react here.
- * Until it lands the engine lets the move go on, so no party reaction is ever taken for the player.
- */
-export async function offerPartyReaction(db: Db, campaignId: number, reactorId: number, moverId: number): Promise<void> {
-  void db;
-  void campaignId;
-  void reactorId;
-  void moverId;
+/** Takes the reaction a card's answer chose, as an ordinary engine call; a refusal costs nothing and takes nothing. */
+async function takeReaction(db: Db, campaignId: number, call: ReactionCall): Promise<CombatLogEntry[]> {
+  let done: { log: CombatLogEntry[] };
+  try {
+    done =
+      call.kind === 'attack'
+        ? await attack(db, {
+            campaign_id: campaignId,
+            attacker_id: call.attacker_id,
+            target_id: call.target_id,
+            action_name: call.action_name,
+            out_of_turn: true,
+            reason: call.reason,
+          })
+        : await useAction(db, {
+            campaign_id: campaignId,
+            actor_id: call.actor_id,
+            action_name: call.action_name,
+            ...(call.target_id === undefined ? {} : { target_id: call.target_id }),
+            out_of_turn: true,
+            reason: call.reason,
+          });
+  } catch (err) {
+    swallowRefusal(err);
+    return [];
+  }
+  return [...done.log, ...(await answerOffers(db, campaignId, done))];
 }
 
-/** A foe's opportunity attack on a mover leaving its reach, with its first melee attack the engine accepts. */
+/**
+ * The reactions an engine result offers party members the player clicks for, each raised as a card in the
+ * engine's order and taken as chosen. Nothing is asked in a chat-run fight or while the window watches.
+ */
+export async function answerOffers(db: Db, campaignId: number, result: object): Promise<CombatLogEntry[]> {
+  const opened = activeEncounter(db, campaignId);
+  if (!asksThePlayer(opened)) return [];
+  const log: CombatLogEntry[] = [];
+  for (const card of offerCards(db, opened, result as OfferingResult)) {
+    const encounter = activeEncounter(db, campaignId);
+    if (!asksThePlayer(encounter) || encounter.id !== opened.id) break;
+    const call = await askReaction(db, encounter, card);
+    if (call) log.push(...(await takeReaction(db, campaignId, call)));
+  }
+  return log;
+}
+
+/** A party member whose reach an enemy's move leaves: a card asks the player whether to strike, and the answer is taken. */
+export async function offerPartyReaction(db: Db, campaignId: number, reactorId: number, moverId: number): Promise<CombatLogEntry[]> {
+  const encounter = activeEncounter(db, campaignId);
+  if (!asksThePlayer(encounter)) return [];
+  // A chance the engine already let go for the player (a restart) is not asked again this round.
+  if (letGoThisRound(db, encounter, reactorId, moverId)) return [];
+  const card = opportunityCard(db, getCombatant(db, encounter.id, reactorId), getCombatant(db, encounter.id, moverId));
+  if (!card) return [];
+  const call = await askReaction(db, encounter, card);
+  return call ? takeReaction(db, campaignId, call) : [];
+}
+
+/** An opportunity attack the engine takes on a mover leaving its reach, with its first melee attack the engine accepts. */
 async function opportunityAttack(db: Db, campaignId: number, reactor: Combatant, mover: Combatant): Promise<CombatLogEntry[]> {
   const melee = actionsFor(reactor, sheetOf(db, reactor)).filter((a) => a.kind === 'melee_weapon_attack');
   for (const weapon of melee) {
+    let done: Awaited<ReturnType<typeof attack>>;
     try {
-      const done = await attack(db, {
+      done = await attack(db, {
         campaign_id: campaignId,
         attacker_id: reactor.id,
         target_id: mover.id,
@@ -157,17 +215,21 @@ async function opportunityAttack(db: Db, campaignId: number, reactor: Combatant,
         out_of_turn: true,
         reason: `opportunity attack as ${mover.name} leaves its reach`,
       });
-      return done.log;
     } catch (err) {
       swallowRefusal(err);
+      continue;
     }
+    return [...done.log, ...(await answerOffers(db, campaignId, done))];
   }
   return [];
 }
 
 export type MoveResult = ReturnType<typeof moveToken>;
 
-/** One move to its end: each foe the mover leaves takes its opportunity attack, then the move goes on while it can. */
+/**
+ * One move to its end: each creature the mover leaves takes its opportunity attack (a party member the player
+ * clicks for is asked on a card), then the move goes on while it can.
+ */
 export async function moveWithReactions(
   db: Db,
   campaignId: number,
@@ -183,11 +245,11 @@ export async function moveWithReactions(
     if (!encounter) break;
     for (const pause of result.paused_for_reactions) {
       const reactor = getCombatant(db, encounter.id, pause.id);
-      if (reactor.team === 'party') {
-        await offerPartyReaction(db, campaignId, reactor.id, moverId);
-        continue;
-      }
-      const lines = await opportunityAttack(db, campaignId, reactor, getCombatant(db, encounter.id, moverId));
+      // While the window watches, the engine takes a party member's chance as it takes a foe's.
+      const lines =
+        playerReacts(reactor) && asksThePlayer(activeEncounter(db, campaignId))
+          ? await offerPartyReaction(db, campaignId, reactor.id, moverId)
+          : await opportunityAttack(db, campaignId, reactor, getCombatant(db, encounter.id, moverId));
       if (lines.length > 0) reacted.push({ id: reactor.id, name: reactor.name });
       log.push(...lines);
     }
@@ -272,14 +334,18 @@ async function playTurn(db: Db, campaignId: number, encounter: EncounterRow, sel
     const options = weapons.filter((w) => reaches(encounter, me, foe, w.action, true));
     let swung = false;
     for (const weapon of options) {
+      let done: Awaited<ReturnType<typeof attack>>;
       try {
-        await attack(db, { campaign_id: campaignId, attacker_id: me.id, target_id: foe.id, action_name: weapon.name });
-        swung = true;
-        turn.swings += 1;
-        break;
+        done = await attack(db, { campaign_id: campaignId, attacker_id: me.id, target_id: foe.id, action_name: weapon.name });
       } catch (err) {
         swallowRefusal(err);
+        continue;
       }
+      swung = true;
+      turn.swings += 1;
+      // A class reaction the blow opens to a party member is asked before the next swing.
+      await answerOffers(db, campaignId, done);
+      break;
     }
     if (!swung) return;
   }
