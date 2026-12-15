@@ -83,7 +83,8 @@
 
 <svelte:window onkeydown={keyless ? undefined : onkeydown} />
 
-<section class="turnbar" aria-label={words.turn.label}>
+<!-- data-busy marks a call in flight; not aria-busy, which would hold back the "Sending…" line said politely inside. -->
+<section class="turnbar" aria-label={words.turn.label} data-busy={turn.busy ? '' : undefined}>
   <div class="head">
     {#if turn.watching}
       <span class="who">{shownActive ? words.turn.watchingShown(shownActive.name) : words.turn.watching}</span>

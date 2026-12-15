@@ -450,7 +450,7 @@ export class TurnController {
     }
     if (!button.needs || button.needs.fields.length === 0) {
       const body = button.needs ? (buildBody(button.needs, actor.id, {}) as NeedsBody) : useBody(actor.id, button.name);
-      await this.sendOnce(actor.id, body);
+      await this.sendOnce(actor.id, button.id, body);
       return;
     }
     this.armed = null;
@@ -499,25 +499,40 @@ export class TurnController {
     this.picker = { ...open, aimed: open.aimed === field ? null : field, keyed: null };
   }
 
-  /** Sends now when the turn bar is free; pressed while a call is in flight, it waits and is sent once. */
-  private async sendOnce(actorId: number, body: WindowAction): Promise<void> {
+  /** Sends now when the turn bar is free; pressed while a call is in flight, it waits and is sent once, if the action is still legal. */
+  private async sendOnce(actorId: number, id: string, body: WindowAction): Promise<void> {
     if (this.canAct) await this.run(body);
-    else if (!this.pending) this.pending = { actorId, apply: () => void this.run(body) };
+    else if (!this.pending) this.pending = { actorId, apply: () => void (this.stillLegal(id) && this.run(body)) };
   }
 
-  /** "Do it": sends the picks; a refusal stays in place with them, a success closes the picker. */
+  /** The action is still among the legal ones and available, as the newest fight state says. */
+  private stillLegal(id: string): boolean {
+    const action = this.battle?.legal_actions.find((a) => a.id === id);
+    return action !== undefined && !action.needs?.unavailable;
+  }
+
+  /**
+   * "Do it": sends the picks; a refusal stays in place with them, a success closes the picker. Pressed during a call,
+   * the body built now waits and is sent once if the action is still legal, whatever picker is open by then.
+   */
   async sendPicker(): Promise<void> {
     const open = this.picker;
     const actor = this.actor;
     if (!open || open.quick || !actor || !canSend(open.needs, open.picks)) return;
+    const body = buildBody(open.needs, actor.id, open.picks) as NeedsBody;
     if (!this.canAct) {
-      if (!this.pending) this.pending = { actorId: actor.id, apply: () => void this.sendPicker() };
+      if (!this.pending) this.pending = { actorId: actor.id, apply: () => void (this.stillLegal(open.id) && this.sendPicked(open.id, body)) };
       return;
     }
-    const reply = await this.run(buildBody(open.needs, actor.id, open.picks) as NeedsBody, (message) => {
-      if (this.picker?.id === open.id) this.picker = { ...this.picker, error: message };
+    await this.sendPicked(open.id, body);
+  }
+
+  private async sendPicked(id: string, body: NeedsBody): Promise<void> {
+    const reply = await this.run(body, (message) => {
+      if (this.picker?.id === id) this.picker = { ...this.picker, error: message };
+      else this.note = message;
     });
-    if (reply && this.picker?.id === open.id) this.closePicker();
+    if (reply && this.picker?.id === id) this.closePicker();
   }
 
   /** A map click while a picker aims: a ringed creature for a creature field, any cell for a point. */

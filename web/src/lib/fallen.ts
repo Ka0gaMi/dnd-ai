@@ -1,4 +1,5 @@
 // Going down and dying in a fight the window runs, and a fight that has stopped: the words and the choices, from state the window has.
+import type { DockCard } from '../shell/dock';
 import { strings } from '../shell/strings';
 import { playable } from './beats';
 import type { BattleState, Combatant } from './types';
@@ -31,15 +32,38 @@ export function railState(member: { hp: number | null; status?: string | null })
   return member.hp !== null && member.hp <= 0 ? 'down' : null;
 }
 
-export type DeathChoice = 'rewind' | 'again' | 'back';
+export type DeathChoice = 'fight-on' | 'rewind' | 'again' | 'back';
 
-/** What the death card offers now: a rewind when there is a save point, another go once the fight is over (the server refuses one sooner), and the way back. */
+/**
+ * What the death card offers now: fighting on with the others while the fight runs, a rewind when there is a save
+ * point, another go once the fight is over (the server refuses one sooner), and the way back.
+ */
 export function deathChoices(o: { fightOver: boolean; skirmishId: number | null; hasCheckpoint: boolean }): DeathChoice[] {
   const choices: DeathChoice[] = [];
+  if (!o.fightOver) choices.push('fight-on');
   if (o.hasCheckpoint) choices.push('rewind');
   if (o.fightOver && o.skirmishId !== null) choices.push('again');
   choices.push('back');
   return choices;
+}
+
+/**
+ * The death card for the dock, or null: none in a fight the window does not run or while the player character lives,
+ * and none for the rest of a running fight the player chose to fight on in. While the fight runs it is quiet, so the fight's keys stay live.
+ */
+export function deathCard(battle: BattleState | null | undefined, foughtOn: number | null): DockCard | null {
+  const pc = pcOf(battle);
+  if (!battle || battle.encounter.driver !== 'window' || !pc || pc.alive) return null;
+  const running = battle.encounter.status === 'active';
+  if (running && foughtOn === battle.encounter.id) return null;
+  const words = strings.fightCards.death;
+  return { kind: 'death', key: 'death', seq: pc.id, label: words.kind, what: words.what(pc.name), enter: false, quiet: running };
+}
+
+/** The fight the player chose to fight on in, let go once another fight shows or a rewind brings their character back. */
+export function keepFoughtOn(battle: BattleState | null | undefined, foughtOn: number | null): number | null {
+  if (foughtOn === null || !battle) return foughtOn;
+  return battle.encounter.id === foughtOn && pcDied(battle) ? foughtOn : null;
 }
 
 /** The facts the stalled rule weighs. */

@@ -1,11 +1,16 @@
 // The screenshot gate's smoke: one real turn of a seeded window-run fight, played by keys alone in a browser.
-// It moves one cell, readies and makes an attack, answers the roll cards with Enter, ends the turn, watches the
-// other side's steps shown one after the other with Skip offered, waits for the turn to come back, then opens a
-// picker for an action that needs a creature, picks it by Tab and Space and sends it with Space on "Do it".
+// It moves one cell and, while the move's reply is held back, readies and makes an attack that must be sent once
+// the reply lands; it answers the roll cards with Enter, ends the turn, watches the other side's steps shown one after
+// the other with Skip offered, waits for the turn to come back, then opens a picker for an action that needs a
+// creature, picks it by Tab and Space and sends it with Space on "Do it".
 import type { Browser, Page } from 'playwright-core';
 import type { Finding } from './checks.mjs';
 
 const TURN = 'section.turnbar';
+/** The turn bar while a call of its own is in flight. */
+const BUSY = `${TURN}[data-busy]`;
+/** How long the move's reply is held back, so keys can be pressed after its event and before its reply. */
+const HOLD_MS = 1_500;
 const ROLL = 'section.dock section.prompt .buttons button.go:not([disabled])';
 /** The dock ignores Enter this long after a card comes to the front by itself (ENTER_GUARD_MS is 500). */
 const AFTER_GUARD_MS = 700;
@@ -71,6 +76,19 @@ export async function runSmoke(browser: Browser, base: string, campaignId: numbe
     await page.locator('header.top .dot.live').first().waitFor({ state: 'attached', timeout: 15_000 });
     await page.locator(`${TURN} .economy`).waitFor({ state: 'visible', timeout: 15_000 }).catch(() => fail('the player’s turn never showed'));
 
+    // Every act call the window sends, by kind; the move's reply is held back a moment once it has been answered.
+    const acts: string[] = [];
+    let held = false;
+    await page.route('**/api/campaigns/*/combat/act', async (route) => {
+      const kind = String((route.request().postDataJSON() as { kind?: unknown } | null)?.kind ?? '');
+      acts.push(kind);
+      if (kind !== 'move' || held) return route.continue();
+      held = true;
+      const response = await route.fetch();
+      await sleep(HOLD_MS);
+      await route.fulfill({ response });
+    });
+
     const movement = async (): Promise<string> => (await page.locator(`${TURN} .move`).textContent()) ?? '';
     const before = await movement();
     await page.keyboard.press('m');
@@ -81,19 +99,22 @@ export async function runSmoke(browser: Browser, base: string, campaignId: numbe
       .catch(() => fail('moving one cell by M, an arrow and M changed nothing'));
     done.push('moved one cell');
 
-    // The move shows as soon as its event arrives, a moment before its reply frees the turn bar; a key pressed in between is dropped.
-    const free = async (what: string): Promise<void> => {
-      await page.locator(`${TURN} .act:not(:disabled)`).first().waitFor({ state: 'visible', timeout: 5_000 }).catch(() => fail(what));
-    };
-    await free('the turn bar stayed locked after the move');
+    // The move shows as soon as its event arrives, while its reply is still held: no wait is needed before the next
+    // keys, because A works at once and Space, a sending key, waits for the reply and is then applied exactly once.
+    if (!(await page.locator(BUSY).isVisible())) fail('the move’s reply had landed before its event showed, so no key could be pressed in between');
     await page.keyboard.press('a');
     await page.locator(`${TURN} .act[aria-pressed="true"]`).waitFor({ state: 'visible', timeout: 5_000 }).catch(() => fail('A readied no attack'));
     done.push('readied an attack');
 
     await page.keyboard.press(' ');
+    await page.keyboard.press(' ');
+    if (!(await page.locator(BUSY).isVisible())) fail('the move’s reply landed before Space was pressed, so the held key went untested');
     const rolls = await answerRolls(page, 5_000);
     if (rolls === 0) fail('Space made no attack, or its roll card never came');
-    done.push(`answered ${rolls} roll card${rolls === 1 ? '' : 's'} with Enter`);
+    await page.unroute('**/api/campaigns/*/combat/act');
+    const attacks = acts.slice(acts.indexOf('move') + 1).filter((kind) => kind !== 'move');
+    if (attacks.length !== 1 || attacks[0] !== 'attack') fail(`Space pressed twice before the move’s reply sent ${JSON.stringify(attacks)}, not one attack`);
+    done.push(`Space pressed before the move’s reply made exactly one attack, answered ${rolls} roll card${rolls === 1 ? '' : 's'} with Enter`);
 
     await page.evaluate(WATCH);
     await page.locator(`${TURN} .go:not(:disabled)`).first().waitFor({ state: 'visible', timeout: 5_000 }).catch(() => fail('the turn bar stayed locked after the attack'));

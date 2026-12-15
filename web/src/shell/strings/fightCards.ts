@@ -54,6 +54,9 @@ export const fightCards = {
     lastWordsHint: 'Write a line to remember them by, if you like.',
     keep: 'Keep these words',
     kept: 'Kept in the journal.',
+    'fight-on': 'Fight on with the others',
+    /** Said once to assistive technology when the card is put away. */
+    foughtOn: (name: string) => fill('{name}’s card is put away. The fight goes on with the others; the fight’s keys work again.', { name }),
     rewind: 'Rewind to the start of the fight',
     again: 'Play it again',
     back: 'Back to the skirmishes',

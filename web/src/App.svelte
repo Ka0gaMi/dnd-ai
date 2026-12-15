@@ -38,7 +38,7 @@
   } from './lib/closing';
   import { connectLive } from './lib/connection';
   import { decisionTitle } from './lib/decisions.svelte';
-  import { deathChoices, pcDied, pcOf, type DeathChoice } from './lib/fallen';
+  import { deathCard, deathChoices, keepFoughtOn, pcOf, type DeathChoice } from './lib/fallen';
   import { openCompanionSheet } from './lib/companionSheet.svelte';
   import { autoPickId, watchCampaigns } from './lib/picker';
   import {
@@ -160,8 +160,20 @@
   const closedOnLoad = $derived(!battle && skirmish?.state === 'ended' && skirmish.record !== null);
 
   const pc = $derived(pcOf(battle));
-  /** The player character died in a fight the window runs: the death card comes to the dock. */
-  const dead = $derived(battle?.encounter.driver === 'window' && pcDied(battle));
+  /** The fight in which the player chose to fight on with the others: the death card stays away while it runs. */
+  let foughtOn = $state<number | null>(null);
+  /** The player character died in a fight the window runs: the death card comes to the dock, quiet while the fight goes on. */
+  const death = $derived(deathCard(battle, foughtOn));
+  /** Said once, politely, when the death card is put away. */
+  const foughtOnSaid = $derived(foughtOn !== null && inCombat && pc ? strings.fightCards.death.foughtOn(pc.name) : '');
+
+  /** Another fight, or a rewind that brings the character back, lets the choice to fight on go. */
+  $effect(() => {
+    const kept = keepFoughtOn(battle, untrack(() => foughtOn));
+    untrack(() => {
+      if (kept !== foughtOn) foughtOn = kept;
+    });
+  });
 
   /** The tutorial's tips: which this player has seen, whether they are off, and which are in the dock now. */
   let tipsSeen = $state<string[]>(prefs.read('tipsSeen'));
@@ -202,7 +214,7 @@
       // A reaction is a decision: clicked, or reached by Tab.
       enter: false,
     })),
-    ...(dead && pc ? [{ kind: 'death', key: 'death', seq: pc.id, label: strings.fightCards.death.kind, what: strings.fightCards.death.what(pc.name), enter: false }] : []),
+    ...(death ? [death] : []),
     ...tipsOpen.map(tipCard),
     ...store.decisions.queue.map((row) => ({
       kind: 'decision',
@@ -252,9 +264,13 @@
     tipsOpen = [];
   }
 
-  /** Another go, a rewind or the way back, from the closing card or the death card; a refusal is thrown for the card to show. */
+  /** Another go, a rewind, the way back or fighting on, from the closing card or the death card; a refusal is thrown for the card to show. */
   async function afterFight(choice: ClosingChoice | DeathChoice): Promise<void> {
     const id = campaignId;
+    if (choice === 'fight-on') {
+      foughtOn = battle?.encounter.id ?? null;
+      return;
+    }
     if (choice === 'back') {
       router.go({ name: 'skirmish' });
       return;
@@ -581,6 +597,7 @@
           {@render scene()}
         {/if}
         {#snippet dock()}
+          <p class="sr-only" aria-live="polite">{foughtOnSaid}</p>
           <Dock cards={dockCards} bind:this={dockView}>
             {#snippet card(first)}
               {#if first.kind === 'roll'}
@@ -686,6 +703,18 @@
 {/if}
 
 <style>
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
   .pane {
     display: flex;
     flex-direction: column;
