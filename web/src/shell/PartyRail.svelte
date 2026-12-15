@@ -11,6 +11,8 @@
     hp: number | null;
     max: number | null;
     conditions: string[];
+    /** The sheet's status, where it has one: "dead" once a character has died. */
+    status: string | null;
   }
 
   /** The party as the rail shows it: the player character first, then each companion, from the snapshot alone. */
@@ -27,6 +29,7 @@
         hp: pc.hp_current ?? null,
         max: pc.hp_max ?? null,
         conditions: list(pc.conditions),
+        status: pc.status ?? null,
       });
     }
     for (const member of companions) {
@@ -39,6 +42,7 @@
         hp: member.hp_current,
         max: member.hp_max,
         conditions: list(member.conditions),
+        status: member.status ?? null,
       });
     }
     return members;
@@ -52,6 +56,7 @@
 </script>
 
 <script lang="ts">
+  import { railState } from '../lib/fallen';
   import { strings } from './strings';
 
   let {
@@ -77,6 +82,7 @@
   {#each members as member (member.key)}
     {@const name = member.name ?? words.noName}
     {@const fill = percent(member)}
+    {@const fallen = railState(member)}
     <button type="button" class="member" class:you={member.you} aria-label={words.open(name)} title={name} onclick={() => onselect(member)}>
       {#if member.portrait}
         <img class="face" src={member.portrait} alt="" width="36" height="36" />
@@ -91,6 +97,7 @@
         <span class="eyebrow">{words.hp}</span>
         <span class="num">{member.hp ?? '—'} / {member.max ?? '—'}</span>
       </span>
+      {#if fallen}<span class="fallen chip bad">{fallen === 'dead' ? words.dead : words.down}</span>{/if}
       <span class="bar" aria-hidden="true"><i style="width: {fill}%" class:low={fill < 50}></i></span>
       {#if member.conditions.length > 0}
         <span class="conditions">
@@ -212,6 +219,13 @@
 
   .bar i.low {
     background: var(--warn);
+  }
+
+  /* Down or dead, said in a word beside the bar so colour is never the only sign. */
+  .fallen {
+    grid-column: 1 / -1;
+    justify-self: start;
+    font-weight: 600;
   }
 
   .conditions {

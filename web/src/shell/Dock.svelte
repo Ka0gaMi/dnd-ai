@@ -104,9 +104,12 @@
 
 <svelte:window onkeydown={dockKeyHandler(onkeydown, keyless)} />
 
+<!-- A new card at the front is announced politely, whatever its kind. -->
+<p class="announce" aria-live="polite">{first ? words.arrived(first.label, first.what) : ''}</p>
+
 {#if first}
   <div class="queue" bind:this={root}>
-    <div class="first" data-dock-first>{@render card(first)}</div>
+    <div class="first" data-dock-first data-dock-quiet={first.quiet ? '' : undefined}>{@render card(first)}</div>
     {#if ordered.length > 1}
       <ol class="behind" aria-label={words.behind}>
         {#each ordered.slice(1) as waiting (waiting.key)}
@@ -123,6 +126,18 @@
     max-width: 75rem;
     display: grid;
     gap: 0.4rem;
+  }
+
+  .announce {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
   }
 
   .behind {

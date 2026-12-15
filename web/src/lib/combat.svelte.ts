@@ -1,5 +1,5 @@
 // The battle screen's state: the server's BattleState applied as it arrives, plus the fight log it writes.
-import { BeatQueue, beatPauseMs, isBeat, replyMayShow } from './beats';
+import { BeatQueue, beatPauseMs, isBeat, replyMayShow, snapshotNewer } from './beats';
 import type {
   BattleMap,
   BattleState,
@@ -401,10 +401,16 @@ export class CombatStore {
   lastEnd = $state<EncounterEnd | null>(null);
   /** Steps of the other side's turns still waiting to be shown, in a fight the window runs. */
   beatsWaiting = $state(0);
+  /** A step was just shown and its pause still runs. */
+  beatShowing = $state(false);
+  /** The party member a reaction card waits on, while one holds the queue. */
+  reactor = $state<string | null>(null);
   /** The encounter whose full log was already asked for, so later snapshots do not refetch it. */
   private historyFor: number | null = null;
   private beats = new BeatQueue<CombatEventPayload>((payload) => this.show(payload));
   private beatTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A snapshot of this fight that arrived while steps were waiting or showing; it is weighed once they are done. */
+  private deferred: { encounter: BattleState | null } | null = null;
 
   /** The game store's own is the live one; the gallery's demo stores pass false. */
   constructor(register = true) {
@@ -443,29 +449,51 @@ export class CombatStore {
     this.show({ tool: 'act', encounter_id: reply.state.encounter.id, log: reply.log, state: reply.state });
   }
 
-  /** Shows every waiting step at once. */
+  /** Shows every waiting step at once, then a snapshot that waited behind them if it is newer. */
   skipBeats(): void {
     if (this.beatTimer !== null) clearTimeout(this.beatTimer);
     this.beatTimer = null;
     this.beats.skip();
     this.beatsWaiting = 0;
+    this.beatShowing = false;
+    this.settleDeferred();
   }
 
-  /** The hook a reaction card will hold: while held no further step shows, and letting go carries on. */
-  holdBeatsForReaction(held: boolean): void {
-    this.beats.held = held;
+  /**
+   * While a reaction card is open the steps that led to it play out and later ones wait, so the map shows the
+   * moment asked about; letting go carries on.
+   */
+  holdBeatsForReaction(held: boolean, reactor: string | null = null): void {
+    this.reactor = held ? reactor : null;
+    this.beats.hold(held);
     if (!held) this.pumpBeats();
   }
 
-  /** Shows one step if none showed within the pause, then waits the pause before the next. */
+  /** Shows one step if none showed within the pause, then waits the pause before the next; the end weighs a waiting snapshot. */
   private pumpBeats(): void {
     if (this.beatTimer === null && this.beats.tick()) {
+      this.beatShowing = true;
       this.beatTimer = setTimeout(() => {
         this.beatTimer = null;
         this.pumpBeats();
       }, beatPauseMs());
+    } else if (this.beatTimer === null) {
+      this.beatShowing = false;
+      if (this.beats.size === 0) this.settleDeferred();
     }
     this.beatsWaiting = this.beats.size;
+  }
+
+  /** Steps wait or one is still on show. */
+  private get beatsBusy(): boolean {
+    return this.beats.size > 0 || this.beatTimer !== null;
+  }
+
+  /** The snapshot that waited is applied only if it is still newer than what the queue ended on. */
+  private settleDeferred(): void {
+    const waited = this.deferred;
+    this.deferred = null;
+    if (waited && snapshotNewer(waited.encounter, this.log[0]?.id ?? 0)) this.applyNow(waited.encounter);
   }
 
   private show(payload: CombatEventPayload): void {
@@ -476,9 +504,23 @@ export class CombatStore {
     if (ended) this.lastEnd = ended;
   }
 
+  /**
+   * A snapshot of a window-run fight that arrives while its steps wait or show never jumps the display ahead: it
+   * waits for the queue. The first one, another fight's or a chat-run fight's is applied at once, as before.
+   */
   applySnapshot(encounter: BattleState | null | undefined): void {
-    // A snapshot is the fight as it stands now, so nothing older may still be waiting to show.
+    const shown = this.state;
+    const sameFight = !encounter || encounter.encounter.id === shown?.encounter.id;
+    if (shown?.encounter.driver === 'window' && sameFight && this.beatsBusy) {
+      this.deferred = { encounter: encounter ?? null };
+      return;
+    }
+    this.deferred = null;
     if (this.beats.size > 0) this.skipBeats();
+    this.applyNow(encounter);
+  }
+
+  private applyNow(encounter: BattleState | null | undefined): void {
     if (!encounter) {
       // The server only reports active encounters: keep the ended fight on screen for its summary.
       if (!this.lastEnd) this.clearEncounter();
@@ -518,6 +560,8 @@ export class CombatStore {
     this.beatTimer = null;
     this.beats.clear();
     this.beatsWaiting = 0;
+    this.beatShowing = false;
+    this.deferred = null;
     this.state = null;
     this.log = [];
     this.lastEnd = null;

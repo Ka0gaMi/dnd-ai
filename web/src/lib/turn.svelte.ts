@@ -30,8 +30,10 @@ import {
   type Unused,
   type WindowAction,
 } from './act';
+import { requests } from './api';
 import { playable, windowRun } from './beats';
 import { reachable, type CombatStore } from './combat.svelte';
+import { fallenLines, stalledFight } from './fallen';
 import type { BattleState, Combatant } from './types';
 
 /** How long the pointer rests on a cell or a foe before a preview is worth asking for. */
@@ -44,7 +46,13 @@ export interface TurnDeps {
   previewAttack(campaignId: number, actorId: number, targetId: number, action: string): Promise<AttackPreview>;
   /** The fight whose nudge the player turned off. */
   nudgeOff: { read(): number | null; write(encounterId: number): void };
+  /** Gets a stalled fight moving again; the act route's own `resume` when left out. */
+  resume?(campaignId: number): Promise<ActReply>;
 }
+
+/** Asks the server to drive a fight that sits on a turn the player does not play; it changes nothing itself. */
+export const postResume = (campaignId: number): Promise<ActReply> =>
+  requests.postChecked<ActReply>(`/api/campaigns/${campaignId}/combat/act`, { kind: 'resume' });
 
 export const LIVE_DEPS: TurnDeps = {
   send: postAct,
@@ -89,6 +97,8 @@ export class TurnController {
   dontAsk = $state(false);
   /** Bumped when a click on a foe needs the player to pick an attack: the turn bar moves the keyboard there. */
   pickAttack = $state(0);
+  /** Cards open in the dock that the fight waits on (rolls, reactions, decisions), as the desk counts them. */
+  cardsOpen = $state(0);
 
   private aims = new Map<string, AttackPreview>();
   /** Bumped on every change to the fight, so a prefetch answered late is dropped. */
@@ -125,6 +135,37 @@ export class TurnController {
 
   get sorted(): SortedActions {
     return sortActions(this.battle?.legal_actions ?? []);
+  }
+
+  /** What the fight waits for and who has fallen, in words: a reaction card's answer, then each member down or dead. */
+  get statusLines(): string[] {
+    const reactor = this.combat?.reactor ?? null;
+    return [...(reactor ? [strings.battle.turn.reaction(reactor)] : []), ...fallenLines(this.battle?.combatants ?? [])];
+  }
+
+  /** The fight sits on a turn the player does not play, with nothing waiting, showing or open: Continue may get it moving. */
+  get stalled(): boolean {
+    return stalledFight({
+      battle: this.battle,
+      beatsWaiting: this.beatsWaiting,
+      beatShowing: this.combat?.beatShowing ?? false,
+      cardsOpen: this.cardsOpen,
+      busy: this.busy,
+    });
+  }
+
+  /** "Continue the fight": the server drives on from where it stopped; its steps arrive as events. */
+  async resume(): Promise<void> {
+    if (!this.stalled) return;
+    this.busy = true;
+    this.note = null;
+    try {
+      this.combat?.applyReply(await (this.deps.resume ?? postResume)(this.campaignId));
+    } catch (failure) {
+      this.note = failure instanceof Error ? failure.message : String(failure);
+    } finally {
+      this.busy = false;
+    }
   }
 
   /** The words for the current previews: the walk, then the aim; the line warning of a foe's reach is marked. */

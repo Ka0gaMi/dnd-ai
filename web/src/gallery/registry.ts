@@ -6,9 +6,11 @@ import BattleMap from '../components/BattleMap.svelte';
 import BuildingPlan from '../components/BuildingPlan.svelte';
 import CampaignPicker from '../components/CampaignPicker.svelte';
 import CharacterSheet from '../components/CharacterSheet.svelte';
+import ClosingCard from '../components/ClosingCard.svelte';
 import Codex from '../components/Codex.svelte';
 import CombatantCard from '../components/CombatantCard.svelte';
 import Companions from '../components/Companions.svelte';
+import DeathCard from '../components/DeathCard.svelte';
 import DecisionDialog from '../components/DecisionDialog.svelte';
 import DiceLog from '../components/DiceLog.svelte';
 import EncounterSummary from '../components/EncounterSummary.svelte';
@@ -28,6 +30,7 @@ import Objectives from '../components/Objectives.svelte';
 import PlayProfile from '../components/PlayProfile.svelte';
 import Portrait from '../components/Portrait.svelte';
 import PowerReport from '../components/PowerReport.svelte';
+import ReactionCard from '../components/ReactionCard.svelte';
 import RegionMap from '../components/RegionMap.svelte';
 import RegionMapPanel from '../components/RegionMapPanel.svelte';
 import RegionPanel from '../components/RegionPanel.svelte';
@@ -39,6 +42,7 @@ import SkirmishParty from '../components/SkirmishParty.svelte';
 import SkirmishShelf from '../components/SkirmishShelf.svelte';
 import Story from '../components/Story.svelte';
 import Threads from '../components/Threads.svelte';
+import TipCard from '../components/TipCard.svelte';
 import TownMap from '../components/TownMap.svelte';
 import TurnBar from '../components/TurnBar.svelte';
 import WizardAbilities from '../components/WizardAbilities.svelte';
@@ -46,7 +50,9 @@ import WizardCharacter from '../components/WizardCharacter.svelte';
 import WizardSetting from '../components/WizardSetting.svelte';
 import WizardTone from '../components/WizardTone.svelte';
 import WorldPanel from '../components/WorldPanel.svelte';
+import { closingChoices, closingWords } from '../lib/closing';
 import { conditionEffects, surprisedIds, totals } from '../lib/combat.svelte';
+import { TIP_IDS } from '../lib/tips';
 import { defaultDials } from '../lib/presets';
 import { standardScores } from '../lib/wizard';
 import Chronicle from '../shell/Chronicle.svelte';
@@ -57,12 +63,24 @@ import TopBar from '../shell/TopBar.svelte';
 import Trail from '../shell/Trail.svelte';
 import OverlayDemo from './demos/OverlayDemo.svelte';
 import ShellDemo from './demos/ShellDemo.svelte';
+import { DEFEATS, leavingReach, sixOptions } from './fixtures/cards';
 import { bossUp, javelinAim, longRefusal, retreatPreview, windowAmbush, windowStress } from './fixtures/fight';
-import { ownCharacters, ownCharactersLong, skirmishEmpty, skirmishList, skirmishSaveCard, skirmishStress, twelveFoes } from './fixtures/skirmish';
+import {
+  abandoned,
+  defeat,
+  ownCharacters,
+  ownCharactersLong,
+  skirmishEmpty,
+  skirmishList,
+  skirmishSaveCard,
+  skirmishStress,
+  twelveFoes,
+  victory,
+} from './fixtures/skirmish';
 import { empty, EMPTY_ID, LONG_NAME, overBudget, stress } from './fixtures/stress';
 import type { FixtureWorld } from './fixtures/types';
 import { face, PLACE, vigilReport, westmarch } from './fixtures/westmarch';
-import { decisionStore, noop, noopAsync, rollStore, sweepStore, turnDemo } from './stores';
+import { decisionStore, noop, noopAsync, reactionStore, rollStore, sweepStore, turnDemo } from './stores';
 
 export type GroupId = 'stage' | 'page' | 'card' | 'lens' | 'line' | 'part' | 'shell';
 export const GROUPS: readonly GroupId[] = ['stage', 'page', 'card', 'lens', 'line', 'part', 'shell'];
@@ -269,6 +287,35 @@ export function buildEntries(now: string = new Date().toISOString()): Entry[] {
     {
       file: 'components/DecisionDialog.svelte', group: 'card', wide: true,
       ...perWorld((w, v) => demo(v, DecisionDialog, { decisions: decisionStore(w, now), timeoutS: w.settings.roll_timeout_s, onresolved: noop })),
+    },
+    {
+      file: 'components/ReactionCard.svelte', group: 'card', wide: true,
+      normal: demo('normal', ReactionCard, { reactions: reactionStore(leavingReach) }),
+      stress: [
+        demo('long', ReactionCard, { reactions: reactionStore(sixOptions) }),
+        demo('long', ReactionCard, { reactions: reactionStore(sixOptions, longRefusal) }),
+      ],
+    },
+    {
+      file: 'components/ClosingCard.svelte', group: 'card', wide: true,
+      normal: demo('normal', ClosingCard, { said: closingWords({ outcome: 'victory', record: victory }), choices: closingChoices({ skirmishId: 1, hasCheckpoint: true }), onchoose: noopAsync }),
+      stress: [
+        ...DEFEATS.map((detail) =>
+          demo('long', ClosingCard, { said: closingWords({ outcome: 'defeat', detail, record: defeat }), choices: closingChoices({ skirmishId: 1, hasCheckpoint: true }), onchoose: noopAsync }),
+        ),
+        demo('long', ClosingCard, { said: closingWords({ outcome: 'other', record: abandoned }), choices: closingChoices({ skirmishId: 1, hasCheckpoint: false }), onchoose: noopAsync }),
+        demo('empty', ClosingCard, { said: closingWords({ outcome: 'victory', record: null }), choices: closingChoices({ skirmishId: null, hasCheckpoint: false }), onchoose: noopAsync }),
+      ],
+    },
+    {
+      file: 'components/DeathCard.svelte', group: 'card', wide: true,
+      normal: demo('normal', DeathCard, { name: 'Bram', fightOver: false, choices: ['rewind', 'back'], onchoose: noopAsync, onkeep: noopAsync }),
+      stress: [demo('long', DeathCard, { name: LONG_NAME, fightOver: true, choices: ['rewind', 'again', 'back'], onchoose: noopAsync, onkeep: noopAsync })],
+    },
+    {
+      file: 'components/TipCard.svelte', group: 'card', wide: true,
+      normal: demo('normal', TipCard, { tip: TIP_IDS[0], ondismiss: noop, onoff: noop, keyless: true }),
+      stress: TIP_IDS.slice(1).map((tip) => demo('long', TipCard, { tip, ondismiss: noop, onoff: noop, keyless: true })),
     },
     {
       file: 'components/LevelUp.svelte', group: 'card',
