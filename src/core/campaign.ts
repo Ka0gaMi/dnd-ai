@@ -388,11 +388,12 @@ function campaignItem(db: Db, c: CampaignListRow) {
   };
 }
 
+/** The story shelf: a skirmish's throwaway save is listed only among the skirmishes, deleted or not. */
 export function listCampaigns(db: Db, includeDeleted = false) {
   const campaigns = db
     .prepare(
-      `SELECT ${CAMPAIGN_LIST_COLUMNS} FROM campaign ${
-        includeDeleted ? '' : 'WHERE deleted_at IS NULL '
+      `SELECT ${CAMPAIGN_LIST_COLUMNS} FROM campaign WHERE id NOT IN (SELECT campaign_id FROM skirmish) ${
+        includeDeleted ? '' : 'AND deleted_at IS NULL '
       }ORDER BY id`,
     )
     .all() as CampaignListRow[];

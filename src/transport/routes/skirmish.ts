@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { CombatBusyError } from '../../combat/mutex.js';
 import { campaignListItem } from '../../core/campaign.js';
 import type { Db } from '../../db/connection.js';
+import { ownCharacters } from '../../skirmish/copy-character.js';
 import { bestiary, difficultyOf, SkirmishRefusal } from '../../skirmish/foes.js';
 import { abandon, launchSkirmish, recipeFor, rematch, type Launched } from '../../skirmish/launch.js';
 import { getSkirmish, LIMITS, listSkirmishes, scenarioList, skirmishItem } from '../../skirmish/saves.js';
@@ -19,6 +20,10 @@ const launchSchema = z
     options: optionsSchema.optional(),
     foes: foesSchema.optional(),
     size: z.enum(LIMITS.sizes).optional(),
+    party_from: z
+      .object({ character_id: z.number().int(), companion_ids: z.array(z.number().int()).max(20).optional() })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -56,6 +61,10 @@ export default function registerSkirmishRoutes(app: Express, db: Db): void {
     res.json({ scenarios: scenarioList(), skirmishes: listSkirmishes(db), limits: LIMITS });
   });
 
+  app.get('/api/skirmishes/characters', (_req, res) => {
+    res.json({ characters: ownCharacters(db) });
+  });
+
   app.get('/api/skirmishes/bestiary', (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q : '';
     res.json({ creatures: bestiary(q) });
@@ -82,7 +91,8 @@ export default function registerSkirmishRoutes(app: Express, db: Db): void {
       return;
     }
     try {
-      res.status(201).json(launchedReply(db, await launchSkirmish(db, parsed.data)));
+      // The reply goes out as soon as the fight stands, before any foe has acted.
+      await launchSkirmish(db, parsed.data, (launched) => res.status(201).json(launchedReply(db, launched)));
     } catch (err) {
       refuse(res, err);
     }
@@ -100,7 +110,7 @@ export default function registerSkirmishRoutes(app: Express, db: Db): void {
       return;
     }
     try {
-      res.status(201).json(launchedReply(db, await rematch(db, id, parsed.data.seed)));
+      await rematch(db, id, parsed.data.seed, (launched) => res.status(201).json(launchedReply(db, launched)));
     } catch (err) {
       refuse(res, err);
     }

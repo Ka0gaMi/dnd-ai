@@ -3,17 +3,25 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { sweepDone } from '../src/combat/act.js';
 import { attack, endEncounter } from '../src/combat/engine.js';
 import type { BattleMap } from '../src/combat/map.js';
+import { withCombatLock } from '../src/combat/mutex.js';
+import { createPendingReaction, openPendingReactions } from '../src/combat/reactions.js';
 import { activeEncounter, getBattleState, listCombatants, type Combatant } from '../src/combat/state.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { createCampaign } from '../src/core/campaign.js';
 import { createCharacter } from '../src/core/character.js';
+import { captureCheckpoint } from '../src/core/rewind.js';
 import { openPendingRolls, resolvePendingRoll } from '../src/core/rolls.js';
 import { levelForXp } from '../src/core/rules.js';
 import { getSettings, updateSettings } from '../src/core/settings.js';
 import { openDb, type Db } from '../src/db/connection.js';
+import { createGameServer } from '../src/mcp/server.js';
+import { FIGHT_START, launchSkirmish } from '../src/skirmish/launch.js';
 import { SCENARIOS, type ScenarioId } from '../src/skirmish/scenarios.js';
 import { startHttpServer } from '../src/transport/http.js';
+import { replyData } from './helpers/reply.js';
 
 process.env.DND_AI_PORTRAITS_DIR ??= mkdtempSync(join(tmpdir(), 'dnd-portraits-fs1-skirmish-'));
 
@@ -55,7 +63,29 @@ async function call(method: string, path: string, body?: unknown): Promise<Reply
   return { status: res.status, body: text ? JSON.parse(text) : null, text };
 }
 
-const launch = (body: unknown): Promise<Reply> => call('POST', '/api/skirmishes', body);
+/** Waits for the foes' turns a launch plays after its reply, every die at its lowest so no foe lands a blow meanwhile. */
+async function quietly(send: () => Promise<Reply>): Promise<Reply> {
+  const before = Math.random;
+  Math.random = () => 0;
+  try {
+    const reply = await send();
+    if (reply.status === 201) await sweepDone(reply.body.campaign_id as number);
+    return reply;
+  } finally {
+    Math.random = before;
+  }
+}
+
+const launch = (body: unknown): Promise<Reply> => quietly(() => call('POST', '/api/skirmishes', body));
+
+/** Every combatant's cell as the fight stood at its save point, before any turn was played. */
+const startPositions = (campaignId: number) =>
+  (
+    JSON.parse((db.prepare('SELECT snapshot_json FROM checkpoint WHERE campaign_id = ? ORDER BY id LIMIT 1').get(campaignId) as { snapshot_json: string }).snapshot_json)
+      .tables.combatant as Array<{ name: string; x: number; y: number }>
+  )
+    .map((c) => ({ name: c.name, x: c.x, y: c.y }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 
 const count = (table: string): number => (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
 
@@ -404,7 +434,7 @@ describe('play it again', () => {
     const skirmishId = first.body.skirmish.id as number;
     const oldEncounter = activeEncounter(db, oldCampaign)!;
     const oldMap = oldEncounter.map_json;
-    const oldPositions = positions(oldCampaign);
+    const oldPositions = startPositions(oldCampaign);
 
     const running = await call('POST', `/api/skirmishes/${skirmishId}/rematch`, { seed: 'same' });
     expect(running.status).toBe(409);
@@ -413,16 +443,16 @@ describe('play it again', () => {
     expect((await call('POST', `/api/skirmishes/${skirmishId}/abandon`)).status).toBe(200);
     const oldPrint = fingerprint(oldCampaign);
 
-    const same = await call('POST', `/api/skirmishes/${skirmishId}/rematch`, { seed: 'same' });
+    const same = await quietly(() => call('POST', `/api/skirmishes/${skirmishId}/rematch`, { seed: 'same' }));
     expect(same.status, same.text).toBe(201);
     const sameCampaign = same.body.campaign_id as number;
     expect(sameCampaign).not.toBe(oldCampaign);
     const sameEncounter = activeEncounter(db, sameCampaign)!;
     expect(sameEncounter.seed).toBe(oldEncounter.seed);
     expect(sameEncounter.map_json).toBe(oldMap);
-    expect(positions(sameCampaign)).toEqual(oldPositions);
+    expect(startPositions(sameCampaign)).toEqual(oldPositions);
 
-    const fresh = await call('POST', `/api/skirmishes/${skirmishId}/rematch`, { seed: 'new' });
+    const fresh = await quietly(() => call('POST', `/api/skirmishes/${skirmishId}/rematch`, { seed: 'new' }));
     expect(fresh.status, fresh.text).toBe(201);
     const freshEncounter = activeEncounter(db, fresh.body.campaign_id as number)!;
     expect(freshEncounter.seed).not.toBe(oldEncounter.seed);
@@ -456,5 +486,279 @@ describe('a story campaign is untouched', () => {
     const list = await call('GET', '/api/skirmishes');
     expect(list.body.skirmishes.map((s: { id: number }) => s.id)).not.toContain(skirmishId);
     expect(list.body.skirmishes.some((s: { campaign_id: number }) => s.campaign_id === story)).toBe(false);
+  });
+});
+
+/** Waits until the fight's drive has finished and its lock is free again. */
+async function settled(campaignId: number): Promise<void> {
+  await sweepDone(campaignId);
+  await withCombatLock(campaignId, () => undefined);
+}
+
+const act = (campaignId: number, body: unknown): Promise<Reply> => call('POST', `/api/campaigns/${campaignId}/combat/act`, body);
+
+const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+async function until(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 300 && !check(); i += 1) await wait(10);
+  expect(check()).toBe(true);
+}
+
+const logKinds = (encounterId: number, actorId: number): string[] =>
+  (db.prepare('SELECT kind FROM combat_log WHERE encounter_id = ? AND actor_id = ? ORDER BY id').all(encounterId, actorId) as Array<{ kind: string }>).map(
+    (r) => r.kind,
+  );
+
+describe('the fight plays from launch', () => {
+  it('answers before a foe who goes first has acted; the foe then plays and the player is up, for a launch and a rematch', async () => {
+    // Every die at its lowest: the rats' +2 beats Bram's +1 on equal d20s, so they go first, and every bite misses.
+    Math.random = () => 0;
+    let atAnswer: { active: string; foeLines: number } | null = null;
+    const made = await launchSkirmish(db, { scenario: 'tutorial' }, (launched) => {
+      const encounter = activeEncounter(db, launched.campaign_id)!;
+      const all = listCombatants(db, encounter.id);
+      atAnswer = {
+        active: all[encounter.turn_index]!.name,
+        foeLines: all.filter((c) => c.team === 'enemy').reduce((n, c) => n + logKinds(encounter.id, c.id).filter((k) => ['move', 'attack', 'turn_end'].includes(k)).length, 0),
+      };
+    });
+    expect(atAnswer).toEqual({ active: 'Giant Rat 1', foeLines: 0 });
+    await settled(made.campaign_id);
+    const encounter = activeEncounter(db, made.campaign_id)!;
+    const all = listCombatants(db, encounter.id);
+    expect(all[encounter.turn_index]!.name).toBe('Bram');
+    expect(logKinds(encounter.id, all.find((c) => c.name === 'Giant Rat 1')!.id)).toContain('turn_end');
+
+    // Over the route, launch and rematch alike: the reply comes back and the rats' turns follow it.
+    for (const send of [
+      () => call('POST', '/api/skirmishes', { scenario: 'tutorial' }),
+      async () => {
+        const first = await call('POST', '/api/skirmishes', { scenario: 'tutorial' });
+        await settled(first.body.campaign_id);
+        await call('POST', `/api/skirmishes/${first.body.skirmish.id}/abandon`);
+        return call('POST', `/api/skirmishes/${first.body.skirmish.id}/rematch`, { seed: 'same' });
+      },
+    ]) {
+      const reply = await send();
+      expect(reply.status, reply.text).toBe(201);
+      const campaignId = reply.body.campaign_id as number;
+      await settled(campaignId);
+      const fight = activeEncounter(db, campaignId)!;
+      const members = listCombatants(db, fight.id);
+      expect(members[fight.turn_index]!.name).toBe('Bram');
+      expect(fight.round).toBe(1);
+      expect(logKinds(fight.id, members.find((c) => c.name === 'Giant Rat 2')!.id)).toContain('turn_end');
+    }
+  });
+
+  it('answers at once when a foe\'s turn leaves a roll card waiting on the player, and the fight waits on the card', async () => {
+    // Every die high: the lion goes first, reaches Bram and drops him, so his turn opens on a death save he clicks.
+    Math.random = () => NAT_20;
+    for (const rematch of [false, true]) {
+      let reply: Reply;
+      if (rematch) {
+        const first = await call('POST', '/api/skirmishes', { scenario: 'tutorial', foes: [{ creature: 'Lion', count: 1 }] });
+        await until(() => openPendingRolls(db, first.body.campaign_id).length > 0);
+        for (const roll of openPendingRolls(db, first.body.campaign_id)) resolvePendingRoll(db, roll.id);
+        await settled(first.body.campaign_id);
+        if (activeEncounter(db, first.body.campaign_id)) await call('POST', `/api/skirmishes/${first.body.skirmish.id}/abandon`);
+        reply = await call('POST', `/api/skirmishes/${first.body.skirmish.id}/rematch`, { seed: 'same' });
+      } else {
+        reply = await call('POST', '/api/skirmishes', { scenario: 'tutorial', foes: [{ creature: 'Lion', count: 1 }] });
+      }
+      expect(reply.status, reply.text).toBe(201);
+      const campaignId = reply.body.campaign_id as number;
+      await until(() => openPendingRolls(db, campaignId).length > 0);
+      expect(openPendingRolls(db, campaignId)[0]!.purpose).toMatch(/Death saving throw/);
+      let done = false;
+      void sweepDone(campaignId).then(() => (done = true));
+      await wait(30);
+      expect(done).toBe(false);
+      for (const roll of openPendingRolls(db, campaignId)) resolvePendingRoll(db, roll.id);
+      await settled(campaignId);
+      expect(done).toBe(true);
+    }
+  });
+});
+
+describe('rewind', () => {
+  it('rewinds across a fight begun after the save point that has an undo history, leaving no row pointing at it', async () => {
+    const story = storyCampaign();
+    updateSettings(db, story, { player_rolls: 'none' });
+    captureCheckpoint(db, story, null);
+    const { startEncounter } = await import('../src/combat/engine.js');
+    await startEncounter(db, { campaign_id: story, terrain: 'road', size: 'small', enemies: [{ creature: 'Goblin Warrior', count: 1 }] });
+    const encounter = activeEncounter(db, story)!;
+    const all = listCombatants(db, encounter.id);
+    const pc = all.find((c) => c.kind === 'pc')!;
+    const goblin = all.find((c) => c.team === 'enemy')!;
+    db.prepare('UPDATE combatant SET x = 3, y = 5 WHERE id = ?').run(pc.id);
+    db.prepare('UPDATE combatant SET x = 4, y = 5 WHERE id = ?').run(goblin.id);
+    turnTo(encounter.id, pc.id);
+    await attack(db, { campaign_id: story, attacker_id: pc.id, target_id: goblin.id, action_name: 'Longsword' }).catch(() =>
+      attack(db, { campaign_id: story, attacker_id: pc.id, target_id: goblin.id, action_name: 'Unarmed Strike' }),
+    );
+    createPendingReaction(db, encounter, {
+      kind: 'opportunity_attack',
+      reactor: pc,
+      trigger_id: goblin.id,
+      trigger: `${goblin.name} is leaving ${pc.name}'s reach.`,
+      options: [],
+      pass: { id: 'pass', label: 'Let it go', does: 'nothing is spent' },
+    });
+    const rows = (table: string): number => (db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE encounter_id = ?`).get(encounter.id) as { n: number }).n;
+    expect(rows('combat_undo')).toBeGreaterThan(0);
+    expect(rows('roll')).toBeGreaterThan(0);
+
+    const rewound = await call('POST', `/api/campaigns/${story}/rewind`, {});
+    expect(rewound.status, rewound.text).toBe(200);
+    expect(rewound.body.label).toBeNull();
+    expect(activeEncounter(db, story)).toBeNull();
+    for (const table of ['combat_undo', 'pending_reaction', 'roll', 'combatant', 'combat_log', 'effect']) expect(rows(table), table).toBe(0);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  });
+
+  it('puts a skirmish back at its first moment after two rounds, an undo history, an answered roll and an open card, and it plays on', async () => {
+    // Zombies are slow to act (−2) and every die is at its lowest, so Bram goes first and nothing lands.
+    Math.random = () => 0;
+    const reply = await launch({ scenario: 'tutorial', foes: [{ creature: 'Zombie', count: 2 }] });
+    expect(reply.status, reply.text).toBe(201);
+    const campaignId = reply.body.campaign_id as number;
+    const start = activeEncounter(db, campaignId)!;
+    const order = () => listCombatants(db, activeEncounter(db, campaignId)!.id).map((c) => ({ id: c.id, name: c.name, initiative: c.initiative, order: c.initiative_order }));
+    const hp = () => listCombatants(db, activeEncounter(db, campaignId)!.id).map((c) => ({ name: c.name, hp: c.hp_current, temp: c.temp_hp }));
+    const bramHp = () => db.prepare("SELECT hp_current, temp_hp FROM character WHERE campaign_id = ? AND name = 'Bram'").get(campaignId);
+    const first = { encounter: start, positions: positions(campaignId), order: order(), hp: hp(), bram: bramHp() };
+    expect(first.order[0]!.name).toBe('Bram');
+    const marks = JSON.parse((db.prepare('SELECT snapshot_json FROM checkpoint WHERE campaign_id = ?').get(campaignId) as { snapshot_json: string }).snapshot_json);
+    expect(marks.label).toBe(FIGHT_START);
+    const bram = listCombatants(db, start.id).find((c) => c.name === 'Bram')!;
+
+    // Two rounds: Bram ends his turn and the zombies play theirs.
+    for (let round = 0; round < 2; round += 1) {
+      expect((await act(campaignId, { kind: 'end_turn', actor_id: bram.id })).status).toBe(200);
+      await settled(campaignId);
+    }
+    expect(activeEncounter(db, campaignId)!.round).toBe(3);
+
+    // Bram walks up to a zombie and swings; the swing waits on his click, and a rewind meanwhile is refused as busy.
+    const zombie = listCombatants(db, start.id).find((c) => c.team === 'enemy')!;
+    let moved = false;
+    for (const [dx, dy] of [[-1, 0], [0, -1], [0, 1], [-1, -1], [-1, 1], [1, 0]] as const) {
+      const step = await act(campaignId, { kind: 'move', actor_id: bram.id, to: { x: zombie.x + dx, y: zombie.y + dy } });
+      if (step.status === 200 && step.body.move.reached_target) {
+        moved = true;
+        break;
+      }
+    }
+    expect(moved).toBe(true);
+    const swing = act(campaignId, { kind: 'attack', actor_id: bram.id, target_id: zombie.id, action_name: 'Greatsword' });
+    await until(() => openPendingRolls(db, campaignId).length > 0);
+    const busy = await call('POST', `/api/campaigns/${campaignId}/rewind`, {});
+    expect(busy.status).toBe(409);
+    expect(busy.body.error).toMatch(/still being resolved/);
+    const swung: { reply?: Reply } = {};
+    void swing.then((r) => (swung.reply = r));
+    while (!swung.reply) {
+      for (const roll of openPendingRolls(db, campaignId)) resolvePendingRoll(db, roll.id);
+      await wait(10);
+    }
+    expect(swung.reply.status, swung.reply.text).toBe(200);
+    await settled(campaignId);
+    const encounter = activeEncounter(db, campaignId)!;
+    createPendingReaction(db, encounter, {
+      kind: 'opportunity_attack',
+      reactor: listCombatants(db, encounter.id).find((c) => c.id === bram.id)!,
+      trigger_id: zombie.id,
+      trigger: `${zombie.name} is leaving Bram's reach.`,
+      options: [],
+      pass: { id: 'pass', label: 'Let it go', does: 'nothing is spent' },
+    });
+    const later = (table: 'roll' | 'pending_reaction') =>
+      (db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE encounter_id = ? AND id > ?`).get(start.id, marks.marks[table]) as { n: number }).n;
+    expect((db.prepare('SELECT COUNT(*) AS n FROM combat_undo WHERE encounter_id = ?').get(start.id) as { n: number }).n).toBeGreaterThan(0);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM pending_roll WHERE campaign_id = ? AND source = 'player'").get(campaignId)).toEqual({ n: 1 });
+    expect(later('roll')).toBeGreaterThan(0);
+    expect(openPendingReactions(db, campaignId)).toHaveLength(1);
+
+    const rewound = await call('POST', `/api/campaigns/${campaignId}/rewind`, {});
+    expect(rewound.status, rewound.text).toBe(200);
+    expect(rewound.body.label).toBe(FIGHT_START);
+    await settled(campaignId);
+    const back = activeEncounter(db, campaignId)!;
+    expect(back).toMatchObject({ id: start.id, map_json: start.map_json, round: 1, turn_index: start.turn_index, driver: 'window', auto_party: 0 });
+    expect(positions(campaignId)).toEqual(first.positions);
+    expect(order()).toEqual(first.order);
+    expect(hp()).toEqual(first.hp);
+    expect(bramHp()).toEqual(first.bram);
+    expect((db.prepare('SELECT COUNT(*) AS n FROM combat_undo WHERE encounter_id = ?').get(start.id) as { n: number }).n).toBe(0);
+    expect(later('roll')).toBe(0);
+    expect(later('pending_reaction')).toBe(0);
+    expect(openPendingReactions(db, campaignId)).toEqual([]);
+    expect(openPendingRolls(db, campaignId)).toEqual([]);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+
+    // It plays on: Bram ends his turn, the zombies play theirs, and he is up again in round 2.
+    expect((await act(campaignId, { kind: 'end_turn', actor_id: bram.id })).status).toBe(200);
+    await settled(campaignId);
+    const after = activeEncounter(db, campaignId)!;
+    expect(after.round).toBe(2);
+    expect(listCombatants(db, after.id)[after.turn_index]!.name).toBe('Bram');
+  });
+
+  it('plays the foes\' turns again after a rewind to a fight they open', async () => {
+    Math.random = () => 0;
+    const reply = await launch({ scenario: 'tutorial' });
+    const campaignId = reply.body.campaign_id as number;
+    const start = startPositions(campaignId);
+    const bram = listCombatants(db, activeEncounter(db, campaignId)!.id).find((c) => c.name === 'Bram')!;
+    expect((await act(campaignId, { kind: 'end_turn', actor_id: bram.id })).status).toBe(200);
+    await settled(campaignId);
+    const rewound = await call('POST', `/api/campaigns/${campaignId}/rewind`, {});
+    expect(rewound.status, rewound.text).toBe(200);
+    await settled(campaignId);
+    const encounter = activeEncounter(db, campaignId)!;
+    expect(encounter.round).toBe(1);
+    expect(listCombatants(db, encounter.id)[encounter.turn_index]!.name).toBe('Bram');
+    expect(startPositions(campaignId)).toEqual(start);
+    // The rats' first turns were played afresh after the rewind: their turn lines follow the rewind's own event.
+    const rat = listCombatants(db, encounter.id).find((c) => c.name === 'Giant Rat 1')!;
+    expect(logKinds(encounter.id, rat.id).filter((k) => k === 'turn_end')).toHaveLength(1);
+  });
+});
+
+describe('skirmishes stay off the story shelf', () => {
+  it('lists story campaigns, deleted or not, on the shelf and in the chat, and skirmish saves only among the skirmishes', async () => {
+    const story = storyCampaign();
+    const gone = storyCampaign();
+    db.prepare("UPDATE campaign SET deleted_at = '2026-12-01T00:00:00.000Z' WHERE id = ?").run(gone);
+    const kept = await launch({ scenario: 'tutorial' });
+    const dropped = await launch({ scenario: 'ambush' });
+    db.prepare("UPDATE campaign SET deleted_at = '2026-12-01T00:00:00.000Z' WHERE id = ?").run(dropped.body.campaign_id);
+    const saves = [kept.body.campaign_id, dropped.body.campaign_id];
+
+    const shelf = (await call('GET', '/api/campaigns')).body.map((c: { id: number }) => c.id);
+    expect(shelf).toContain(story);
+    expect(shelf).not.toContain(gone);
+    const all = (await call('GET', '/api/campaigns?include_deleted=1')).body.map((c: { id: number }) => c.id);
+    expect(all).toEqual(expect.arrayContaining([story, gone]));
+    for (const id of saves) {
+      expect(shelf).not.toContain(id);
+      expect(all).not.toContain(id);
+    }
+
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test', version: '0.0.0' });
+    await Promise.all([createGameServer(db).connect(serverTransport), client.connect(clientTransport)]);
+    const listed = replyData<{ campaigns: Array<{ id: number }> }>(await client.callTool({ name: 'load_campaign', arguments: {} }));
+    expect(listed.campaigns.map((c) => c.id)).toContain(story);
+    for (const id of saves) expect(listed.campaigns.map((c) => c.id)).not.toContain(id);
+    // A save is still opened by its own id.
+    const opened = await client.callTool({ name: 'load_campaign', arguments: { campaign_id: kept.body.campaign_id } });
+    expect(opened.isError).toBeFalsy();
+    await client.close();
+
+    expect((await call('GET', '/api/skirmishes')).body.skirmishes.map((s: { campaign_id: number }) => s.campaign_id)).toContain(kept.body.campaign_id);
+    expect((await call('GET', `/api/campaigns/${kept.body.campaign_id}/settings`)).status).toBe(200);
   });
 });

@@ -97,7 +97,7 @@ const member = (name: string, cls: string, level: number, pc = false, species = 
 });
 
 /** A party in words: "Bram, a level 3 Fighter (you), and Sister Elowen, a level 3 Cleric". */
-function describeParty(members: SkirmishMember[]): string {
+export function describeParty(members: SkirmishMember[]): string {
   const parts = members.map((m) => `${m.name}, a level ${m.level} ${m.class}${m.pc ? ' (you)' : ''}`);
   return parts.length > 1 ? `${parts.slice(0, -1).join('; ')}; and ${parts.at(-1)}` : parts[0]!;
 }

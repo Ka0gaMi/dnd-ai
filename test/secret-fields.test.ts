@@ -139,7 +139,23 @@ const CALLS: Record<string, (w: World) => Call[]> = {
   '/api/campaigns/:id/reactions': (w) => [{ url: `/api/campaigns/${w.campaignId}/reactions` }],
   '/api/skirmishes': () => [{ url: '/api/skirmishes' }],
   '/api/skirmishes/bestiary': () => [{ url: '/api/skirmishes/bestiary' }, { url: '/api/skirmishes/bestiary?q=goblin' }],
+  '/api/skirmishes/characters': () => [{ url: '/api/skirmishes/characters' }],
 };
+
+/** A launch plays the foes' first turns after it answers; they finish, any roll card answered at once, before the fight is used. */
+async function skirmishSettled(campaignId: number): Promise<void> {
+  const { sweepDone } = await import('../src/combat/act.js');
+  const { resolvePendingRollsImmediately } = await import('./helpers.js');
+  const stopClicking = resolvePendingRollsImmediately(db);
+  try {
+    await sweepDone(campaignId);
+    // The lock comes free a few ticks after the drive settles; queueing behind it waits for that.
+    const { withCombatLock } = await import('../src/combat/mutex.js');
+    await withCombatLock(campaignId, () => undefined);
+  } finally {
+    stopClicking();
+  }
+}
 
 /** Hands the planted fight to the window on the player character's turn, so the window's own routes answer for a real turn. */
 async function handToWindow(w: World): Promise<void> {
@@ -272,11 +288,13 @@ const MUTATIONS: Record<string, (w: Worlds) => Mutation[] | Promise<Mutation[]>>
   'POST /api/skirmishes/:id/abandon': async () => {
     const { launchSkirmish } = await import('../src/skirmish/launch.js');
     const made = await launchSkirmish(db, { scenario: 'tutorial' });
+    await skirmishSettled(made.campaign_id);
     return [{ url: `/api/skirmishes/${made.skirmish_id}/abandon` }];
   },
   'POST /api/skirmishes/:id/rematch': async () => {
     const { abandon, launchSkirmish } = await import('../src/skirmish/launch.js');
     const made = await launchSkirmish(db, { scenario: 'tutorial' });
+    await skirmishSettled(made.campaign_id);
     await abandon(db, made.skirmish_id);
     return [{ url: `/api/skirmishes/${made.skirmish_id}/rematch`, body: { seed: 'new' }, ok: [201] }];
   },

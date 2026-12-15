@@ -2,6 +2,7 @@
 import type { EncounterRow } from '../combat/state.js';
 import { campaignListItem } from '../core/campaign.js';
 import type { Db } from '../db/connection.js';
+import { copiedPartySummary } from './copy-character.js';
 import { difficultyOf, FOE_LIMITS, SkirmishRefusal, type DifficultyWord } from './foes.js';
 import type { SkirmishRecipe } from './launch.js';
 import { fightRecord, type FightRecord } from './record.js';
@@ -64,7 +65,7 @@ export function skirmishItem(db: Db, row: SkirmishRow): SkirmishItem {
     title: scenario.title,
     created_at: row.created_at,
     seed: row.recipe.seed,
-    party: scenario.party_summary(row.recipe.options),
+    party: row.recipe.party_from ? copiedPartySummary(db, row.campaign_id) : scenario.party_summary(row.recipe.options),
     foes: row.recipe.custom_foes ? describeFoes(row.recipe.foes) : scenario.foes_summary,
     custom_foes: row.recipe.custom_foes,
     state: encounter?.status === 'active' ? 'running' : 'ended',
