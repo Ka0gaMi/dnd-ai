@@ -31,6 +31,7 @@ import {
 import { revertWildShape } from './spells.js';
 import { type PreRoll, partyHp, finish, sheetOf, immuneTo } from './engine-core.js';
 import { rollDamage } from './damage-math.js';
+import { noteRoll } from './roll-record.js';
 import { rollSave } from './d20.js';
 import {
   characterOf,
@@ -362,6 +363,9 @@ export async function tickEffects(
 
     if (effect.damage_expr) {
       const rolled = rollDamage(effect.damage_expr, false);
+      // The effect's damage is its source's roll, made where the party may or may not see that source.
+      const source = listCombatants(db, encounter.id).find((c) => c.id === effect.source_id) ?? null;
+      noteRoll(db, encounter, source, 'damage', effect.name, rolled);
       const result = damageCombatant(db, encounter, target, {
         amount: rolled.total,
         type: effect.damage_type,

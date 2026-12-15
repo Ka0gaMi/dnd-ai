@@ -22,6 +22,7 @@ import {
   type RestRollSource,
 } from './character.js';
 import { maskItemKeys, type RollBoost } from '../combat/homebrew.js';
+import { fightColumns, type FightColumns, type FightRollType } from '../combat/roll-record.js';
 import {
   applyRollOverride,
   expressionDice,
@@ -903,6 +904,24 @@ export function recordPassiveCheck(
   return { event_id: event.id, purpose, total: input.total, dc, outcome };
 }
 
+/** The kind of roll each combat step is, for the roll row. */
+const STEP_TYPE: Record<RollStep, FightRollType> = {
+  attack: 'attack',
+  damage: 'damage',
+  save: 'save',
+  check: 'check',
+  initiative: 'initiative',
+  death_save: 'death_save',
+};
+
+/** The fight columns of a clicked die: which fight, step and combatant its card was pushed for. */
+function fightOfPending(db: Db, pendingRollId: number | undefined, hidden: boolean): FightColumns | null {
+  if (pendingRollId === undefined) return null;
+  const context = parseContext(getPendingRoll(db, pendingRollId)?.context_json ?? null);
+  if (typeof context?.encounter_id !== 'number' || !context.step) return null;
+  return fightColumns(db, context.encounter_id, context.actor_id ?? null, STEP_TYPE[context.step] ?? 'other', hidden);
+}
+
 /**
  * One roll row plus its event, answering with the whole roll. The luck dial and the cheat flag stay in the
  * database; the row and the event are the player's dice log, so an unidentified item's +N reads "+?" in both.
@@ -924,6 +943,7 @@ function recordRoll(
   const stored = maskedRoll({ ...detail, purpose }, hidden);
   // The event is the player's dice log too, so it names the DC, after the purpose or in it, only when the table shows it.
   const told = forPlayer(db, campaignId, { dc: detail.dc, purpose: logged.purpose });
+  const fight = fightOfPending(db, extra.pending_roll_id, Boolean(extra.hidden));
   const id = db.transaction(() => {
     const event = logEvent(db, {
       campaign_id: campaign.id,
@@ -946,7 +966,8 @@ function recordRoll(
     return Number(
       db
         .prepare(
-          'INSERT INTO roll (campaign_id, event_id, expr, results_json, total, purpose, dc, outcome, luck_bias_applied, overridden, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          `INSERT INTO roll (campaign_id, event_id, expr, results_json, total, purpose, dc, outcome, luck_bias_applied, overridden, ts,
+             encounter_id, combatant_id, roller, team, roll_type, hidden, call_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           campaign.id,
@@ -960,6 +981,13 @@ function recordRoll(
           luckBias,
           extra.overridden ? 1 : 0,
           event.ts,
+          fight?.encounter_id ?? null,
+          fight?.combatant_id ?? null,
+          fight?.roller ?? null,
+          fight?.team ?? null,
+          fight?.roll_type ?? detail.roll_type,
+          extra.hidden ? 1 : 0,
+          fight?.call_id ?? null,
         ).lastInsertRowid,
     );
   })();

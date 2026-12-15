@@ -3,6 +3,7 @@ import { maskItemKeys } from '../combat/homebrew.js';
 import { playerKeySalt, scrubPurpose } from '../combat/log-view.js';
 import { wornWildShape } from '../combat/spells.js';
 import { getBattleState, type BattleState } from '../combat/state.js';
+import type { FightColumns } from '../combat/roll-record.js';
 import { bus } from './bus.js';
 import { factContradiction } from './canon-guards.js';
 import {
@@ -1370,6 +1371,8 @@ export function rollAndRecord(
     luck_bias?: number;
     /** Logged as a DM-only secret_roll: off the bus and out of the player's dice route. */
     hidden?: boolean;
+    /** The fight, combatant and kind of roll, when the combat engine rolls it through here. */
+    fight?: FightColumns;
   },
 ): RollRecord {
   const detail = rollDice(input.expr, {
@@ -1407,7 +1410,8 @@ export function rollAndRecord(
     return Number(
       db
         .prepare(
-          'INSERT INTO roll (campaign_id, event_id, expr, results_json, total, purpose, dc, outcome, luck_bias_applied, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          `INSERT INTO roll (campaign_id, event_id, expr, results_json, total, purpose, dc, outcome, luck_bias_applied, ts,
+             encounter_id, combatant_id, roller, team, roll_type, hidden, call_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           campaign.id,
@@ -1420,6 +1424,13 @@ export function rollAndRecord(
           detail.outcome,
           input.luck_bias ?? campaign.luck_bias,
           event.ts,
+          input.fight?.encounter_id ?? null,
+          input.fight?.combatant_id ?? null,
+          input.fight?.roller ?? null,
+          input.fight?.team ?? null,
+          input.fight?.roll_type ?? detail.roll_type,
+          input.hidden || input.fight?.hidden ? 1 : 0,
+          input.fight?.call_id ?? null,
         ).lastInsertRowid,
     );
   })();

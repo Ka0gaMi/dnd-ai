@@ -201,20 +201,31 @@ describe('http transport', () => {
       dc: number | null;
       overridden: number;
       groups: unknown;
+      encounter_id: number | null;
+      roll_type: string | null;
     }>;
-    expect(body).toHaveLength(1);
-    expect(body[0]?.purpose).toBe('Stealth check');
+    // The fight started after the Stealth check rolled each side's initiative and tie-break die, newer than it.
+    expect(body).toHaveLength(5);
+    expect(body.slice(0, 4).map((roll) => [roll.encounter_id, roll.roll_type])).toEqual(
+      expect.arrayContaining([
+        [encounterId, 'initiative'],
+        [encounterId, 'other'],
+      ]),
+    );
+    const stealth = body[4];
+    expect(stealth?.purpose).toBe('Stealth check');
+    expect(stealth?.encounter_id).toBeNull();
     // The default dc_disclosure is hidden, so the window gets no DC until the table shows it.
-    expect(body[0]?.dc).toBeNull();
-    expect(body[0]?.overridden).toBe(0);
-    expect(Array.isArray(body[0]?.groups)).toBe(true);
+    expect(stealth?.dc).toBeNull();
+    expect(stealth?.overridden).toBe(0);
+    expect(Array.isArray(stealth?.groups)).toBe(true);
 
     updateSettings(db, campaignId, { dc_disclosure: 'shown' });
     try {
       const shown = (await (await fetch(`${base}/api/campaigns/${campaignId}/rolls?limit=10`)).json()) as Array<{
         dc: number | null;
       }>;
-      expect(shown[0]?.dc).toBe(12);
+      expect(shown[4]?.dc).toBe(12);
     } finally {
       updateSettings(db, campaignId, { dc_disclosure: 'hidden' });
     }

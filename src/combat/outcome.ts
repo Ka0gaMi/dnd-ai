@@ -20,6 +20,7 @@ import {
 } from './state.js';
 import { grantSurgedAction, spendFeatureCost } from './resources.js';
 import { rollHealing, rollDamage } from './damage-math.js';
+import { noteRoll } from './roll-record.js';
 import { mirrorCharacter, refreshVitals, healCombatant, dropCondition } from './hp.js';
 import { killEntry, attachEffect } from './effects.js';
 
@@ -129,13 +130,16 @@ export function applyOutcome(
     saveCombatant(db, on);
     who.movement_left = on.movement_left;
   }
-  const healed = outcome.heal_amount ?? (outcome.heal_expr ? rollHealing(outcome.heal_expr, sheet).total : 0);
+  const healRoll = outcome.heal_amount === undefined && outcome.heal_expr ? rollHealing(outcome.heal_expr, sheet) : null;
+  if (healRoll) noteRoll(db, encounter, on, 'healing', what, healRoll);
+  const healed = outcome.heal_amount ?? healRoll?.total ?? 0;
   if (healed > 0) {
     healCombatant(db, encounter, on, healed);
     on = getCombatant(db, encounter.id, on.id);
   }
   const tempRoll =
     outcome.temp_hp_amount === undefined && outcome.temp_hp_expr ? rollDamage(outcome.temp_hp_expr, false) : null;
+  if (tempRoll) noteRoll(db, encounter, on, 'healing', `${what} (temporary hit points)`, tempRoll);
   const temp = outcome.temp_hp_amount ?? tempRoll?.total ?? null;
   if (temp !== null && on.character_id) {
     setPcTempHp(db, {

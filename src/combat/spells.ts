@@ -40,6 +40,7 @@ import {
   type CombatLogEntry,
   type EncounterRow,
 } from './state.js';
+import { noteRoll } from './roll-record.js';
 import { requireResource } from './resources.js';
 import { statBlockFor, addToEncounter, rollOwnInitiative, reorderInitiative } from './encounter.js';
 
@@ -301,6 +302,7 @@ export function spendSlotFor(
   // Boon of Spell Recall: roll 1d4 on a level 1-4 slot, and on the slot's own level it is not expended.
   if (hasBoon(sheet, 'Boon of Spell Recall') && spell.slot_level <= 4) {
     const rolled = rollDice('1d4', { roll_type: 'other' });
+    noteRoll(db, encounter, caster, 'other', 'Boon of Spell Recall', rolled);
     if (rolled.total === spell.slot_level) {
       return logCombat(db, encounter, {
         actor_id: caster.id,

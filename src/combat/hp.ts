@@ -21,6 +21,7 @@ import {
 import { damageLinesOf, damageFactor, damageNote, rollDamage, type DamageResult } from './damage-math.js';
 import { finish } from './engine-core.js';
 import { underSnapshot } from './undo.js';
+import { noteRoll } from './roll-record.js';
 
 /** PCs and companions own a character row: their HP, conditions and death saves live there, not here. */
 export const characterOf = (combatant: Combatant): number | null =>
@@ -104,6 +105,7 @@ function resistanceCantrip(db: Db, encounter: EncounterRow, target: Combatant, a
     .get(encounter.id, target.id, turn.round, turn.turn_index);
   if (used) return 0;
   const rolled = rollDamage('1d4', false);
+  noteRoll(db, encounter, target, 'other', 'Resistance', rolled);
   const reduced = Math.min(amount, rolled.total);
   logCombat(db, encounter, {
     actor_id: effect.source_id,

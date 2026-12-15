@@ -16,6 +16,7 @@ import { canStand, sizeCode, type Point, type SizeCode } from './grid.js';
 import { generateBattleMap, type MapSize, type Terrain } from './map.js';
 import { combatSheet, type CombatSheet } from './sheet.js';
 import { underSnapshot } from './undo.js';
+import { noteRoll } from './roll-record.js';
 import {
   activeCombatant,
   encounterMap,
@@ -231,6 +232,7 @@ export async function rollOwnInitiative(
     { advantage, kind: 'check', luck_bias: pcLuck(db, encounter, combatant), reroll_ones: context.reroll_ones },
     pre,
   );
+  noteRoll(db, encounter, combatant, 'initiative', surprised ? 'Initiative (surprised)' : 'Initiative', roll);
   const output = pre ? pre.output : roll.output;
   return { total: roll.total, output: lucky ? `${output}; ${lucky}` : output };
 }
@@ -294,6 +296,7 @@ async function rollInitiative(
     // A wider die than the d20: on a tie the stable sort falls back to row id, and the party is
     // seated first, so a narrow die would hand the party every doubly-tied slot.
     const tiebreak = rollDice('1d100', { roll_type: 'other' });
+    noteRoll(db, encounter, c, 'other', 'Initiative tie-break', tiebreak);
     rolled.push({
       combatant: c,
       total: roll.total,

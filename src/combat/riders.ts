@@ -29,6 +29,7 @@ import {
 } from './state.js';
 import { partyHp, sheetOf, immuneTo, signed } from './engine-core.js';
 import { spendFeatureCost } from './resources.js';
+import { noteRoll } from './roll-record.js';
 import { criticalExpr, rollDamage } from './damage-math.js';
 import { askPlayer, rollSave } from './d20.js';
 import { mirrorCharacter, isDowned, damageCombatant, healCombatant } from './hp.js';
@@ -157,7 +158,9 @@ export async function rollRiderDamage(
       roll_type: 'damage',
       target_id: target.id,
     });
-    rolled.set(rider, rollDamage(rider.dice, critical, pre));
+    const rolledRider = rollDamage(rider.dice, critical, pre);
+    noteRoll(db, encounter, attacker, 'damage', rider.feature, { ...rolledRider, injected: pre !== undefined });
+    rolled.set(rider, rolledRider);
   }
   return rolled;
 }
@@ -392,6 +395,7 @@ export async function applyHitRiders(
     }
     if (rider.kind === 'damage') {
       const rolled = rolls.get(rider) ?? rollDamage(rider.dice, critical);
+      if (!rolls.has(rider)) noteRoll(db, encounter, attacker, 'damage', rider.feature, rolled);
       const boon = irresistibleOffense(sheet);
       const physical = ['bludgeoning', 'piercing', 'slashing'].includes((rider.damage_type ?? '').toLowerCase());
       // A deferring caller fires the drop-to-0 hooks once for the whole hit; otherwise this blow's own start counts.
@@ -476,6 +480,7 @@ export async function applyHitRiders(
           );
         } else {
           const rolled = rollDamage(rider.damage.expr, false);
+          noteRoll(db, encounter, attacker, 'damage', rider.feature, rolled);
           const hpBefore = deferAfterDamage ? null : target.hp_current;
           const result = damageCombatant(db, encounter, target, {
             amount: rolled.total,
@@ -600,6 +605,7 @@ export async function applyHitRiders(
       if (!attacker.character_id) continue;
       const spent = spendHitPointDie(db, { campaign_id: encounter.campaign_id, character_id: attacker.character_id });
       const rolled = rollDamage(`1${spent.die}`, false);
+      noteRoll(db, encounter, attacker, 'healing', `${rider.feature} (Hit Point Die)`, rolled);
       const con = sheetAbilityMod(sheet, 'con');
       const healed = Math.max(1, rolled.total + con);
       healCombatant(db, encounter, attacker, healed);
@@ -695,6 +701,7 @@ export function mitigateHit(
   let reduce = 0;
   if (deflects) {
     const rolled = rollDamage(`1d10+${sheetAbilityMod(sheet, 'dex') + sheet.level}`, false);
+    noteRoll(db, encounter, target, 'other', 'Deflect Attacks', rolled);
     reduce = rolled.total;
     log.push(
       logCombat(db, encounter, {
@@ -732,6 +739,7 @@ export function mitigateHit(
     log.push(spendFeatureCost(db, encounter, target, sheet, { resource: GIANT_ANCESTRY.resource, amount: 1 }, "Stone's Endurance"));
     const con = sheetAbilityMod(sheet, 'con');
     const rolled = rollDamage(`1d12${con < 0 ? con : `+${con}`}`, false);
+    noteRoll(db, encounter, target, 'other', "Stone's Endurance", rolled);
     const off = Math.max(0, rolled.total);
     reduce += off;
     log.push(
@@ -780,6 +788,7 @@ export async function stormsThunder(
   saveCombatant(db, holder);
   target.flags = holder.flags;
   const rolled = rollDamage('1d8', false);
+  noteRoll(db, encounter, holder, 'damage', "Storm's Thunder", rolled);
   const struckHpBefore = struck.hp_current;
   const result = damageCombatant(db, encounter, struck, {
     amount: rolled.total,
@@ -825,6 +834,7 @@ export function cuttingWords(
   );
   if (!bard) return null;
   const rolled = rollDamage(`1d${bard.flags.cutting_words_ready!.die}`, false);
+  noteRoll(db, encounter, bard, 'other', 'Cutting Words', rolled);
   const fresh = getCombatant(db, encounter.id, bard.id);
   fresh.flags = { ...fresh.flags, cutting_words_ready: undefined };
   saveCombatant(db, fresh);
