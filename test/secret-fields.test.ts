@@ -1013,6 +1013,18 @@ beforeAll(async () => {
       const replies: Array<{ ok: number[]; reply: Fetched }> = [];
       for (const call of await plan(worlds)) replies.push({ ok: call.ok ?? [200], reply: await send(method, call) });
       mutated.set(route, replies);
+      // A window action lets the foes play on after its reply; their events are read too, so they finish first.
+      if (route === 'POST /api/campaigns/:id/combat/act') {
+        const { sweepDone } = await import('../src/combat/act.js');
+        const { resolvePendingRollsImmediately } = await import('./helpers.js');
+        // Any roll card the sweep raises is answered at once, so it cannot stall the walk.
+        const stopClicking = resolvePendingRollsImmediately(db);
+        try {
+          await sweepDone(worlds.main.campaignId);
+        } finally {
+          stopClicking();
+        }
+      }
       // The fresh campaign is watched from the moment it exists, before a map is uploaded into it.
       if (route === 'POST /api/campaigns' && replies[0]!.reply.status === 201) {
         worlds.fresh = (replies[0]!.reply.json as { id: number }).id;
