@@ -128,6 +128,8 @@ const CALLS: Record<string, (w: World) => Call[]> = {
   '/api/campaigns/:id/region-map': (w) => [{ url: `/api/campaigns/${w.campaignId}/region-map` }],
   '/api/campaigns/:id/entities/:eid/buildings': (w) =>
     w.entityIds.map((eid) => ({ url: `/api/campaigns/${w.campaignId}/entities/${eid}/buildings` })),
+  '/api/skirmishes': () => [{ url: '/api/skirmishes' }],
+  '/api/skirmishes/bestiary': () => [{ url: '/api/skirmishes/bestiary' }, { url: '/api/skirmishes/bestiary?q=goblin' }],
 };
 
 /** GET /api routes left uncalled, each with the reason. A route in neither list fails the test. */
@@ -231,6 +233,20 @@ const MUTATIONS: Record<string, (w: Worlds) => Mutation[] | Promise<Mutation[]>>
     { url: `/api/campaigns/${main.campaignId}/region`, body: { mode: 'upload', realm: main.realm }, ok: [400] },
     { url: `/api/campaigns/${fresh}/region`, body: { mode: 'upload', realm: main.realm }, ok: [201] },
   ],
+  // Skirmishes are saves of their own; each reply carries a saved skirmish as the list shows one.
+  'POST /api/skirmishes/difficulty': () => [{ url: '/api/skirmishes/difficulty', body: { scenario: 'ambush' } }],
+  'POST /api/skirmishes': () => [{ url: '/api/skirmishes', body: { scenario: 'tutorial' }, ok: [201] }],
+  'POST /api/skirmishes/:id/abandon': async () => {
+    const { launchSkirmish } = await import('../src/skirmish/launch.js');
+    const made = await launchSkirmish(db, { scenario: 'tutorial' });
+    return [{ url: `/api/skirmishes/${made.skirmish_id}/abandon` }];
+  },
+  'POST /api/skirmishes/:id/rematch': async () => {
+    const { abandon, launchSkirmish } = await import('../src/skirmish/launch.js');
+    const made = await launchSkirmish(db, { scenario: 'tutorial' });
+    await abandon(db, made.skirmish_id);
+    return [{ url: `/api/skirmishes/${made.skirmish_id}/rematch`, body: { seed: 'new' }, ok: [201] }];
+  },
   // The fight is ended first: a rewind across a live fight with an undo history fails on combat_undo's foreign key.
   'POST /api/campaigns/:id/rewind': async ({ spare }) => {
     const { endEncounter } = await import('../src/combat/engine.js');
