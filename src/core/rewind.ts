@@ -1,5 +1,6 @@
 import type { Db } from '../db/connection.js';
 import { campaignSnapshot, getCampaign, logEvent, type Briefing } from './campaign.js';
+import { letOpenReactionsGo } from '../combat/reactions.js';
 import { cancelPendingRolls } from './rolls.js';
 
 type Row = Record<string, unknown>;
@@ -62,6 +63,10 @@ export interface CheckpointSnapshot {
   tables: Record<string, Row[]>;
   /** Where the story stood; absent in checkpoints written before scenes were captured. */
   campaign?: { current_session_id: number | null; current_scene_id: number | null };
+  /** What the player reads the save point as, such as "The start of the fight"; absent on a scene's own checkpoint. */
+  label?: string;
+  /** The newest roll and reaction-card ids then, so a rewind drops the fight's later rows; absent in older checkpoints. */
+  marks?: FightMarks;
   /** Each realm's excommunication; absent in checkpoints written before faiths. */
   world_realm_excommunication?: Array<{ id: number; excommunicated_until: number | null }>;
   /** The world tables' AUTOINCREMENT high-water marks; absent in older checkpoints. */
@@ -70,6 +75,11 @@ export interface CheckpointSnapshot {
   world_counties?: { holders: CountyHolder[]; claims: Row[] };
   /** Each realm's liege link and each duchy's seat; absent in checkpoints written before they could change. */
   world_hierarchy?: { realms: RealmLiege[]; duchies: DuchySeat[] };
+}
+
+interface FightMarks {
+  roll: number;
+  pending_reaction: number;
 }
 
 interface CountyHolder {
@@ -103,7 +113,7 @@ const nowIso = (): string => new Date().toISOString();
  * Everything a rewind puts back: the sessions and scenes, the party, the quests, the canon, the
  * glossary and any live fight.
  */
-export function captureCheckpoint(db: Db, campaignId: number, sceneId: number | null): number {
+export function captureCheckpoint(db: Db, campaignId: number, sceneId: number | null, label?: string): number {
   const campaign = getCampaign(db, campaignId);
   const encounters = db
     .prepare("SELECT * FROM encounter WHERE campaign_id = ? AND status = 'active'")
@@ -114,6 +124,8 @@ export function captureCheckpoint(db: Db, campaignId: number, sceneId: number | 
       id: number | null;
     }).id ?? 0,
     campaign: { current_session_id: campaign.current_session_id, current_scene_id: campaign.current_scene_id },
+    ...(label ? { label } : {}),
+    marks: { roll: newestId(db, 'roll'), pending_reaction: newestId(db, 'pending_reaction') },
     tables: {
       session: db.prepare('SELECT * FROM session WHERE campaign_id = ?').all(campaignId) as Row[],
       scene: db.prepare('SELECT * FROM scene WHERE campaign_id = ?').all(campaignId) as Row[],
@@ -208,6 +220,8 @@ export function latestCheckpoint(db: Db, campaignId: number): CheckpointRow | un
 export interface RewindResult {
   checkpoint_id: number;
   checkpoint_at: string;
+  /** The save point's own name, when it has one. */
+  label: string | null;
   scene_id: number | null;
   reverted_events: number;
   cancelled_rolls: number;
@@ -240,13 +254,14 @@ export function rewindToCheckpoint(
   if (!checkpoint) throw new RewindError(`Campaign ${campaignId} has no checkpoint to rewind to.`, 404);
   const snapshot = decodeSnapshot(checkpoint.snapshot_json);
 
+  let cleared: number[] = [];
   const reverted = db.transaction(() => {
     // Rows come back parent-first but are deleted child-first; deferring lets both orders be legal.
     db.pragma('defer_foreign_keys = ON');
     // A checkpoint that predates faiths has no links to restore, so the links now held are kept.
     const preFaithWorld = snapshot.tables.world_state !== undefined && snapshot.tables.world_faith === undefined;
     const preservedLinks = preFaithWorld ? factionFaithLinks(db, campaignId) : [];
-    clearCombat(db, campaignId, snapshot.tables.encounter ?? []);
+    cleared = clearCombat(db, campaignId, snapshot.tables.encounter ?? [], snapshot.marks);
     db.prepare('DELETE FROM quest_step WHERE quest_id IN (SELECT id FROM quest WHERE campaign_id = ?)').run(campaignId);
     db.prepare('DELETE FROM quest WHERE campaign_id = ?').run(campaignId);
     db.prepare('DELETE FROM canon_fact WHERE campaign_id = ?').run(campaignId);
@@ -296,6 +311,8 @@ export function rewindToCheckpoint(
   })();
 
   const cancelled = cancelPendingRolls(db, campaignId);
+  // A card the restored fight still holds open has nothing waiting on it any more, so it is let go.
+  for (const encounterId of cleared) letOpenReactionsGo(db, campaignId, encounterId);
   logEvent(db, {
     campaign_id: campaignId,
     kind: 'rewind',
@@ -306,6 +323,7 @@ export function rewindToCheckpoint(
   return {
     checkpoint_id: checkpoint.id,
     checkpoint_at: checkpoint.created_at,
+    label: snapshot.label ?? null,
     scene_id: checkpoint.scene_id,
     reverted_events: reverted,
     cancelled_rolls: cancelled,
@@ -349,20 +367,36 @@ function childRows(db: Db, table: string, encounterIds: number[]): Row[] {
   return db.prepare(`SELECT * FROM ${table} WHERE encounter_id IN (${encounterIds.join(',')})`).all() as Row[];
 }
 
-/** Only the fight that was running then and the one running now are touched; ended fights are history. */
-function clearCombat(db: Db, campaignId: number, snapshotEncounters: Row[]): void {
+/** The highest id a table has handed out so far, 0 when it is empty. */
+function newestId(db: Db, table: 'roll' | 'pending_reaction'): number {
+  return (db.prepare(`SELECT COALESCE(MAX(id), 0) AS id FROM ${table}`).get() as { id: number }).id;
+}
+
+/**
+ * Only the fight that was running then and the one running now are touched; ended fights are history.
+ * Their undo history, and the rolls and reaction cards made since the checkpoint, go with them; answers the ids cleared.
+ */
+function clearCombat(db: Db, campaignId: number, snapshotEncounters: Row[], marks: FightMarks | undefined): number[] {
   const active = (
     db.prepare("SELECT id FROM encounter WHERE campaign_id = ? AND status = 'active'").all(campaignId) as Array<{
       id: number;
     }>
   ).map((e) => e.id);
-  const ids = [...new Set([...active, ...snapshotEncounters.map((e) => Number(e.id))])];
-  if (!ids.length) return;
+  const restored = snapshotEncounters.map((e) => Number(e.id));
+  const ids = [...new Set([...active, ...restored])];
+  if (!ids.length) return [];
   const list = ids.join(',');
-  for (const table of ['effect', 'combat_log', 'combatant']) {
+  for (const table of ['effect', 'combat_log', 'combat_undo', 'combatant']) {
     db.prepare(`DELETE FROM ${table} WHERE encounter_id IN (${list})`).run();
   }
+  // An older checkpoint has no marks: a fight it restores keeps its rows, and one that is gone loses them all.
+  const gone = ids.filter((id) => !restored.includes(id)).join(',') || '-1';
+  const since = (table: 'roll' | 'pending_reaction'): string =>
+    marks ? `encounter_id IN (${list}) AND id > ${Number(marks[table])}` : `encounter_id IN (${gone})`;
+  db.prepare(`DELETE FROM pending_reaction WHERE ${since('pending_reaction')}`).run();
+  db.prepare(`DELETE FROM roll WHERE ${since('roll')}`).run();
   db.prepare(`DELETE FROM encounter WHERE id IN (${list})`).run();
+  return restored;
 }
 
 function insertRows(db: Db, table: string, rows: Row[]): void {
