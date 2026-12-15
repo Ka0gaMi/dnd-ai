@@ -138,6 +138,20 @@ function unknownWeaponBonus(attacker: Combatant, sheet: CombatSheet | null, acti
   return (shown[at]!.attack_bonus ?? 0) - (known?.attack_bonus ?? 0);
 }
 
+/** Heavy weapons need STR 13 in melee or DEX 13 at range, or they swing wild: the Disadvantage, or null. */
+export function heavyWeaponSource(
+  sheet: CombatSheet | null,
+  weapon: ReturnType<typeof weaponOfAction> | undefined,
+  action: StatBlockAction,
+  attacker: Pick<Combatant, 'name'>,
+): RollSource | null {
+  if (!sheet || !hasProperty(weapon, 'heavy')) return null;
+  const ability = action.kind === 'ranged_weapon_attack' ? 'dex' : 'str';
+  const score = sheet.abilities[ability]?.score ?? 10;
+  if (score >= 13) return null;
+  return { advantage: 'disadvantage', note: `${action.name} is heavy and ${attacker.name} has ${ability.toUpperCase()} ${score}` };
+}
+
 /** Refuses PC-only attack options on a monster or stat-block combatant that has no character sheet. */
 function refuseMonsterAttackOptions(
   attacker: Combatant,
@@ -376,14 +390,8 @@ async function runAttack(
     : radiant
       ? swung.map((p) => ({ ...p, type: 'radiant' }))
       : swung;
-  // Heavy weapons need STR 13 in melee or DEX 13 at range, or they swing wild.
-  if (sheet && hasProperty(weapon, 'heavy')) {
-    const ability = action.kind === 'ranged_weapon_attack' ? 'dex' : 'str';
-    const score = sheet.abilities[ability]?.score ?? 10;
-    if (score < 13) {
-      extra.push({ advantage: 'disadvantage', note: `${action.name} is heavy and ${attacker.name} has ${ability.toUpperCase()} ${score}` });
-    }
-  }
+  const heavy = heavyWeaponSource(sheet, weapon, action, attacker);
+  if (heavy) extra.push(heavy);
   if (action.kind === 'melee_weapon_attack') {
     const reach = action.reach_ft ?? 5;
     if (distance > reach) throw new Error(`${target.name} is ${distance} ft away, beyond the ${reach} ft reach of ${action.name}.`);

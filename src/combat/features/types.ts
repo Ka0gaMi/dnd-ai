@@ -360,6 +360,8 @@ export interface ReactionOffer {
   action: string;
   name: string;
   hint: string;
+  /** The combatant who may take it: the one hit, or a bard watching (Cutting Words). */
+  holder_id: number;
 }
 
 /** A save a feature's own action forces on the creatures it names, resolved by the engine. */
@@ -506,7 +508,7 @@ export interface FeatureHandler {
   againstMe?: (ask: DefenceAsk) => RollSource[];
   onHit?: (ask: HitAsk) => HitRider[];
   onMiss?: (ask: HitAsk) => HitRider[];
-  onDamageTaken?: (ask: DamageTakenAsk) => ReactionOffer | null;
+  onDamageTaken?: (ask: DamageTakenAsk) => Omit<ReactionOffer, 'holder_id'> | null;
   /** What applies to the holder after damage, alongside (never instead of) reaction offers. */
   onDamageTakenOutcome?: (ask: DamageTakenAsk) => FeatureOutcome | null;
   /** The lowest natural d20 that is a critical hit for this holder. */

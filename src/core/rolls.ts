@@ -249,7 +249,7 @@ function previewForPlayer<T extends RollDetail & { purpose?: string }>(db: Db, r
  * A pending roll as the player's window may read it, the DC gone from its purpose and any previewed dice
  * as well, and an unidentified item's +N shown as "+?". A boost off a magic item carries its counter key in an opaque form.
  */
-function pendingForPlayer(db: Db, raw: PendingRollRow): PendingRollRow {
+function pendingForPlayer(db: Db, raw: PendingRollRow): PendingRollRow & { timeout_s: number | null } {
   const salt = playerKeySalt(db, raw.campaign_id);
   const context = parseContext(raw.context_json);
   const hidden = context?.hidden_bonus ?? 0;
@@ -259,14 +259,23 @@ function pendingForPlayer(db: Db, raw: PendingRollRow): PendingRollRow {
     shownContext = hidden && rest.dice_notes ? { ...rest, dice_notes: rest.dice_notes.map((note) => maskFlat(note, hidden) ?? note) } : rest;
   }
   const preview = storedPreview(raw);
-  const row: PendingRollRow = {
+  const row: PendingRollRow & { timeout_s: number | null } = {
     ...raw,
+    timeout_s: waitsWithoutLimit(db, raw) ? null : getSettings(db, raw.campaign_id).roll_timeout_s,
     ...(shownContext ? { context_json: JSON.stringify(maskItemKeys(shownContext, salt)) } : {}),
     ...(hidden ? { expr: maskedExpr(raw.expr, hidden), purpose: maskFlat(raw.purpose, hidden) ?? raw.purpose } : {}),
     ...(preview ? { preview_json: JSON.stringify(previewForPlayer(db, raw, preview)) } : {}),
   };
   if (dcShown(db, row.campaign_id)) return row;
   return { ...row, purpose: scrubPurpose(row.purpose), dc: null };
+}
+
+/** A card raised in a fight the window runs waits for its answer: no chat host's call is there to time out. */
+function waitsWithoutLimit(db: Db, row: PendingRollRow): boolean {
+  const encounterId = parseContext(row.context_json)?.encounter_id;
+  if (typeof encounterId !== 'number') return false;
+  const fight = db.prepare('SELECT driver FROM encounter WHERE id = ?').get(encounterId) as { driver: string } | undefined;
+  return fight?.driver === 'window';
 }
 
 /** No character named means the player character; a named one is only the PC when their row says so. */
@@ -292,8 +301,8 @@ export function getPendingRoll(db: Db, id: number): PendingRollRow | undefined {
   return db.prepare('SELECT * FROM pending_roll WHERE id = ?').get(id) as PendingRollRow | undefined;
 }
 
-/** The rolls still waiting on the player, as their window may read them. */
-export function openPendingRolls(db: Db, campaignId: number): PendingRollRow[] {
+/** The rolls still waiting on the player, as their window may read them; timeout_s is null when the card has no time limit. */
+export function openPendingRolls(db: Db, campaignId: number): Array<PendingRollRow & { timeout_s: number | null }> {
   return (
     db
       .prepare('SELECT * FROM pending_roll WHERE campaign_id = ? AND resolved_at IS NULL ORDER BY id')
@@ -704,7 +713,7 @@ export function playerRollsStep(db: Db, campaignId: number, isPlayerCharacter: b
   return settings.player_rolls === 'all' || step !== 'damage';
 }
 
-/** One step of a combat chain: the card goes out, the engine waits, the timeout rolls it instead. */
+/** One step of a combat chain: the card goes out, the engine waits, the timeout rolls it instead (none in a fight the window runs). */
 export async function awaitPlayerRoll(
   db: Db,
   input: RollInput & { campaign_id: number; context: RollContext },
@@ -804,15 +813,18 @@ async function awaitPendingRoll(db: Db, pending: PendingRollRow, timeoutMs: numb
   // A listener on the pushed card can resolve the roll before we start waiting: do not wait for a
   // wake-up that has already happened.
   if (getPendingRoll(db, pending.id)?.resolved_at === null) {
+    const unlimited = waitsWithoutLimit(db, pending);
     await new Promise<void>((resolve) => {
       const done = (): void => {
-        clearTimeout(timer);
+        if (timer) clearTimeout(timer);
         resolve();
       };
-      const timer = setTimeout(() => {
-        waiters.off(key, done);
-        resolve();
-      }, timeoutMs);
+      const timer = unlimited
+        ? null
+        : setTimeout(() => {
+            waiters.off(key, done);
+            resolve();
+          }, timeoutMs);
       waiters.once(key, done);
     });
   }

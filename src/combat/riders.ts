@@ -871,6 +871,7 @@ export function cuttingWordsOffers(db: Db, encounter: EncounterRow, attacker: Co
       hint: `${combatant.name} may spend their reaction and a use of Bardic Inspiration to take a d${bardicDie(
         sheet,
       )} off ${attacker.name}'s next attack roll: use_action {actor_id: ${combatant.id}, action_name: "cutting_words", out_of_turn: true, reason: "Cutting Words"}.`,
+      holder_id: combatant.id,
     });
   }
   return out;

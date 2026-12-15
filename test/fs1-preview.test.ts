@@ -200,9 +200,9 @@ async function previewThenMove(f: Fight, x: number, y: number): Promise<{ previe
   if (!p.reachable) {
     expect(p).toMatchObject({ path: [], cost_ft: 0, movement_left_after: from.movement_left, provokes: [], stops_at: null });
     expect(typeof p.why_not).toBe('string');
-    // The engine either refuses the move or walks somewhere short of that cell.
-    if (moved.status === 200) expect(moved.body.move.position).not.toEqual({ x, y });
-    else expect(moved.status).toBe(409);
+    // The window's move goes where it was asked or not at all, refused with the preview's own sentence.
+    expect(moved.status).toBe(409);
+    expect(moved.body.error).toBe(p.why_not);
     return { preview, moved };
   }
   expect(p.why_not).toBeNull();
@@ -252,8 +252,8 @@ describe('move preview', () => {
     const walled = await previewThenMove(f, 3, 2);
     expect(walled.preview.body.reachable).toBe(false);
     expect(walled.preview.body.why_not).toMatch(/blocked or taken/);
-    // The engine walks as near as it can to a cell it cannot end on; the preview calls that cell unreachable.
-    expect(walled.moved.status).toBe(200);
+    // A cell the move cannot end on is refused through the window, as the preview calls it unreachable.
+    expect(walled.moved.status).toBe(409);
 
     turnTo(f.encounterId, f.pc);
     place(f.pc, 3, 5);

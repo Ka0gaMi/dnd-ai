@@ -558,7 +558,7 @@ describe('class reactions the engine offers', () => {
       attacker_id: goblin,
       target_id: f.pc,
       hit: true,
-      reactions_available: [{ action: 'uncanny_dodge', name: 'Uncanny Dodge', hint: 'Rook may halve it: use_action {action_name: "uncanny_dodge"}.' }],
+      reactions_available: [{ action: 'uncanny_dodge', name: 'Uncanny Dodge', hint: 'Rook may halve it: use_action {action_name: "uncanny_dodge"}.', holder_id: f.pc }],
       ...({
         bardic_inspiration_available: { die: 6, hint: 'pass inspiration true on the next attack' },
         persistent_rage_available: [{ hint: 'use_action rage' }],
@@ -571,7 +571,7 @@ describe('class reactions the engine offers', () => {
     expect(cards[0]!.options.map((o) => o.id)).toEqual(['uncanny_dodge']);
     expect(JSON.stringify(cards[0]!.options)).not.toMatch(/inspiration|rage|boost|flurry|cleave/i);
     // A foe holding an offer gets no card: only party members the player clicks for are asked.
-    expect(offerCards(db, encounter, { attacker_id: f.pc, target_id: goblin, hit: true, reactions_available: [{ action: 'uncanny_dodge', name: 'Uncanny Dodge', hint: '' }] })).toEqual([]);
+    expect(offerCards(db, encounter, { attacker_id: f.pc, target_id: goblin, hit: true, reactions_available: [{ action: 'uncanny_dodge', name: 'Uncanny Dodge', hint: '', holder_id: goblin }] })).toEqual([]);
   });
 });
 

@@ -6,6 +6,7 @@ import type { Db } from '../db/connection.js';
 import { driveFight } from './drive.js';
 import { advanceTurn, attack, useAction } from './engine.js';
 import { logFor, scrub } from './log-view.js';
+import { previewMove } from './preview.js';
 import { letOpenReactionsGo } from './reactions.js';
 import { answerOffers, isSlip, moveWithReactions } from './runner.js';
 import {
@@ -14,6 +15,7 @@ import {
   getBattleState,
   listCombatants,
   type BattleState,
+  type Combatant,
   type CombatLogEntry,
   type EncounterRow,
 } from './state.js';
@@ -154,8 +156,12 @@ function requireWindowFight(db: Db, campaignId: number): EncounterRow {
   return encounter;
 }
 
-/** The active fight, its driver and its active party member, or the refusal that stops a window action before it costs anything. */
-function requireWindowTurn(db: Db, campaignId: number, actorId: number): void {
+/** The active fight, its driver and its active party member, or the refusal that stops a window action (or its preview) before it costs anything. */
+export function requireWindowTurn(
+  db: Db,
+  campaignId: number,
+  actorId: number,
+): { encounter: EncounterRow; combatants: Combatant[]; actor: Combatant } {
   const encounter = requireWindowFight(db, campaignId);
   const combatants = listCombatants(db, encounter.id);
   const active = activeCombatant(combatants, encounter.turn_index);
@@ -167,6 +173,7 @@ function requireWindowTurn(db: Db, campaignId: number, actorId: number): void {
   if (active.id !== actor.id) {
     throw new ActRefusal(`It is ${active.name}'s turn, not ${actor.name}'s. Wait for ${actor.name}'s turn.`, 409);
   }
+  return { encounter, combatants, actor };
 }
 
 /** A sentence addressed to a DM: it names a tool, a snake_case parameter or a {…} call, says call or pass, or names the DM. */
@@ -253,6 +260,9 @@ export async function act(db: Db, campaignId: number, action: WindowAction): Pro
   try {
     switch (action.kind) {
       case 'move': {
+        // A click names one cell: the move goes there by the engine's own plan or is refused before it costs anything.
+        const planned = previewMove(db, campaignId, action.actor_id, action.to);
+        if (!planned.reachable) throw new ActRefusal(planned.why_not ?? PLAIN_FALLBACK, 409);
         // A move the foes strike at is several engine calls; one snapshot ahead of them lets the undo take it all back.
         const mark = snapshotCombat(db, activeEncounter(db, campaignId)!, 'move_token');
         let done: Awaited<ReturnType<typeof moveWithReactions>>;
