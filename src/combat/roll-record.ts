@@ -2,7 +2,8 @@
 import { getSettings, luckBiasFor } from '../core/settings.js';
 import type { Db } from '../db/connection.js';
 import { maskFlat, maskedExpr, maskedGroups, scrubPurpose } from './log-view.js';
-import type { Combatant, EncounterRow } from './state.js';
+import { partySight } from './player-view.js';
+import { listCombatants, type Combatant, type EncounterRow } from './state.js';
 
 /** What a fight's roll was: the dice log labels each row by it. */
 export type FightRollType = 'attack' | 'save' | 'check' | 'damage' | 'healing' | 'initiative' | 'death_save' | 'other';
@@ -54,6 +55,15 @@ export function currentCallId(db: Db, encounterId: number): number {
 export function rollHiddenFrom(roller: Pick<Combatant, 'team' | 'flags' | 'visible'> | null, stealth = false): boolean {
   if (!roller || roller.team === 'party') return false;
   return stealth || roller.flags.hidden === true || roller.visible === false;
+}
+
+/**
+ * Whether the party cannot perceive this roller as it rolls: its row is then never the player's, like a hidden
+ * foe's, so no row names "an unseen creature" or carries its numbers.
+ */
+function unseenRoller(db: Db, encounter: EncounterRow, roller: Combatant | null): boolean {
+  if (!roller || roller.team === 'party') return false;
+  return partySight(listCombatants(db, encounter.id)).unseen.has(roller.id);
 }
 
 /** The fight columns for a row a writer outside the engine makes: a clicked die or the roll tool's. */
@@ -125,7 +135,7 @@ export function noteRoll(
     roller: roller?.name ?? null,
     team: roller?.team ?? null,
     roll_type: type,
-    hidden: options.hidden === true || rollHiddenFrom(roller, options.stealth),
+    hidden: options.hidden === true || rollHiddenFrom(roller, options.stealth) || unseenRoller(db, encounter, roller),
     call_id: currentCallId(db, encounter.id),
     // An unidentified item's +N is stored the way the clicked rolls store it, as "+?".
     expr: hiddenBonus ? maskedExpr(roll.expr, hiddenBonus) : roll.expr,

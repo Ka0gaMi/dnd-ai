@@ -21,6 +21,7 @@ import {
 import { maskItemKeys } from './homebrew.js';
 import { logFor, playerKeySalt } from './log-view.js';
 import { featureCells, withFeatureCells, type BattleMap } from './map.js';
+import { partySight, playerBattleView, stampUnseen } from './player-view.js';
 import { anchorMechanics, combatSheet, type CombatSheet, type SheetFeature } from './sheet.js';
 
 /** What the 2024 actions leave on a combatant until its next turn, plus the grapples it is part of. */
@@ -297,6 +298,15 @@ export interface CombatantView extends Omit<Combatant, 'stat_block' | 'ac'> {
   class_features: ClassFeatureView[];
 }
 
+/** The player's copy only: an Invisible foe that has not hidden, known by its cell and side alone. */
+export interface UnseenMarker {
+  id: number;
+  x: number;
+  y: number;
+  team: Team;
+  unseen: true;
+}
+
 export interface BattleState {
   encounter: Omit<EncounterRow, 'map_json' | 'outcome_detail' | 'auto_party'> & {
     outcome_detail: OutcomeDetail | null;
@@ -306,7 +316,10 @@ export interface BattleState {
   round: number;
   turn_index: number;
   combatants: CombatantView[];
-  active: { id: number; name: string; team: Team; kind: CombatantKind } | null;
+  /** The player's copy only, and only when there is one: the unseen markers. */
+  unseen?: UnseenMarker[];
+  /** unseen marks the player's copy of a turn the party cannot see taken: no id of a hidden creature, no name. */
+  active: { id: number; name: string; team: Team; kind: CombatantKind; unseen?: true } | null;
   legal_actions: LegalAction[];
   effects: Effect[];
   log_tail: CombatLogEntry[];
@@ -582,6 +595,8 @@ export function logCombat(
 ): CombatLogEntry {
   const ts = nowIso();
   const round = (db.prepare('SELECT round FROM encounter WHERE id = ?').get(encounter.id) as { round: number }).round;
+  // What the party could not perceive as the line was written goes with it, so the player's copy is judged by that moment.
+  entry = { ...entry, payload: stampUnseen(entry.payload, listCombatants(db, encounter.id)) };
   const id = Number(
     db
       .prepare(
@@ -776,6 +791,11 @@ function playerAc(db: Db, c: Combatant, sheet: CombatSheet | null): { ac: number
 
 export function battleState(db: Db, encounter: EncounterRow, forPlayer = true): BattleState {
   const combatants = listCombatants(db, encounter.id);
+  const full = fullBattleState(db, encounter, combatants, forPlayer);
+  return forPlayer ? playerBattleView(full, combatants, partySight(combatants)) : full;
+}
+
+function fullBattleState(db: Db, encounter: EncounterRow, combatants: Combatant[], forPlayer: boolean): BattleState {
   const active = activeCombatant(combatants, encounter.turn_index);
   const marker = markers(combatants);
   const salt = forPlayer ? playerKeySalt(db, encounter.campaign_id) : '';

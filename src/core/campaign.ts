@@ -2,6 +2,7 @@ import type { Db } from '../db/connection.js';
 import { maskItemKeys } from '../combat/homebrew.js';
 import { playerKeySalt, scrubPurpose } from '../combat/log-view.js';
 import { wornWildShape } from '../combat/spells.js';
+import { playerEventTexts } from '../combat/player-view.js';
 import { getBattleState, type BattleState } from '../combat/state.js';
 import type { FightColumns } from '../combat/roll-record.js';
 import { bus } from './bus.js';
@@ -955,7 +956,8 @@ export function campaignSnapshot(db: Db, campaignId: number, options: { forPlaye
     companions: party(db, campaignId, { for_player: options.forPlayer === true }).companions,
     open_quests: openQuests(db, campaignId),
     canon_facts: facts,
-    recent_events: events,
+    // The player's feed names no creature the party cannot perceive in the fight now running.
+    recent_events: options.forPlayer ? playerEventTexts(db, campaignId, events) : events,
     glossary_terms: terms,
     encounter: getBattleState(db, campaignId, options.forPlayer === true),
     events_since_checkpoint: eventsSinceCheckpoint(db, campaignId),

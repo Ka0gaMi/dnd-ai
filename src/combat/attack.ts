@@ -43,6 +43,7 @@ import {
   type RollSource,
 } from './features.js';
 import { coverBetween, distanceBetween } from './grid.js';
+import { attackTargetSight } from './perception.js';
 import { sheetAbilityMod, type CombatSheet } from './sheet.js';
 import { boostsFor, type ClauseCtx } from './homebrew.js';
 import { underSnapshot } from './undo.js';
@@ -443,9 +444,12 @@ async function runAttack(
     ...(sheet ? {} : {}),
   };
   const attackBoosts = sheet ? boostsFor(sheet, sheet.features, boostCtx, ATTACK_HOOKS) : [];
+  // A target the attacker cannot see is attacked at Disadvantage; one its Blindsight or Truesight reaches is not.
+  const sight = attackTargetSight(attacker, target);
+  if (sight.unseen) extra.push(sight.unseen);
   const context = d20Context(db, encounter, attacker, {
     kind: 'attack',
-    target,
+    target: sight.target,
     distance_ft: distance,
     advantage: input.advantage,
     extra,
