@@ -2,7 +2,19 @@
 // window's own routes on pinned dice, every invariant checked, and watches one fight; nothing is written to disk.
 import { describe, expect, it } from 'vitest';
 import { dmNotes, logTotals, shapeErrors, SHAPES, stateLeaks, targetNumbers } from '../scripts/playtest/v0-invariants.mjs';
-import { CHECKS, runHarness, type CheckId, type FightResult, type HarnessOptions } from '../scripts/playtest/v0-play.mjs';
+import type { Reply } from '../scripts/playtest/v0-client.mjs';
+import {
+  CHECKS,
+  FIGHT_DEPENDENT,
+  judge,
+  MUST_RUN,
+  runHarness,
+  SCENARIOS,
+  verdictOf,
+  type CheckId,
+  type FightResult,
+  type HarnessOptions,
+} from '../scripts/playtest/v0-play.mjs';
 import { renderMarkdown, reportJson, type RunMeta } from '../scripts/playtest/v0-report.mjs';
 
 const OPTIONS: Omit<HarnessOptions, 'scenarios' | 'diceSeed'> = { seeds: 1, watch: false, rounds: 30, waitMs: 15_000 };
@@ -119,6 +131,14 @@ describe('harness v0', () => {
     expect(dmNotes({ log: [{ payload: { dm_note: 'x' } }] }, 'reply')).toEqual(['reply.log[0].payload.dm_note']);
   });
 
+  it('sorts every check into those that must run in every fight and those that depend on the fight', () => {
+    const all = Object.keys(CHECKS).sort();
+    expect([...MUST_RUN, ...FIGHT_DEPENDENT].sort()).toEqual(all);
+    expect(MUST_RUN).toContain('refusal_atomic');
+    expect(MUST_RUN).toContain('record');
+    expect(MUST_RUN).toContain('undo');
+  });
+
   it("sums the fight log as the record does, leaving out what an undo took back", () => {
     const log = [
       { id: 1, kind: 'damage', actor_id: 2, target_id: 1, payload: { applied: 5 } },
@@ -130,5 +150,119 @@ describe('harness v0', () => {
     const totals = logTotals(log);
     expect(totals.get(1)).toEqual({ damage_dealt: 3, damage_taken: 5, healed: 4 });
     expect(totals.get(2)).toEqual({ damage_dealt: 5, damage_taken: 3, healed: 0 });
+  });
+});
+
+const ALL = Object.keys(CHECKS) as CheckId[];
+
+/** A fight as the run's verdict reads it: which checks ran, their statuses and breaks. */
+function stubFight(scenario: string, unchecked: CheckId[] = [], failed: CheckId[] = []): FightResult {
+  return {
+    scenario,
+    ran: ALL.filter((id) => !unchecked.includes(id) && !failed.includes(id)),
+    checks: Object.fromEntries(ALL.map((id) => [id, failed.includes(id) ? 'fail' : unchecked.includes(id) ? 'not checked' : 'pass'])),
+    breaks: failed.map((check) => ({ check, turn: 'end', detail: 'stub' })),
+  } as unknown as FightResult;
+}
+
+const refuse = (error = 'faked refusal'): Reply => ({ status: 409, body: { error }, ms: 0 });
+
+describe('harness v0 says what it did not check', () => {
+  it('a run of all five scenarios in which a fight-dependent check never ran is not ok and names it; a one-scenario run names it and stays ok', () => {
+    const wide = judge(
+      SCENARIOS.map((s) => stubFight(s, ['dice_log'])),
+      { scenarios: [...SCENARIOS], watch: false },
+    );
+    expect(wide.ok).toBe(false);
+    expect(wide.coverage.never_ran).toEqual(['dice_log']);
+    const wideLine = verdictOf({ fights: SCENARIOS.map((s) => stubFight(s, ['dice_log'])), ...wide });
+    expect(wideLine).toContain('never ran: dice_log');
+    expect(wideLine).not.toContain('every invariant held');
+
+    const narrow = judge([stubFight('tutorial', ['dice_log'])], { scenarios: ['tutorial'], watch: false });
+    expect(narrow.ok).toBe(true);
+    expect(narrow.coverage.never_ran).toEqual(['dice_log']);
+    const narrowLine = verdictOf({ fights: [stubFight('tutorial', ['dice_log'])], ...narrow });
+    expect(narrowLine).toContain('never ran: dice_log');
+    expect(narrowLine).not.toContain('every invariant held');
+  });
+
+  it('the summary line says "every invariant held" only when every check ran in every fight', () => {
+    const line = (fights: FightResult[], watch = false): string => verdictOf({ fights, ...judge(fights, { scenarios: fights.map((f) => f.scenario), watch }) });
+    expect(line([stubFight('tutorial'), stubFight('ambush')])).toBe('every invariant held: 11 of 11 checks ran over 2 fights');
+    // Ran in one fight only: held where it ran, and said so.
+    const partial = line([stubFight('tutorial'), stubFight('ambush', ['dice_log'])]);
+    expect(partial).toBe('every check that ran held: 11 of 11 checks ran over 2 fights; only in some: dice_log in 1 of 2');
+    expect(line([stubFight('tutorial', ['dice_log'])])).not.toContain('every invariant held');
+    expect(line([stubFight('tutorial', ['undo'])], true)).toBe('every check that ran held: 10 of 11 checks ran over 1 fight; not made in watch mode: undo');
+    expect(line([stubFight('tutorial', [], ['record'])])).toMatch(/^INVARIANTS BROKEN \(record\)/);
+    expect(line([])).not.toContain('every invariant held');
+  });
+
+  it('makes one deliberate refused call in every fight of all five scenarios, refused and costing nothing', async () => {
+    const result = await runHarness({ ...OPTIONS, scenarios: [...SCENARIOS], diceSeed: 276 });
+    expect(result.fights.map((f) => f.scenario)).toEqual([...SCENARIOS]);
+    for (const fight of result.fights) {
+      expect(fight.deliberate_refusal?.status, fight.scenario).toBe(409);
+      expect(fight.checks.refusal_atomic, `${fight.scenario}\n${broken(fight)}`).toBe('pass');
+      expect(fight.ran, fight.scenario).toContain('refusal_atomic');
+    }
+  }, 240_000);
+
+  it('a route that lets the deliberate refusal change something fails the refusal check', async () => {
+    const result = await runHarness({
+      ...OPTIONS,
+      scenarios: ['tutorial'],
+      diceSeed: 1,
+      fakeRoute: (request, db) => {
+        if (request.kind !== 'act:move (deliberate refusal)') return null;
+        db.prepare('UPDATE combatant SET hp_current = hp_current - 1 WHERE id = ?').run((request.body as { actor_id: number }).actor_id);
+        return refuse();
+      },
+    });
+    const fight = result.fights[0]!;
+    expect(fight.checks.refusal_atomic).toBe('fail');
+    expect(fight.breaks.find((b) => b.check === 'refusal_atomic')?.detail).toMatch(/changed the fight/);
+    expect(result.ok).toBe(false);
+  });
+
+  it('a fight in which a must-run check did not run is a break, and the run is not ok', async () => {
+    // Every undo step refused: the undo never runs although the party had its turns.
+    const result = await runHarness({ ...OPTIONS, scenarios: ['tutorial'], diceSeed: 1, fakeRoute: (request) => (request.kind === 'act:move (undo check)' ? refuse() : null) });
+    const fight = result.fights[0]!;
+    expect(fight.party_turns).toBeGreaterThan(0);
+    expect(fight.checks.undo).toBe('fail');
+    expect(fight.breaks.find((b) => b.check === 'undo')?.detail).toMatch(/did not run in this fight/);
+    expect(result.ok).toBe(false);
+    expect(verdictOf(result)).not.toContain('every invariant held');
+  });
+
+  it('retries the undo on a later turn when its first step is refused', async () => {
+    let refused = 0;
+    const result = await runHarness({
+      ...OPTIONS,
+      scenarios: ['tutorial'],
+      diceSeed: 1,
+      fakeRoute: (request) => (request.kind === 'act:move (undo check)' && refused++ === 0 ? refuse() : null),
+    });
+    const fight = result.fights[0]!;
+    expect(refused).toBeGreaterThan(1);
+    expect(fight.undo_tries).toBeGreaterThanOrEqual(2);
+    expect(fight.checks.undo, broken(fight)).toBe('pass');
+    // The faked refusal is the only break: the policy expected that step to be taken.
+    expect(fight.breaks.map((b) => b.check)).toEqual(['replies']);
+  });
+
+  it('a fight log the record check cannot read is a break, not a skipped check', async () => {
+    const result = await runHarness({
+      ...OPTIONS,
+      scenarios: ['tutorial'],
+      diceSeed: 1,
+      fakeRoute: (request) => (request.kind === 'get:combat-log' ? { status: 500, body: { error: 'faked failure' }, ms: 0 } : null),
+    });
+    const fight = result.fights[0]!;
+    expect(fight.checks.record).toBe('fail');
+    expect(fight.breaks.find((b) => b.check === 'record')?.detail).toMatch(/could not be read/);
+    expect(result.ok).toBe(false);
   });
 });

@@ -45,6 +45,8 @@ export interface HarnessOptions {
   progress?: (line: string) => void;
   /** Every act the player sends and the fight-log lines it gets back, for reading a fight through. */
   trace?: (line: string) => void;
+  /** Tests only: a reply returned here stands in for the server's, so a test can show a check failing. */
+  fakeRoute?: (request: { kind: string; method: 'GET' | 'POST'; path: string; body?: unknown }, db: Db) => Reply | null;
 }
 
 export type CheckId =
@@ -62,17 +64,27 @@ export type CheckId =
 
 export const CHECKS: Record<CheckId, string> = {
   replies: 'Every reply is a success or a refusal the policy expected',
-  refusal_atomic: 'A refusal changes nothing',
-  hidden: 'Nothing the player must not see (foe AC, dm_note, AC/DC beside a roll, hidden rolls)',
+  refusal_atomic: 'A refusal changes nothing (a deliberate refused move at the start of every fight, and every other refusal)',
+  hidden:
+    'Nothing the player must not see: no foe AC or dm_note, no AC/DC beside a roll, and no hidden dice-log row in the rolls route, a combat event or a roll event',
   shapes: 'Replies, previews and events keep the shape the window reads',
   ends: 'The fight ends with an outcome within the round limit',
   cards_closed: 'No roll card or reaction card is open at the end',
   lock_free: 'The combat lock is free at the end',
   record: "The skirmish's fight record adds up to the fight log's totals",
-  undo: "An undo after one of the player's moves puts the mover back (once a fight)",
-  dice_log: 'The dice log has a row for every open die on the party side (one turn a fight)',
+  undo: "An undo after one of the player's moves puts the mover back (tried each party turn until one is undone)",
+  dice_log: 'The dice log has a row for every open die on the party side (the first party turn with dice; none in a fight where the party rolls none)',
   engine_errors: 'The fight drive logs no error',
 };
+
+/** Checks the harness can always make happen: one that did not run in a fight is a break there (undo once the party has had a turn). */
+export const MUST_RUN: readonly CheckId[] = ['replies', 'refusal_atomic', 'hidden', 'shapes', 'ends', 'cards_closed', 'lock_free', 'record', 'undo', 'engine_errors'];
+
+/** Checks that need the fight to give them something; one that never ran in a run of all five scenarios fails it. */
+export const FIGHT_DEPENDENT: readonly CheckId[] = ['dice_log'];
+
+/** Checks watch mode cannot make: the engine moves the party, so there is no step of the player's to undo. */
+export const NOT_IN_WATCH: readonly CheckId[] = ['undo'];
 
 export type CheckStatus = 'pass' | 'fail' | 'not checked' | 'known failure';
 
@@ -106,7 +118,26 @@ export interface FightResult {
   calls: number;
   wall_ms: number;
   checks: Record<CheckId, CheckStatus>;
+  /** The checks that ran in this fight; a status of pass means one of these held. */
+  ran: CheckId[];
+  /** The refused call made on purpose at the start, and what the server answered. */
+  deliberate_refusal: { request: string; status: number; error: string | null } | null;
+  /** Steps the undo check took before one was undone (or the fight ended). */
+  undo_tries: number;
+  /** Hidden dice-log rows the fight made: the ones the hidden check looked for in what the player saw. */
+  hidden_rolls: number;
   breaks: Break[];
+}
+
+export interface Coverage {
+  fights: number;
+  /** How many fights each check ran in. */
+  ran_in: Record<CheckId, number>;
+  /** Checks that ran in no fight, leaving out those the mode cannot make. */
+  never_ran: CheckId[];
+  not_in_mode: CheckId[];
+  /** The run covered all five scenarios, so a check that never ran fails it. */
+  full: boolean;
 }
 
 export interface HarnessResult {
@@ -116,7 +147,47 @@ export interface HarnessResult {
   fights: FightResult[];
   timings: Record<string, Timing>;
   refusals: Record<string, number>;
+  coverage: Coverage;
   ok: boolean;
+}
+
+/** Whether a run holds: no check failed in any fight, and in a run of all five scenarios every check ran somewhere. */
+export function judge(fights: FightResult[], options: Pick<HarnessOptions, 'scenarios' | 'watch'>): { ok: boolean; coverage: Coverage } {
+  const ids = Object.keys(CHECKS) as CheckId[];
+  const notInMode = options.watch ? [...NOT_IN_WATCH] : [];
+  const ranIn = Object.fromEntries(ids.map((id) => [id, fights.filter((f) => f.ran.includes(id)).length])) as Record<CheckId, number>;
+  const neverRan = ids.filter((id) => !notInMode.includes(id) && ranIn[id] === 0);
+  const full = SCENARIOS.every((s) => options.scenarios.includes(s));
+  const held = fights.every((f) => Object.values(f.checks).every((status) => status === 'pass' || status === 'not checked'));
+  return {
+    ok: fights.length > 0 && held && !(full && neverRan.length > 0),
+    coverage: { fights: fights.length, ran_in: ranIn, never_ran: neverRan, not_in_mode: notInMode, full },
+  };
+}
+
+/** The run's one-line verdict: "every invariant held" only when every check ran in every fight and held. */
+export function verdictOf(result: Pick<HarnessResult, 'fights' | 'coverage' | 'ok'>): string {
+  const ids = Object.keys(CHECKS) as CheckId[];
+  const { coverage } = result;
+  const n = result.fights.length;
+  const ran = ids.filter((id) => coverage.ran_in[id] > 0);
+  const partial = ran.filter((id) => coverage.ran_in[id] < n);
+  const failing = ids.filter((id) => result.fights.some((f) => f.checks[id] === 'fail' || f.checks[id] === 'known failure'));
+  const parts = [`${ran.length} of ${ids.length} checks ran over ${n} fight${n === 1 ? '' : 's'}`];
+  if (partial.length > 0) parts.push(`only in some: ${partial.map((id) => `${id} in ${coverage.ran_in[id]} of ${n}`).join(', ')}`);
+  if (coverage.never_ran.length > 0) parts.push(`never ran: ${coverage.never_ran.join(', ')}`);
+  if (coverage.not_in_mode.length > 0) parts.push(`not made in watch mode: ${coverage.not_in_mode.join(', ')}`);
+  const head =
+    failing.length > 0
+      ? `INVARIANTS BROKEN (${failing.join(', ')}), see the report`
+      : !result.ok
+        ? n === 0
+          ? 'NO FIGHT WAS PLAYED'
+          : 'NOT EVERY INVARIANT WAS CHECKED, see the report'
+        : ran.length === ids.length && partial.length === 0
+          ? 'every invariant held'
+          : 'every check that ran held';
+  return `${head}: ${parts.join('; ')}`;
 }
 
 /** Known engine defects the harness meets: a break whose detail matches is reported as a known failure, never hidden. */
@@ -241,11 +312,18 @@ class Fight {
   live: any = null;
   endEvent: any = null;
   readonly seenRolls = new Set<number>();
+  /** The event ids of the roll events the player's feed carried; a hidden roll's row names its event. */
+  readonly seenRollEvents = new Set<number>();
+  hiddenRolls = 0;
+  /** Why a must-run check could not run, for the break that says so. */
+  private readonly whyNot = new Map<CheckId, string>();
+  deliberate: FightResult['deliberate_refusal'] = null;
   private readonly answered = new Set<string>();
   private readonly inflight = new Set<Promise<unknown>>();
   private dice: { logIds: number[]; dice: Array<{ expr: string; total: number; line: string }>; turn: string } | null = null;
   private diceDone = false;
   private undoDone = false;
+  undoTries = 0;
   private probeDone = false;
   private stopping = false;
 
@@ -333,6 +411,8 @@ class Fight {
       }
     }
     if (leaks.length > 0) this.fail('hidden', `a ${event.kind} event shows ${leaks.slice(0, 5).join('; ')}`, undefined);
+    if (event.kind === 'roll' && typeof event.event_id === 'number') this.seenRollEvents.add(event.event_id);
+    if (event.kind === 'secret_roll') this.fail('hidden', `a secret_roll event reached the player: ${short(event.text, 200)}`);
     if (event.kind === 'combat') {
       const shape = payload?.state ? this.stateShape(payload.state, 'combat.state') : [];
       if (!Array.isArray(payload?.log)) shape.push('combat.log is not array');
@@ -418,7 +498,10 @@ class Fight {
     if (!pending || this.diceDone) return;
     this.diceDone = true;
     const reply = await this.call('get:rolls', 'GET', `/api/campaigns/${this.campaignId}/rolls?limit=200`);
-    if (!Array.isArray(reply.body)) return;
+    if (!Array.isArray(reply.body)) {
+      this.breaks.push({ check: 'dice_log', turn: pending.turn, detail: `the dice log could not be read: ${reply.status} ${short(reply.body, 300)}` });
+      return;
+    }
     const from = Math.min(...pending.logIds);
     const to = Math.max(...pending.logIds);
     const rows = reply.body.filter((row: any) => row.log_id !== null && row.log_id >= from && row.log_id <= to);
@@ -442,7 +525,8 @@ class Fight {
   /** One HTTP call with the policy's expectation: a busy refusal is retried, anything unexpected is a break. */
   async call(kind: string, method: 'GET' | 'POST', path: string, body?: unknown, expect: Expect = 'ok'): Promise<Reply> {
     for (let attempt = 0; ; attempt += 1) {
-      const reply = method === 'GET' ? await this.http.get(kind, path) : await this.http.post(kind, path, body);
+      const faked = this.options.fakeRoute?.({ kind, method, path, ...(body === undefined ? {} : { body }) }, this.db) ?? null;
+      const reply = faked ?? (method === 'GET' ? await this.http.get(kind, path) : await this.http.post(kind, path, body));
       const call: CallRecord = { kind, method, path, ...(body === undefined ? {} : { body }), reply };
       if (reply.status < 300) {
         if (expect === 'refusal' || expect === 'gone') {
@@ -469,8 +553,8 @@ class Fight {
     }
   }
 
-  act(action: Record<string, unknown>, expect: Expect = 'ok'): Promise<Reply> {
-    return this.call(`act:${String(action.kind)}`, 'POST', `/api/campaigns/${this.campaignId}/combat/act`, action, expect);
+  act(action: Record<string, unknown>, expect: Expect = 'ok', kind = `act:${String(action.kind)}`): Promise<Reply> {
+    return this.call(kind, 'POST', `/api/campaigns/${this.campaignId}/combat/act`, action, expect);
   }
 
   /** Waits for the foes' turns and any card call in flight, then reads the player's battle state off a fresh snapshot. */
@@ -506,9 +590,9 @@ class Fight {
   }
 
   /** An act the policy sends during a turn; a refusal is checked to have changed nothing. */
-  async turnAct(action: Record<string, unknown>, expect: Expect = 'ok'): Promise<{ reply: Reply; state: any }> {
+  async turnAct(action: Record<string, unknown>, expect: Expect = 'ok', kind?: string): Promise<{ reply: Reply; state: any }> {
     const before = fingerprint(this.state);
-    const reply = await this.act(action, expect);
+    const reply = await this.act(action, expect, kind);
     const state = await this.settle();
     if (reply.status >= 300) {
       this.checked.add('refusal_atomic');
@@ -516,6 +600,26 @@ class Fight {
       if (after !== before) this.fail('refusal_atomic', `the refused ${String(action.kind)} changed the fight: before ${short(before, 300)} after ${short(after, 300)}`);
     }
     return { reply, state };
+  }
+
+  /**
+   * Once a fight, before anything moves: a party member (the one whose turn it is, else the first) is sent onto the
+   * cell of another living creature, which the engine must refuse whatever the dice did, and the refusal must cost nothing.
+   */
+  private async deliberateRefusal(state: any): Promise<void> {
+    const living = ((state?.combatants ?? []) as View[]).filter((c) => c.alive).sort((a, b) => a.id - b.id);
+    const actor = isParty(state?.active) ? living.find((c) => c.id === state.active.id) : living.find((c) => isParty(c));
+    const onto = living
+      .filter((c) => c.id !== actor?.id && c.visible !== false)
+      .sort((a, b) => Number(isParty(a)) - Number(isParty(b)) || a.id - b.id)[0];
+    if (!actor || !onto) {
+      this.whyNot.set('refusal_atomic', `no party member and other creature to make the deliberate refusal with`);
+      return;
+    }
+    const action = { kind: 'move', actor_id: actor.id, to: { x: onto.x, y: onto.y } };
+    const { reply } = await this.turnAct(action, 'refusal', 'act:move (deliberate refusal)');
+    this.deliberate = { request: `${actor.name} onto ${onto.name}'s cell (${onto.x},${onto.y})`, status: reply.status, error: reply.body?.error ?? null };
+    if (reply.status < 300) this.fail('refusal_atomic', `the deliberate refusal was accepted: ${this.deliberate.request} answered ${reply.status}`);
   }
 
   me(state: any, id: number): View | undefined {
@@ -626,8 +730,8 @@ class Fight {
   }
 
   /**
-   * Once a fight, before the policy acts: a one-cell step that provokes nothing, then the undo, which must put the
-   * mover back with its movement. No die is rolled, so the fight goes on exactly as if the step was never taken.
+   * Before the policy acts, each party turn until one is undone: a one-cell step that provokes nothing, then the undo,
+   * which must put the mover back with its movement. A step refused or not taken is tried again next turn.
    */
   private async checkUndo(state: any, actorId: number): Promise<void> {
     const me = this.me(state, actorId);
@@ -635,11 +739,15 @@ class Fight {
     for (const cell of this.freeCells(state, me, 1).sort((a, b) => a.y - b.y || a.x - b.x)) {
       const preview = await this.call('preview:move', 'GET', `/api/campaigns/${this.campaignId}/combat/preview/move?actor=${actorId}&x=${cell.x}&y=${cell.y}`);
       if (preview.status !== 200 || !preview.body.reachable || preview.body.provokes.length > 0) continue;
-      this.undoDone = true;
+      this.undoTries += 1;
       const from = { x: me.x, y: me.y, movement_left: me.movement_left };
-      const { reply: moved, state: after } = await this.turnAct({ kind: 'move', actor_id: actorId, to: { x: cell.x, y: cell.y } });
+      const { reply: moved, state: after } = await this.turnAct({ kind: 'move', actor_id: actorId, to: { x: cell.x, y: cell.y } }, 'ok', 'act:move (undo check)');
       const stepped = this.me(after, actorId);
-      if (moved.status !== 200 || !stepped || (stepped.x === from.x && stepped.y === from.y)) return;
+      if (moved.status !== 200 || !stepped || (stepped.x === from.x && stepped.y === from.y)) {
+        this.options.trace?.(`    undo check: the step to (${cell.x},${cell.y}) was not taken (${moved.status}); tried again next party turn`);
+        return;
+      }
+      this.undoDone = true;
       const reply = await this.call('undo', 'POST', `/api/campaigns/${this.campaignId}/combat/undo`);
       const back = this.me(await this.settle(), actorId);
       this.checked.add('undo');
@@ -722,6 +830,7 @@ class Fight {
       this.turn = 'start';
       let state = await this.settle();
       this.encounterId = state?.encounter?.id ?? 0;
+      await this.deliberateRefusal(state);
       // A foe up first waits for the window; resume is harmless when the player is up.
       await this.act({ kind: 'resume' });
       if (this.options.watch) await this.act({ kind: 'watch', on: true });
@@ -766,12 +875,31 @@ class Fight {
     const result = await this.finish(abandoned, stuck);
     for (const line of this.errors.slice(errorsAt)) this.fail('engine_errors', line.slice(0, 800));
     this.checked.add('engine_errors');
+    this.mustHaveRun();
     result.wall_ms = Math.round(performance.now() - started);
     result.breaks = this.breaks;
     result.checks = this.statuses();
+    result.ran = (Object.keys(CHECKS) as CheckId[]).filter((id) => this.checked.has(id));
+    result.deliberate_refusal = this.deliberate;
+    result.undo_tries = this.undoTries;
+    result.hidden_rolls = this.hiddenRolls;
     result.refusals = { expected: this.expected, unexpected: this.unexpected, reasons: this.reasons };
     result.calls = this.calls;
     return result;
+  }
+
+  /** A must-run check that did not run is a break of this fight, with the reason; undo only once the party has had a turn. */
+  private mustHaveRun(): void {
+    if (this.partyTurns > 0) {
+      this.whyNot.set('undo', `${this.partyTurns} party turn(s), ${this.undoTries} step(s) tried, none taken and undone`);
+    }
+    for (const id of MUST_RUN) {
+      if (this.checked.has(id) || this.breaks.some((b) => b.check === id)) continue;
+      if (this.options.watch && NOT_IN_WATCH.includes(id)) continue;
+      if (id === 'undo' && this.partyTurns === 0) continue;
+      const why = this.whyNot.get(id) ?? (this.campaignId ? 'nothing in the fight reached it' : 'the fight never launched');
+      this.fail(id, `did not run in this fight: ${why}`);
+    }
   }
 
   private statuses(): Record<CheckId, CheckStatus> {
@@ -811,9 +939,10 @@ class Fight {
 
       await this.checkRecord(outcome, rounds);
       const hiddenRows = this.db
-        .prepare('SELECT id FROM roll WHERE campaign_id = ? AND hidden = 1')
-        .all(this.campaignId) as Array<{ id: number }>;
-      const shown = hiddenRows.filter((row) => this.seenRolls.has(row.id));
+        .prepare('SELECT id, event_id FROM roll WHERE campaign_id = ? AND hidden = 1')
+        .all(this.campaignId) as Array<{ id: number; event_id: number | null }>;
+      this.hiddenRolls = hiddenRows.length;
+      const shown = hiddenRows.filter((row) => this.seenRolls.has(row.id) || (row.event_id !== null && this.seenRollEvents.has(row.event_id)));
       if (shown.length > 0) this.fail('hidden', `hidden rolls reached the player: ${shown.map((r) => r.id).join(', ')}`);
     }
 
@@ -842,6 +971,10 @@ class Fight {
       calls: 0,
       wall_ms: 0,
       checks: {} as Record<CheckId, CheckStatus>,
+      ran: [],
+      deliberate_refusal: null,
+      undo_tries: 0,
+      hidden_rolls: 0,
       breaks: [],
     };
   }
@@ -869,7 +1002,10 @@ class Fight {
     const shape = shapeErrors(record, SHAPES.record, 'record');
     if (shape.length > 0) this.fail('shapes', shape.join('; '));
     const log = await this.call('get:combat-log', 'GET', `/api/campaigns/${this.campaignId}/combat-log?encounter=${this.encounterId}&limit=1000`);
-    if (!Array.isArray(log.body)) return;
+    if (!Array.isArray(log.body)) {
+      this.fail('record', `the fight log could not be read: ${log.status} ${short(log.body, 300)}`);
+      return;
+    }
     if (log.body.length >= 1000) {
       this.fail('record', "the fight log is longer than the route's 1000-line page, so its totals cannot be summed");
       return;
@@ -965,6 +1101,7 @@ export async function runHarness(options: HarnessOptions): Promise<HarnessResult
   }
   const refusals: Record<string, number> = {};
   for (const fight of fights) for (const [reason, n] of Object.entries(fight.refusals.reasons)) refusals[reason] = (refusals[reason] ?? 0) + n;
+  const { ok, coverage } = judge(fights, options);
   return {
     options,
     started_at: startedAt.toISOString(),
@@ -972,6 +1109,7 @@ export async function runHarness(options: HarnessOptions): Promise<HarnessResult
     fights,
     timings: Object.fromEntries([...timings].sort(([a], [b]) => a.localeCompare(b)).map(([kind, list]) => [kind, timingOf(list)])),
     refusals,
-    ok: fights.length > 0 && fights.every((f) => Object.values(f.checks).every((status) => status === 'pass' || status === 'not checked')),
+    coverage,
+    ok,
   };
 }

@@ -1,5 +1,5 @@
 // Harness v0's report: the numbers of a run per scenario and per fight, as report.md for a person and report.json for a diff.
-import { CHECKS, type CheckId, type FightResult, type HarnessResult } from './v0-play.mjs';
+import { CHECKS, verdictOf, type CheckId, type FightResult, type HarnessResult } from './v0-play.mjs';
 import { spread, type Spread } from './v0-invariants.mjs';
 
 export interface RunMeta {
@@ -114,7 +114,8 @@ export const POLICY = [
   'If an attack can hit with no long-range or Disadvantage penalty, make it; otherwise walk first (move previews pick the reachable cell nearest the nearest foe, one that provokes nothing if any) and then attack with whatever can hit; repeat while the turn allows attacks.',
   'Under half hit points, use a class feature whose hint says it regains hit points (Second Wind, Wholeness of Body); then end the turn.',
   'A roll card is answered by rolling; a reaction card takes its first option when that is an attack, else lets it go (the flag flips both). While watching, the engine answers every card and the harness only watches.',
-  'Once a fight: a one-cell step that provokes nothing, then an undo (the undo check), and an attack the aim preview said is out of reach (the refusal check). Neither changes the fight.',
+  'At the start of every fight: a party member sent onto another creature\'s cell, which must be refused and cost nothing (the refusal check).',
+  'Each party turn until one is undone: a one-cell step that provokes nothing, then an undo (the undo check); and once a fight, an attack the aim preview said is out of reach. Neither changes the fight.',
 ];
 
 export function renderMarkdown(result: HarnessResult, meta: RunMeta): string {
@@ -137,10 +138,15 @@ export function renderMarkdown(result: HarnessResult, meta: RunMeta): string {
   lines.push(`| Wall time | ${(result.wall_ms / 1000).toFixed(1)} s |`);
   lines.push('');
   const failing = (Object.keys(CHECKS) as CheckId[]).filter((id) => fights.some((f) => f.checks[id] === 'fail' || f.checks[id] === 'known failure'));
+  const verdict = verdictOf(result);
   lines.push(
-    result.ok
+    verdict.startsWith('every invariant held')
       ? `**Every invariant held** over ${fights.length} fights.`
-      : `**Invariants broken:** ${failing.map((id) => `\`${id}\``).join(', ') || 'none recorded, but the run failed'}; ${breaks.length} break(s) over ${fights.length} fights.`,
+      : failing.length > 0
+        ? `**Invariants broken:** ${failing.map((id) => `\`${id}\``).join(', ')}; ${breaks.length} break(s) over ${fights.length} fights.`
+        : `**${result.ok ? 'Every check that ran held' : 'Not every invariant was checked'}**, so this run does not say every invariant held.`,
+    '',
+    `Checks: ${verdict}.`,
     '',
   );
 
@@ -179,7 +185,7 @@ export function renderMarkdown(result: HarnessResult, meta: RunMeta): string {
   for (const id of Object.keys(CHECKS) as CheckId[]) lines.push(`| \`${id}\` | ${CHECKS[id]} | ${checkCounts(fights, id)} |`);
   lines.push('');
   if (meta.mode === 'watch') {
-    lines.push('In watch mode the engine plays the party too, so the undo and refusal checks, which need the player\'s own moves, are not run.', '');
+    lines.push('In watch mode the engine plays the party too, so the undo check, which needs the player\'s own moves, is not run.', '');
   }
   if (breaks.length > 0) {
     lines.push('### Breaks', '');
