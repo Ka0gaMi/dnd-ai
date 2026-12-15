@@ -24,6 +24,7 @@ import { isDowned, damageCombatant } from './hp.js';
 import { afterDamage, killEntry, attachEffect } from './effects.js';
 import { footprintSizes, pushToken } from './movement.js';
 import { extendRage } from './riders.js';
+import { absentFrom, partySight, playerName } from './player-view.js';
 
 // --- 2024 weapon mastery ----------------------------------------------------
 
@@ -249,24 +250,28 @@ export async function resolveMastery(
       if (!input.melee || attacker.flags.cleaved) break;
       attacker.flags = { ...attacker.flags, cleave_ready: { target_id: target.id, weapon: input.action.name } };
       saveCombatant(db, attacker);
-      const beside = listCombatants(db, encounter.id).filter(
+      const everyone = listCombatants(db, encounter.id);
+      // A party member is offered only what the party perceives, or an unseen marker; a creature left out is not there to it.
+      const sight = attacker.team === 'party' ? partySight(everyone) : null;
+      const beside = everyone.filter(
         (c) =>
           c.id !== target.id &&
           c.id !== attacker.id &&
           c.alive &&
           c.hp_current > 0 &&
           distanceBetween(c, target) <= CLEAVE_FT &&
-          distanceBetween(attacker, c) <= input.reach_ft,
+          distanceBetween(attacker, c) <= input.reach_ft &&
+          !(sight && absentFrom(sight, c.id)),
       );
       if (beside.length === 0) break;
       effect.cleave_targets = beside.map((c) => c.id);
-      note(
-        `${attacker.name} may cleave on into ${beside.map((c) => c.name).join(' or ')}: one more swing that spends no further attack.`,
-        {
-          cleave_targets: effect.cleave_targets,
-          dm_note: `Swing it with attack {cleave_from: ${target.id}} at ${beside.map((c) => `#${c.id}`).join(' or ')}.`,
-        },
-      );
+      const offer = (named: string[]): string => `${attacker.name} may cleave on into ${named.join(' or ')}: one more swing that spends no further attack.`;
+      const told = sight ? beside.map((c) => playerName(sight, c, true)) : [];
+      note(offer(beside.map((c) => c.name)), {
+        cleave_targets: effect.cleave_targets,
+        dm_note: `Swing it with attack {cleave_from: ${target.id}} at ${beside.map((c) => `#${c.id}`).join(' or ')}.`,
+        ...(sight && sight.unseen.size > 0 && beside.some((c) => sight.unseen.has(c.id)) ? { player_copy: { text: offer(told) } } : {}),
+      });
       break;
     }
     default:

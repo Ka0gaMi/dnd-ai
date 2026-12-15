@@ -5,14 +5,14 @@ import { ActRefusal, requireWindowTurn } from './act.js';
 import { heavyWeaponSource } from './attack.js';
 import { findAction, isAttack, weaponAbility, weaponOfAction } from './actions.js';
 import { isIncapacitated, speedZeroBy } from './conditions.js';
-import { charmedBy, d20Context, frighteners } from './d20.js';
+import { charmedBy, d20Context, frighteners, type D20Source } from './d20.js';
 import { sheetOf } from './engine-core.js';
-import { attackSources, defenceSources, type RollSource } from './features.js';
+import { attackSources, defenceSources } from './features.js';
 import { canStand, distanceToPoint, planMove, type Point } from './grid.js';
 import { playerNotes, scrub } from './log-view.js';
 import { crowdedShot, opportunityPauses, tacticsBetween, walkBudget } from './movement.js';
 import { attackTargetSight, perceives } from './perception.js';
-import { absentFrom, partySight, sightNow, UNSEEN_NAME, unseenNames, unseenWords } from './player-view.js';
+import { absentFrom, partySight, playerName, playerText, sightNow, UNSEEN_NAME } from './player-view.js';
 import { attacksAllowed, requireEconomy, turnLimits, requireTurnLimit } from './resources.js';
 import { standardId } from './standard-actions.js';
 import {
@@ -59,7 +59,7 @@ const capital = (text: string): string => text.charAt(0).toUpperCase() + text.sl
 /** A preview refusal with every unseen creature's name put in plain words. */
 function previewRefusal(db: Db, campaignId: number, message: string, status: 404 | 409): PreviewRefusal {
   const { sight, combatants } = sightNow(db, campaignId);
-  return new PreviewRefusal(unseenWords(message, unseenNames(sight, combatants)), status);
+  return new PreviewRefusal(playerText(sight, combatants, message), status);
 }
 
 /** The window's own turn in a fight it runs, refused by act.ts's own test with its texts and statuses. */
@@ -156,7 +156,6 @@ export function previewAttack(db: Db, campaignId: number, actorId: number, targe
   const marked = sight.marked.has(target.id);
   // An unseen marker is named nowhere in the preview.
   const targetName = marked ? UNSEEN_NAME : target.name;
-  const unnamed = (text: string): string => (marked ? text.split(target.name).join('the target') : text);
   const tactics = tacticsBetween(db, campaignId, attacker.id, target.id);
   const distance = tactics.distance_ft;
   const sheet = sheetOf(db, attacker);
@@ -186,17 +185,24 @@ export function previewAttack(db: Db, campaignId: number, actorId: number, targe
   let advantage: AttackPreview['advantage'] = 'none';
   let reasons: string[] = [];
   if (weaponAttack && action) {
-    const extra: RollSource[] = [];
+    const extra: D20Source[] = [];
     // The attack's own order: a heavy weapon's Disadvantage first, then a rushed or long shot, then the features.
     const weapon = sheet ? weaponOfAction(action.name, sheet) : undefined;
     const heavy = heavyWeaponSource(sheet, weapon, action, attacker);
     if (heavy) extra.push(heavy);
     if (!melee) {
       const crowded = crowdedShot(db, encounter, attacker);
-      if (crowded) extra.push({ advantage: 'disadvantage', note: `${crowded}, so the shot is rushed` });
+      if (crowded) {
+        extra.push({
+          advantage: 'disadvantage',
+          note: `${crowded.name} is within 5 ft, so the shot is rushed`,
+          player_note: `${playerName(sight, crowded)} is within 5 ft, so the shot is rushed`,
+        });
+      }
       if (range === 'long') extra.push({ advantage: 'disadvantage', note: `${distance} ft is long range for ${action.name}` });
     }
-    if (!marked && sheet) {
+    // The attacker's own side counts for a marker too: only the target's conditions and defences stay untold.
+    if (sheet) {
       extra.push(
         ...attackSources(sheet, {
           actor: attacker,
@@ -222,7 +228,8 @@ export function previewAttack(db: Db, campaignId: number, actorId: number, targe
     else if (seen?.unseen) extra.push(seen.unseen);
     const context = d20Context(db, encounter, attacker, {
       kind: 'attack',
-      ...(seen ? { target: seen.target } : {}),
+      target: seen ? seen.target : target,
+      ...(marked ? { target_hidden: true } : {}),
       distance_ft: distance,
       extra,
       dry: true,
@@ -230,9 +237,9 @@ export function previewAttack(db: Db, campaignId: number, actorId: number, targe
     advantage = context.advantage;
     const hideDc = getSettings(db, campaignId).dc_disclosure !== 'shown';
     reasons = playerNotes(
-      context.named_sources.map((one) => one.note),
+      context.player_named.map((one) => one.note),
       context.hidden_notes,
-    ).map((note) => unnamed(hideDc ? scrub(note) : note));
+    ).map((note) => (hideDc ? scrub(note) : note));
   }
 
   const whyNot = ((): string | null => {

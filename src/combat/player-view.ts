@@ -1,6 +1,7 @@
 // The player's copy of a fight: which creatures it carries, the unseen marker, the masked turn and the log's words.
 import type { GameEvent } from '../core/bus.js';
 import type { Db } from '../db/connection.js';
+import { scrub } from './log-view.js';
 import { perceives } from './perception.js';
 import {
   activeEncounter,
@@ -15,6 +16,9 @@ import {
 
 /** What the player's copy calls a creature the party cannot perceive. */
 export const UNSEEN_NAME = 'Something unseen';
+
+/** The same words inside a sentence. */
+export const UNSEEN_WORDS = 'something unseen';
 
 /** The payload key a log line stores the ids the party could not perceive under, when it was written. */
 export const UNSEEN_KEY = 'party_unseen';
@@ -53,6 +57,12 @@ export function partySight(combatants: Combatant[]): PartySight {
 /** Whether an id is a creature the player's copy leaves out altogether: unseen and not carried as a marker. */
 export const absentFrom = (sight: PartySight, id: number): boolean => sight.unseen.has(id) && !sight.marked.has(id);
 
+/** The name the player may read for a combatant: its own, or "Something unseen" ("something unseen" mid-sentence). */
+export function playerName(sight: PartySight, c: { id: number; name: string }, midSentence = false): string {
+  if (!sight.unseen.has(c.id)) return c.name;
+  return midSentence ? UNSEEN_WORDS : UNSEEN_NAME;
+}
+
 /** The campaign's active fight as the party sees it, with its combatants. */
 export function sightNow(db: Db, campaignId: number): { sight: PartySight; combatants: Combatant[] } {
   const encounter = activeEncounter(db, campaignId);
@@ -72,8 +82,11 @@ export function stampUnseen(payload: unknown, combatants: Combatant[]): unknown 
 
 // --- the battle state ------------------------------------------------------------------
 
-/** Every payload or flag key that holds a combatant id, read from what the engine writes. */
-const REF_KEYS = new Set([
+/**
+ * Keys, at any depth, whose value is a combatant id or a list of them: read from every log payload, every
+ * CombatFlags key, the act and preview replies, reaction cards and the window's action fields.
+ */
+export const ID_KEYS = new Set([
   'actor_id',
   'target_id',
   'target_ids',
@@ -89,6 +102,7 @@ const REF_KEYS = new Set([
   'ally_target_id',
   'prey_target_id',
   'cleave_from',
+  'cleave_targets',
   'grappler_id',
   'grappled_by',
   'grappling',
@@ -97,7 +111,6 @@ const REF_KEYS = new Set([
   'opportunity_against',
   'opportunity_barred_against',
   'multiattack_defense_from',
-  'reactors',
   'concentration_of',
   'hidden_from',
   'frightened_of',
@@ -107,9 +120,28 @@ const REF_KEYS = new Set([
   'until_start_of',
   'monk_id',
   'surprised_ids',
+  'sapped_by',
+  'slowed_by',
+  'vex_against',
+  'sculpt',
+  'careful_targets',
+  'twin_target',
+  'heighten_target',
 ]);
 
-const helpedByRef = (value: unknown, unseen: Set<number>): boolean =>
+/** Keys whose value is a combatant object (its id with a name or a cell) or a list of them. */
+export const OBJECT_KEYS = new Set([
+  'dragged',
+  'reactors',
+  'opportunity_attacks',
+  'provokes',
+  'helped_by',
+  'paused_for_reactions',
+  'adjacent_enemies',
+]);
+
+/** Whether a value under an object key is a combatant object naming one of these ids. */
+const objectOf = (value: unknown, unseen: Set<number>): boolean =>
   !!value &&
   typeof value === 'object' &&
   !Array.isArray(value) &&
@@ -118,8 +150,8 @@ const helpedByRef = (value: unknown, unseen: Set<number>): boolean =>
       unseen.has((value as { against_id: number }).against_id)));
 
 const refersTo = (value: unknown, key: string, unseen: Set<number>): boolean => {
-  if (key === 'helped_by' && helpedByRef(value, unseen)) return true;
-  if (typeof value === 'number') return REF_KEYS.has(key) && unseen.has(value);
+  if (OBJECT_KEYS.has(key) && objectOf(value, unseen)) return true;
+  if (typeof value === 'number') return ID_KEYS.has(key) && unseen.has(value);
   if (Array.isArray(value)) return value.some((one) => refersTo(one, key, unseen));
   if (value && typeof value === 'object') return Object.entries(value).some(([inner, one]) => refersTo(one, inner, unseen));
   return false;
@@ -181,7 +213,8 @@ export function playerBattleView(state: BattleState, combatants: Combatant[], si
     combatants: shown,
     ...(markers.length > 0 ? { unseen: markers } : {}),
     active: active && activeUnseen ? maskedActive(active, sight) : state.active,
-    legal_actions: activeUnseen ? [] : state.legal_actions,
+    // Their labels and refusals are the engine's free text: no unseen creature is named in them.
+    legal_actions: activeUnseen ? [] : (inWords(state.legal_actions, (text) => playerText(sight, combatants, text)) as BattleState['legal_actions']),
     effects: state.effects
       .filter((e) => !unseen.has(e.target_id))
       .map((e) => ({ ...e, source_id: nulled(e.source_id), concentration_of: nulled(e.concentration_of) })),
@@ -190,21 +223,53 @@ export function playerBattleView(state: BattleState, combatants: Combatant[], si
 
 // --- words ------------------------------------------------------------------------------
 
+/** Every string in a value put through the rewording, the rest as it was. */
+function inWords(value: unknown, reword: (text: string) => string): unknown {
+  if (typeof value === 'string') return reword(value);
+  if (Array.isArray(value)) return value.map((one) => inWords(one, reword));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, one]) => [key, inWords(one, reword)]));
+  }
+  return value;
+}
+
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** A name as a whole word, never the front of a longer one ("Goblin" inside "Goblin 2"). */
-const nameRe = (name: string, flags = 'g'): RegExp => new RegExp(`(?<![\\w])${escape(name)}(?![\\w]|'?\\s\\d)`, flags);
+/** A name as a whole word. */
+const nameRe = (name: string, flags = 'g'): RegExp => new RegExp(`(?<![\\w])${escape(name)}(?![\\w])`, flags);
 
-const mentions = (text: string, names: string[]): boolean => names.some((name) => nameRe(name, '').test(text));
+/** Whether a text names one of these creatures where no protected name holds it. */
+const mentions = (text: string, names: string[], seen: string[] = []): boolean =>
+  names.length > 0 && names.some((name) => nameRe(name, '').test(guarded(text, names, seen).text));
 
-/** A sentence with every unseen name put as "something unseen", and a blow's source as "an unseen attacker". */
-export function unseenWords(text: string, names: string[]): string {
+/** The text with every seen name that holds an unseen one set aside as a placeholder, longest first. */
+function guarded(text: string, names: string[], seen: string[]): { text: string; kept: string[] } {
+  const kept: string[] = [];
+  const risky = byLength(seen.filter((one) => !names.includes(one) && names.some((name) => one !== name && one.includes(name))));
   let out = text;
-  for (const name of names) {
-    out = out.replace(new RegExp(`from ${escape(name)}'s [^(.;]*?(?= \\(|[.;]|$)`, 'g'), 'from an unseen attacker');
-    out = out.replace(nameRe(name), 'something unseen');
+  for (const one of risky) {
+    out = out.replace(nameRe(one), () => {
+      kept.push(one);
+      return `\u0000${kept.length - 1}\u0000`;
+    });
   }
-  return out.replace(/(^|[.!?]\s+)something unseen/g, (_m, lead: string) => `${lead}Something unseen`);
+  return { text: out, kept };
+}
+
+/**
+ * A sentence with every unseen name put as "something unseen", and a blow's source as "an unseen attacker".
+ * A seen creature's name is never touched, even where it holds an unseen one ("Dire Wolf" beside "Wolf").
+ */
+export function unseenWords(text: string, names: string[], seen: string[] = []): string {
+  if (names.length === 0) return text;
+  const { text: held, kept } = guarded(text, names, seen);
+  let out = held;
+  for (const name of byLength(names)) {
+    out = out.replace(new RegExp(`from ${escape(name)}'s [^(.;\\u0000]*?(?= \\(|[.;]|$)`, 'g'), 'from an unseen attacker');
+    out = out.replace(nameRe(name), UNSEEN_WORDS);
+  }
+  out = out.replace(/(^|[.!?]\s+)something unseen/g, (_m, lead: string) => `${lead}${UNSEEN_NAME}`);
+  return out.replace(/\u0000(\d+)\u0000/g, (_m, at: string) => kept[Number(at)]!);
 }
 
 /** Longest first, so a name that holds another is replaced whole. */
@@ -216,18 +281,17 @@ const byLength = (names: Array<string | undefined>): string[] =>
 const DROP = Symbol('drop');
 
 /** A payload with every reference to an unseen creature taken out and its name put in plain words. */
-function scrubPayload(value: unknown, key: string, unseen: Set<number>, names: string[]): unknown {
-  if (typeof value === 'string') return unseenWords(value, names);
-  if (typeof value === 'number') return REF_KEYS.has(key) && unseen.has(value) ? DROP : value;
+function scrubPayload(value: unknown, key: string, unseen: Set<number>, names: string[], seen: string[]): unknown {
+  if (typeof value === 'string') return mentions(value, names, seen) ? unseenWords(value, names, seen) : value;
+  if (typeof value === 'number') return ID_KEYS.has(key) && unseen.has(value) ? DROP : value;
   if (Array.isArray(value)) {
-    return value.map((one) => scrubPayload(one, key, unseen, names)).filter((one) => one !== DROP);
+    return value.map((one) => scrubPayload(one, key, unseen, names, seen)).filter((one) => one !== DROP);
   }
   if (value && typeof value === 'object') {
-    if (key === 'helped_by' && helpedByRef(value, unseen)) return DROP;
-    const object = value as Record<string, unknown>;
+    if (OBJECT_KEYS.has(key) && objectOf(value, unseen)) return DROP;
     const out: Record<string, unknown> = {};
-    for (const [inner, one] of Object.entries(object)) {
-      const kept = scrubPayload(one, inner, unseen, names);
+    for (const [inner, one] of Object.entries(value as Record<string, unknown>)) {
+      const kept = scrubPayload(one, inner, unseen, names, seen);
       if (kept !== DROP) out[inner] = kept;
     }
     return out;
@@ -238,13 +302,14 @@ function scrubPayload(value: unknown, key: string, unseen: Set<number>, names: s
 /** Payload keys that say where a creature stands or how far it is. */
 const POSITION_KEYS = ['from', 'to', 'position', 'point', 'origin', 'x', 'y', 'distance_ft', 'path', 'cells'];
 
-/** Payload keys, at any depth, that hold a target's own numbers: its hit points and its defences. */
-const NUMBER_KEYS = new Set(['hp_current', 'hp_max', 'temp_hp', 'hp_before', 'ac', 'target_ac', 'effective_ac', 'resistance', 'initiative']);
+/** Payload keys, at any depth, that hold the AC or DC a roll was made against. */
+const DC_KEYS = new Set(['dc', 'save_dc', 'escape_dc', 'next_dc', 'target_ac', 'effective_ac']);
 
-function withoutNumbers(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withoutNumbers);
+/** A payload without the AC or DC numbers in it, at any depth. */
+function withoutDcs(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutDcs);
   if (!value || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).filter(([key]) => !NUMBER_KEYS.has(key)).map(([key, inner]) => [key, withoutNumbers(inner)]));
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !DC_KEYS.has(key)).map(([key, inner]) => [key, withoutDcs(inner)]));
 }
 
 const pick = (payload: Record<string, unknown>, keys: string[]): Record<string, unknown> =>
@@ -270,14 +335,15 @@ function moveWords(text: string, names: string[]): string {
       const kept = keptNames(list, names);
       return kept === list ? whole : kept ? whole.replace(list, kept) : '. The walk is interrupted.';
     })
+    .replace(/ Drags (.+?) along\./, (whole, list: string) => {
+      const kept = keptNames(list, names);
+      return kept === list ? whole : kept ? ` Drags ${kept} along.` : '';
+    })
     .replace(/ Leaves the reach of (.+?)\.(?= |$)/, (whole, list: string) => {
       const kept = keptNames(list, names);
       return kept === list ? whole : kept ? ` Leaves the reach of ${kept}.` : '';
     });
 }
-
-/** What a line about an unseen target may keep from its payload: the party member's own action and roll. */
-const UNSEEN_TARGET_KEYS = ['action', 'roll', 'natural', 'advantage', 'hit', 'critical', 'out_of_turn', 'type'];
 
 /** Numbers that identify rows or records, never combatants: kept even on a line about an unseen target. */
 const NON_COMBATANT_ID_KEYS = [
@@ -297,51 +363,128 @@ const NON_COMBATANT_ID_KEYS = [
   'log_from',
   'reverted_log_ids',
 ];
-const TARGET_SAFE_KEYS = [...UNSEEN_TARGET_KEYS, ...NON_COMBATANT_ID_KEYS];
 
-/** A target's own words with amounts, hit points, AC, save results and conditions taken out. */
-function targetWords(text: string, names: string[]): string {
-  return unseenWords(text, names)
-    .replace(/\s*\([^)]*\b(?:save|check|HP)\b[^)]*\)/gi, '')
-    .replace(/\s*\([^)]*\d+d\d+[^)]*\)/gi, '')
-    .replace(/\s*\(\s*-?\d+\s*,\s*-?\d+\s*\)/g, '')
-    .replace(/\b\d+(?:d\d+)?\s+(?=(?:[a-z]+\s+)?(?:damage|hit points?|HP|temporary hit points?|ft|feet)\b)/gi, '')
-    .replace(/\s+vs (?:AC|DC) \d+/gi, '')
-    .replace(/\b(?:AC|DC)\s+\d+/gi, '')
-    .replace(/\b(save|check) \d+\b/gi, '$1')
-    .replace(
-      /\b(?:is|are|falls?|drops?|dies?|becomes?|keeps?)\s+(?:now\s+)?(?:knocked\s+)?(?:slowed|sapped|prone|dead|unconscious|restrained|grappled|stunned|incapacitated|charmed|frightened|poisoned|blinded|deafened|petrified|paralyzed|turned|knocked out|its feet)\b[^.;]*/gi,
-      '',
-    )
-    .replace(/\bdrops dead\b/gi, '')
-    .replace(/\b\d+d\d+\b/gi, '')
-    .replace(/\b\d+\b/g, '')
-    .replace(/\(\s*\)|\[\s*\]/g, '')
-    .replace(/\s+/g, ' ')
-    .replace(/\s+([.,;:])/g, '$1')
-    .trim();
+/** What a party member's own attack on an unseen target may keep: its action and its own roll. */
+const ATTACK_KEYS = ['action', 'roll', 'natural', 'advantage', 'hit', 'critical', 'out_of_turn', ...NON_COMBATANT_ID_KEYS];
+
+/** The payload fields that name what was done, first found first used. */
+const NAMING_KEYS = ['feature', 'spell', 'action', 'mastery'];
+
+/** What a line about an unseen target may keep: the names of what was done and the record ids. */
+const TARGET_SAFE_KEYS = ['property', ...NAMING_KEYS, 'out_of_turn', ...NON_COMBATANT_ID_KEYS];
+
+/** Lines that only tell what became of the target: about an unseen one they are left out whole. */
+const CONSEQUENCE_KINDS = new Set([
+  'condition',
+  'effect_start',
+  'effect_end',
+  'effect_tick',
+  'downed',
+  'kill',
+  'knock_out',
+  'mastery_end',
+  'grapple_end',
+  'note',
+  'death_save',
+  'concentration',
+  'join',
+  'initiative',
+  'turn_start',
+  'turn_end',
+  'hide_end',
+  'move',
+  'move_blocked',
+]);
+
+/** The standard actions whose line names the action by its kind alone. */
+const KIND_NAMES: Record<string, string> = { grapple: 'Grapple', shove: 'Shove', stabilize: 'first aid' };
+
+/** An engine id ("escape_grapple") in plain words; a name already in words stays as it is. */
+const plainName = (name: string): string => (/^[a-z_]+$/.test(name) ? `${name.charAt(0).toUpperCase()}${name.slice(1).replace(/_/g, ' ')}` : name);
+
+/** What a line says was done: the first naming field its payload carries, or null. */
+function deedOf(kind: string, p: Record<string, unknown>): string | null {
+  if (kind === 'mastery' && typeof p.property === 'string' && p.property) return p.property;
+  for (const key of NAMING_KEYS) {
+    const value = p[key];
+    if (typeof value === 'string' && value) return plainName(value);
+  }
+  return KIND_NAMES[kind] ?? null;
+}
+
+/**
+ * The sentence for a line a seen creature wrote about an unseen target, built from the line's fields alone:
+ * what the actor did, never what became of the target. Null where the line is only about the target.
+ */
+function aimedAtUnseen(
+  entry: CombatLogEntry,
+  actor: string,
+  p: Record<string, unknown>,
+  named: (id: number) => string,
+  told: (text: string) => boolean,
+): { text: string; payload: Record<string, unknown> } | null {
+  if (CONSEQUENCE_KINDS.has(entry.kind)) return null;
+  const deed = deedOf(entry.kind, p);
+  // A Cleave offer says only where the next swing may go: the candidates, as the party may name them.
+  if (entry.kind === 'mastery' && p.property === 'Cleave' && Array.isArray(p.cleave_targets) && p.cleave_targets.length > 0) {
+    const into = (p.cleave_targets as number[]).map(named).join(' or ');
+    return { text: `${actor} may cleave on into ${into}: one more swing that spends no further attack.`, payload: pick(p, TARGET_SAFE_KEYS) };
+  }
+  switch (entry.kind) {
+    case 'attack': {
+      const action = typeof p.action === 'string' ? ` with ${p.action}` : '';
+      // The notes are the party's own copy, written with the line; one that still names an unseen creature goes.
+      const notes = Array.isArray(p.notes) ? (p.notes as unknown[]).filter((note): note is string => typeof note === 'string' && !told(note)) : undefined;
+      return {
+        text: `${actor} attacks ${UNSEEN_WORDS}${action}: ${outcome(p)}.`,
+        payload: { ...pick(p, ATTACK_KEYS), ...(notes ? { notes } : {}) },
+      };
+    }
+    case 'damage':
+    case 'feature_damage': {
+      const type = typeof p.type === 'string' && p.type ? `${p.type} ` : '';
+      return { text: `${UNSEEN_NAME} takes ${type}damage.`, payload: pick(p, ['type', ...NON_COMBATANT_ID_KEYS]) };
+    }
+    case 'save':
+    case 'feature_save':
+      return {
+        text: deed ? `${actor}'s ${deed} reaches ${UNSEEN_WORDS}.` : `${actor} acts against ${UNSEEN_WORDS}.`,
+        payload: pick(p, TARGET_SAFE_KEYS),
+      };
+    default:
+      return {
+        text: deed ? `${actor} uses ${deed} on ${UNSEEN_WORDS}.` : `${actor} acts against ${UNSEEN_WORDS}.`,
+        payload: pick(p, TARGET_SAFE_KEYS),
+      };
+  }
+}
+
+/** Payload keys that number the order with the unseen in it, which the player's order leaves out. */
+const ORDER_KEYS = ['turn_index', 'order'];
+
+/** The names a set of lines may need: every combatant of the fights the lines are about. */
+interface Names {
+  nameOf: Map<number, string>;
 }
 
 /**
  * One player log line with every creature the party could not perceive when it was written left unnamed and
  * unplaced, or null where the line is about such a creature alone. A line written in plain view stays as it was.
  */
-function maskLine(entry: CombatLogEntry, nameOf: Map<number, string>): CombatLogEntry | null {
+function maskLine(entry: CombatLogEntry, { nameOf }: Names): CombatLogEntry | null {
   const raw = entry.payload;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !(UNSEEN_KEY in raw)) return entry;
   const { [UNSEEN_KEY]: stamped, ...p } = raw as Record<string, unknown>;
   const unseen = new Set<number>(Array.isArray(stamped) ? (stamped as number[]) : []);
   const names = byLength([...unseen].map((id) => nameOf.get(id)));
+  const seen = byLength([...nameOf].filter(([id]) => !unseen.has(id)).map(([, name]) => name));
+  const words = (text: string): string => (mentions(text, names, seen) ? unseenWords(text, names, seen) : text);
   const actorU = entry.actor_id !== null && unseen.has(entry.actor_id);
   const targetU = entry.target_id !== null && unseen.has(entry.target_id);
-  const dropTurnIndex = (payload: Record<string, unknown>): Record<string, unknown> => {
-    if (unseen.size === 0 || !('turn_index' in payload)) return payload;
-    const { turn_index: _index, ...rest } = payload;
-    return rest;
-  };
-  const clean: CombatLogEntry = { ...entry, payload: dropTurnIndex(p) };
-  if (!actorU && !targetU && !refersTo(p, '', unseen) && !mentions(entry.text, names) && !mentions(JSON.stringify(p), names)) {
-    return clean;
+  const unordered = (payload: Record<string, unknown>): Record<string, unknown> =>
+    unseen.size === 0 ? payload : Object.fromEntries(Object.entries(payload).filter(([key]) => !ORDER_KEYS.includes(key)));
+  if (!actorU && !targetU && !refersTo(p, '', unseen) && !mentions(entry.text, names, seen) && !mentions(JSON.stringify(p), names, seen)) {
+    return { ...entry, payload: unordered(p) };
   }
   const actorName = entry.actor_id === null ? undefined : nameOf.get(entry.actor_id);
   const targetName = entry.target_id === null ? undefined : nameOf.get(entry.target_id);
@@ -349,82 +492,70 @@ function maskLine(entry: CombatLogEntry, nameOf: Map<number, string>): CombatLog
     ...entry,
     actor_id: actorU ? null : entry.actor_id,
     target_id: targetU ? null : entry.target_id,
-    text: mentions(text, names) ? unseenWords(text, names) : text,
-    payload: dropTurnIndex(payload),
+    text: words(text),
+    payload: unordered(payload),
   });
+  const scrubbed = (payload: Record<string, unknown>): Record<string, unknown> =>
+    scrubPayload(payload, '', unseen, names, seen) as Record<string, unknown>;
+  // A line a seen creature wrote about an unseen one is rebuilt from its fields, never edited from the engine's words.
   if (targetU && !actorU) {
     if (entry.actor_id === null) return null;
-    if (entry.kind === 'attack') {
-      const action = typeof p.action === 'string' ? ` with ${p.action}` : '';
-      return line(`${actorName ?? 'Someone'} attacks something unseen${action}: ${outcome(p)}.`, pick(p, TARGET_SAFE_KEYS) as Record<string, unknown>);
-    }
-    if (entry.kind === 'damage' || entry.kind === 'feature_damage') {
-      const type = typeof p.type === 'string' && p.type ? `${p.type} ` : '';
-      return line(`${UNSEEN_NAME} takes ${type}damage.`, pick(p, ['type', ...NON_COMBATANT_ID_KEYS]) as Record<string, unknown>);
-    }
-    if (entry.kind === 'save') {
-      const action = typeof p.action === 'string' && p.action ? ` by ${p.action}` : '';
-      return line(`${UNSEEN_NAME} is caught${action}.`, pick(p, TARGET_SAFE_KEYS) as Record<string, unknown>);
-    }
-    const payload = pick(p, TARGET_SAFE_KEYS) as Record<string, unknown>;
-    const scrubbed = scrubPayload(payload, '', unseen, names) as Record<string, unknown>;
-    return line(targetWords(entry.text, names), scrubbed);
+    const named = (id: number): string => (unseen.has(id) ? UNSEEN_WORDS : (nameOf.get(id) ?? UNSEEN_WORDS));
+    const rebuilt = aimedAtUnseen(entry, actorName ?? 'Someone', p, named, (text) => mentions(text, names, seen));
+    return rebuilt ? line(rebuilt.text, rebuilt.payload) : null;
   }
-  switch (entry.kind) {
-    case 'turn_start':
-      return actorU ? line(`${UNSEEN_NAME} takes its turn.`, pick(p, ['round'])) : line(entry.text, scrubPayload(p, '', unseen, names) as Record<string, unknown>);
-    case 'turn_end':
-    case 'initiative':
-      if (actorU) return null;
-      break;
-    case 'hide_end':
-      if (actorU) return line(`${UNSEEN_NAME} gives itself away.`, {});
-      break;
-    case 'attack':
-      if (actorU && (targetU || entry.target_id === null)) return null;
-      if (actorU) {
-        return line(`${targetName ?? 'Someone'} is attacked by something unseen: ${outcome(p)}.`, pick(p, ['hit', 'critical', 'opportunity_attack']));
-      }
-      if (targetU) {
-        const notes = Array.isArray(p.notes) ? (p.notes as string[]).filter((note) => !mentions(note, names)) : undefined;
-        const action = typeof p.action === 'string' ? ` with ${p.action}` : '';
-        return line(`${actorName ?? 'Someone'} attacks something unseen${action}: ${outcome(p)}.`, {
-          ...pick(p, ['action', 'roll', 'natural', 'advantage', 'hit', 'critical', 'out_of_turn']),
-          ...(notes ? { notes } : {}),
-        });
-      }
-      break;
-    case 'damage':
-    case 'feature_damage':
-      if (actorU && (targetU || entry.target_id === null)) return null;
-      if (actorU) {
+  if (actorU) {
+    // Anything an unseen creature does on its own stays unseen; what it does to the party reads without its name, place or numbers.
+    switch (entry.kind) {
+      case 'turn_start':
+        return line(`${UNSEEN_NAME} takes its turn.`, pick(p, ['round']));
+      case 'hide_end':
+        return line(`${UNSEEN_NAME} gives itself away.`, {});
+      case 'attack':
+        if (targetU || entry.target_id === null) return null;
+        return line(`${targetName ?? 'Someone'} is attacked by ${UNSEEN_WORDS}: ${outcome(p)}.`, pick(p, ['hit', 'critical', 'opportunity_attack']));
+      case 'damage':
+      case 'feature_damage': {
+        if (targetU || entry.target_id === null) return null;
         const type = typeof p.type === 'string' && p.type ? `${p.type} ` : '';
         return line(
           `${targetName ?? 'Someone'} takes ${String(p.applied ?? p.amount ?? 0)} ${type}damage from an unseen attacker.`,
           pick(p, ['applied', 'amount', 'type', 'hp_current', 'hp_max', 'temp_hp', 'absorbed_by_temp_hp', 'dead', 'downed']),
         );
       }
-      if (targetU) {
-        const type = typeof p.type === 'string' && p.type ? `${p.type} ` : '';
-        return line(`${UNSEEN_NAME} takes ${type}damage.`, pick(p, ['type']));
+      default: {
+        if (targetU || entry.target_id === null) return null;
+        const kept = withoutDcs(scrubbed(p)) as Record<string, unknown>;
+        for (const key of POSITION_KEYS) delete kept[key];
+        return line(scrub(entry.text), kept);
       }
-      break;
-    case 'move':
-      if (actorU) return null;
-      return line(moveWords(entry.text, names), scrubPayload(p, '', unseen, names) as Record<string, unknown>);
-    default:
-      break;
+    }
   }
-  // Anything an unseen creature does on its own stays unseen; what it does to the party reads without its name or place.
-  if (actorU && (entry.target_id === null || targetU)) return null;
-  if (targetU && entry.actor_id === null) return null;
-  const scrubbed = scrubPayload(targetU ? withoutNumbers(p) : p, '', unseen, names) as Record<string, unknown>;
-  if (actorU) for (const key of POSITION_KEYS) delete scrubbed[key];
-  return line(entry.text, scrubbed);
+  // Neither actor nor target is unseen, but the line names or points at one: it goes without it.
+  switch (entry.kind) {
+    case 'move':
+      return line(moveWords(entry.text, names), scrubbed(p));
+    case 'action': {
+      // An area's summary line names the creatures it reached: the unseen are left out of it.
+      const targets = Array.isArray(p.targets) ? (p.targets as unknown[]).filter((id): id is number => typeof id === 'number') : [];
+      const all = targets.map((id) => nameOf.get(id) ?? '').join(', ');
+      const kept = targets.filter((id) => !unseen.has(id)).map((id) => nameOf.get(id) ?? '');
+      const text = targets.length > 0 && all ? entry.text.replace(` on ${all}.`, kept.length > 0 ? ` on ${kept.join(', ')}.` : '.') : entry.text;
+      // An escape from an unseen grappler names none of its numbers.
+      const grappler = typeof p.grappler_id === 'number' && unseen.has(p.grappler_id);
+      return grappler ? line(scrub(text), withoutDcs(scrubbed(p)) as Record<string, unknown>) : line(text, scrubbed(p));
+    }
+    case 'encounter_end': {
+      const defeated = Array.isArray(p.defeated) ? (p.defeated as unknown[]).filter((name) => typeof name !== 'string' || !names.includes(name)) : undefined;
+      return line(entry.text, scrubbed({ ...p, ...(defeated ? { defeated } : {}) }));
+    }
+    default:
+      return line(entry.text, scrubbed(p));
+  }
 }
 
-/** Every creature name a set of stamped lines may need, read in one query. */
-function namesFor(db: Db, entries: CombatLogEntry[]): Map<number, string> {
+/** Every combatant name the fights of a set of stamped lines hold, read in one query. */
+function namesFor(db: Db, entries: CombatLogEntry[]): Names {
   const ids = new Set<number>();
   for (const entry of entries) {
     const stamped = (entry.payload as Record<string, unknown> | null)?.[UNSEEN_KEY];
@@ -433,12 +564,13 @@ function namesFor(db: Db, entries: CombatLogEntry[]): Map<number, string> {
     if (entry.actor_id !== null) ids.add(entry.actor_id);
     if (entry.target_id !== null) ids.add(entry.target_id);
   }
-  if (ids.size === 0) return new Map();
-  const rows = db.prepare(`SELECT id, name FROM combatant WHERE id IN (${[...ids].map(() => '?').join(', ')})`).all(...ids) as Array<{
-    id: number;
-    name: string;
-  }>;
-  return new Map(rows.map((row) => [row.id, row.name]));
+  if (ids.size === 0) return { nameOf: new Map() };
+  const rows = db
+    .prepare(
+      `SELECT id, name FROM combatant WHERE encounter_id IN (SELECT encounter_id FROM combatant WHERE id IN (${[...ids].map(() => '?').join(', ')}))`,
+    )
+    .all(...ids) as Array<{ id: number; name: string }>;
+  return { nameOf: new Map(rows.map((row) => [row.id, row.name])) };
 }
 
 const stamped = (entry: CombatLogEntry): boolean =>
@@ -458,11 +590,23 @@ export function unseenNames(sight: PartySight, combatants: Combatant[]): string[
   return byLength(combatants.filter((c) => sight.unseen.has(c.id)).map((c) => c.name));
 }
 
+/** The names of the creatures the party perceives in this fight, which a rewording never touches. */
+export function seenNames(sight: PartySight, combatants: Combatant[]): string[] {
+  return byLength(combatants.filter((c) => !sight.unseen.has(c.id)).map((c) => c.name));
+}
+
+/** A free text of this fight with no unseen creature named and every seen one left exactly as it was. */
+export function playerText(sight: PartySight, combatants: Combatant[], text: string): string {
+  if (sight.unseen.size === 0) return text;
+  const names = unseenNames(sight, combatants);
+  const seen = seenNames(sight, combatants);
+  return mentions(text, names, seen) ? unseenWords(text, names, seen) : text;
+}
+
 /** A roll purpose with every unseen creature's name put in plain words; unchanged with no active fight or nothing unseen. */
 export function playerPurpose(db: Db, campaignId: number, purpose: string): string {
   const { sight, combatants } = sightNow(db, campaignId);
-  if (sight.unseen.size === 0) return purpose;
-  return unseenWords(purpose, unseenNames(sight, combatants));
+  return playerText(sight, combatants, purpose);
 }
 
 /** Whether a payload is a reaction card. */
@@ -490,7 +634,7 @@ export function playerEvent(db: Db, event: GameEvent): GameEvent {
   const sight = partySight(combatants);
   if (sight.unseen.size === 0) return event;
   const names = unseenNames(sight, combatants);
-  const text = mentions(event.text, names) ? unseenWords(event.text, names) : event.text;
+  const text = playerText(sight, combatants, event.text);
   let maskedPayload: unknown = event.payload;
   if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
     const raw = payload as Record<string, unknown>;
@@ -517,12 +661,16 @@ export function playerEvent(db: Db, event: GameEvent): GameEvent {
   };
 }
 
-/** Recent event texts as the player may read them, judged by what the party perceives now. */
+/** Recent event texts as the player may read them, judged by what the party perceives now, or perceived as its last fight ended. */
 export function playerEventTexts<T extends { text: string }>(db: Db, campaignId: number, events: T[]): T[] {
-  const { sight, combatants } = sightNow(db, campaignId);
+  const last = db.prepare('SELECT id FROM encounter WHERE campaign_id = ? ORDER BY id DESC LIMIT 1').get(campaignId) as { id: number } | undefined;
+  const combatants = last ? listCombatants(db, last.id) : [];
+  const sight = partySight(combatants);
   if (sight.unseen.size === 0) return events;
-  const names = unseenNames(sight, combatants);
-  return events.map((event) => (mentions(event.text, names) ? { ...event, text: unseenWords(event.text, names) } : event));
+  return events.map((event) => {
+    const text = playerText(sight, combatants, event.text);
+    return text === event.text ? event : { ...event, text };
+  });
 }
 
 /** The player's copy of a reaction card: no unseen name, and no id of a creature left out of the copy. */
@@ -542,12 +690,11 @@ export function playerReaction<T>(db: Db, second: T | number, third?: T): T {
   }
   const sight = partySight(combatants);
   if (sight.unseen.size === 0) return card;
-  const names = unseenNames(sight, combatants);
   const visit = (value: unknown, key: string): unknown => {
-    if (typeof value === 'string') return unseenWords(value, names);
+    if (typeof value === 'string') return playerText(sight, combatants, value);
     if (typeof value === 'number') {
       if (!sight.unseen.has(value)) return value;
-      if (REF_KEYS.has(key) || key === 'trigger_id') return absentFrom(sight, value) ? null : value;
+      if (ID_KEYS.has(key)) return absentFrom(sight, value) ? null : value;
       return value;
     }
     if (Array.isArray(value)) return value.map((one) => visit(one, key));

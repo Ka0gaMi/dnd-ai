@@ -1,7 +1,7 @@
 import type { Express, Response } from 'express';
 import type { Db } from '../../db/connection.js';
 import { previewAttack, previewMove, PreviewRefusal } from '../../combat/preview.js';
-import { sightNow, unseenNames, unseenWords } from '../../combat/player-view.js';
+import { playerText, sightNow } from '../../combat/player-view.js';
 
 /** A query value that is a whole number, or null. */
 const whole = (value: unknown): number | null =>
@@ -14,7 +14,7 @@ function answer(db: Db, campaignId: number, res: Response, run: () => unknown): 
   } catch (err) {
     if (err instanceof PreviewRefusal) {
       const { sight, combatants } = sightNow(db, campaignId);
-      res.status(err.status).json({ error: unseenWords(err.message, unseenNames(sight, combatants)) });
+      res.status(err.status).json({ error: playerText(sight, combatants, err.message) });
       return;
     }
     throw err;

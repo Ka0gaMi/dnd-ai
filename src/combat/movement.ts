@@ -606,8 +606,8 @@ export function opportunityAttackOn(attacker: Combatant, target: Combatant): boo
   return attacker.flags.opportunity_against?.includes(target.id) === true && !attacker.flags.no_opportunity_attacks;
 }
 
-/** A ranged attack with a hostile that can see you within 5 ft is rushed: disadvantage. */
-export function crowdedShot(db: Db, encounter: EncounterRow, attacker: Combatant): string | null {
+/** A ranged attack with a hostile that can see you within 5 ft is rushed: disadvantage. The hostile, or null. */
+export function crowdedShot(db: Db, encounter: EncounterRow, attacker: Combatant): Combatant | null {
   const map = encounterMap(encounter);
   const foe = listCombatants(db, encounter.id).find(
     (c) =>
@@ -620,7 +620,7 @@ export function crowdedShot(db: Db, encounter: EncounterRow, attacker: Combatant
       !c.conditions.includes('blinded') &&
       hasLineOfSight(map, c, attacker),
   );
-  return foe ? `${foe.name} is within 5 ft` : null;
+  return foe ?? null;
 }
 
 const SIZE_ORDER: SizeCode[] = ['T', 'S', 'M', 'L', 'H', 'G'];

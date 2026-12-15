@@ -226,6 +226,27 @@ export function settleLayout(
   return done(open, retries + 1, true, at);
 }
 
+/**
+ * A name no other combatant of the fight has: the name itself while it has no namesake, else the next number after
+ * the highest its namesakes carry ('Goblin' beside 'Goblin' becomes 'Goblin 2', beside 'Goblin 3' 'Goblin 4').
+ * Nobody already placed is renamed.
+ */
+export function uniqueName(placed: Array<{ name: string }>, name: string): string {
+  const taken = new Set(placed.map((c) => c.name));
+  const numbered = new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} (\\d+)$`);
+  let next = 2;
+  let namesake = taken.has(name);
+  for (const one of taken) {
+    const found = numbered.exec(one);
+    if (!found) continue;
+    namesake = true;
+    next = Math.max(next, Number(found[1]) + 1);
+  }
+  if (!namesake) return name;
+  while (taken.has(`${name} ${next}`)) next += 1;
+  return `${name} ${next}`;
+}
+
 const startsAlive = (kind: Combatant['kind'], sheet: CombatSheet | null, hpMax: number): boolean =>
   (sheet ? sheet.hp_current : hpMax) > 0 || (kind !== 'monster' && sheet?.status !== 'dead');
 
@@ -259,7 +280,7 @@ export function addToEncounter(
     kind: input.kind,
     character_id: input.sheet?.id ?? null,
     stat_block: input.statBlock ?? null,
-    name: input.name,
+    name: uniqueName(placed, input.name),
     team: input.team,
     x: at.x,
     y: at.y,
@@ -502,14 +523,23 @@ export async function startEncounter(db: Db, input: StartEncounterInput) {
     partyTokens.push(token);
   }
   const enemies: CombatantPortraitTarget[] = [];
+  // Creatures of one name are numbered across every entry, as one entry's own are, so no two share a name.
+  const namesakes = new Map<string, number>();
+  for (const [index, spec] of input.enemies.entries()) {
+    const base = spec.name ?? enemyBlocks[index]!.name;
+    namesakes.set(base, (namesakes.get(base) ?? 0) + (spec.count ?? 1));
+  }
+  const numbered = new Map<string, number>();
   for (const [index, spec] of input.enemies.entries()) {
     const block = applyActionOverrides(enemyBlocks[index]!, spec.actions ?? []);
     const count = spec.count ?? 1;
     for (let i = 0; i < count; i += 1) {
       const base = spec.name ?? block.name;
+      const nth = (numbered.get(base) ?? 0) + 1;
+      numbered.set(base, nth);
       const placed = addToEncounter(db, encounter, {
         kind: 'monster',
-        name: count > 1 ? `${base} ${i + 1}` : base,
+        name: (namesakes.get(base) ?? 0) > 1 ? `${base} ${nth}` : base,
         team: 'enemy',
         statBlock: block,
         ...foesAt.shift()!,
