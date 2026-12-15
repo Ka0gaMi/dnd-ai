@@ -29,7 +29,7 @@ export const TWELVE_CONDITIONS = [
   'Invisible', 'Paralyzed', 'Poisoned', 'Prone', 'Restrained', 'Stunned',
 ];
 
-const LONG_SENTENCE =
+export const LONG_SENTENCE =
   'The wardens of the Westmarch Watch, the salt factors of the coast road and the silver reeves of Fairbrook all claim the same cart, and none of them will say why it burned at the ford.';
 
 // --- the party of six -------------------------------------------------------

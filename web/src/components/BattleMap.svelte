@@ -8,15 +8,30 @@
   import { Line } from 'konva/lib/shapes/Line';
   import { Rect } from 'konva/lib/shapes/Rect';
   import { Text } from 'konva/lib/shapes/Text';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { getTactics } from '../lib/api';
   import { reachable, visibleHp } from '../lib/combat.svelte';
   import { LEGEND_ITEMS, featureNotes, terrainWord, tokenTooltip } from '../lib/mapkey';
   import { tooltipPosition, type AnchorRect } from '../lib/tooltip';
   import { TacticsCache } from '../lib/tactics';
+  import type { Aim, MovePlan, TurnController } from '../lib/turn.svelte';
   import type { BattleState, Combatant, CombatLogEntry } from '../lib/types';
+  import { strings } from '../shell/strings';
 
-  let { battle, log, campaignId }: { battle: BattleState; log: CombatLogEntry[]; campaignId: number } = $props();
+  let {
+    battle,
+    log,
+    campaignId,
+    turn = null,
+  }: {
+    battle: BattleState;
+    log: CombatLogEntry[];
+    campaignId: number;
+    /** In a fight the window runs: the turn controls the map previews and clicks for. */
+    turn?: TurnController | null;
+  } = $props();
+
+  const words = strings.battle.map;
 
   const MIN_CELL = 12;
   const MAX_CELL = 34;
@@ -41,6 +56,7 @@
     who: string | null;
     targetId: number | null;
     lines: string[];
+    plan: string[];
   } | null>(null);
 
   let tipEl = $state<HTMLDivElement | null>(null);
@@ -66,6 +82,8 @@
   let terrainLayer: Layer | null = null;
   let tokenLayer: Layer | null = null;
   let fxLayer: Layer | null = null;
+  /** The walk the server previewed, the keyboard's cell cursor and the chosen foe. */
+  let planLayer: Layer | null = null;
   const tokens = new Map<number, Group>();
   let drawnAttack = 0;
   /** Attacks from before the window opened are history, not something to flash on screen. */
@@ -93,6 +111,7 @@
   const nameOf = (id: number): string => names.get(id) ?? 'someone';
   /** Cover answers only hold while the fight stands still: the newest log entry dates them. */
   const stateVersion = $derived(log[0]?.id ?? 0);
+  const acting = $derived(turn?.canAct ?? false);
 
   const reduceMotion = (): boolean =>
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -460,6 +479,90 @@
     }, ATTACK_MS);
   }
 
+  /** The server's walk as a line of dots to an outlined cell; a walk that leaves a foe's reach is dashed in the warning colour. */
+  function drawPlan(
+    colours: ReturnType<typeof palette>,
+    plan: MovePlan | null,
+    cursor: { x: number; y: number } | null,
+    targetId: number | null,
+    aim: Aim | null,
+  ): void {
+    const layer = planLayer;
+    if (!layer) return;
+    layer.destroyChildren();
+    const mid = (x: number, y: number): number[] => [(x + 0.5) * cell, (y + 0.5) * cell];
+    const actor = turn?.actor ?? null;
+    if (plan && actor) {
+      const { preview } = plan;
+      const warn = preview.provokes.length > 0;
+      const colour = !preview.reachable ? colours.bad : warn ? colours.warn : colours.accent;
+      const steps = preview.path.filter((p) => p.x !== actor.x || p.y !== actor.y);
+      if (preview.reachable && steps.length > 0) {
+        const start = mid(actor.x + (actor.footprint - 1) / 2, actor.y + (actor.footprint - 1) / 2);
+        layer.add(
+          new Line({
+            points: [...start, ...steps.flatMap((p) => mid(p.x, p.y))],
+            stroke: colour,
+            strokeWidth: 2.5,
+            dash: warn ? [6, 4] : undefined,
+            lineCap: 'round',
+            lineJoin: 'round',
+          }),
+        );
+        for (const p of steps) {
+          const [x, y] = mid(p.x, p.y);
+          layer.add(new Circle({ x, y, radius: Math.max(2, cell * 0.1), fill: colour }));
+        }
+      }
+      layer.add(
+        new Rect({
+          x: plan.cell.x * cell + 1.5,
+          y: plan.cell.y * cell + 1.5,
+          width: cell - 3,
+          height: cell - 3,
+          stroke: colour,
+          strokeWidth: 2,
+          dash: preview.reachable ? undefined : [4, 3],
+        }),
+      );
+      if (preview.stops_at) {
+        const [x, y] = mid(preview.stops_at.x, preview.stops_at.y);
+        const r = cell * 0.22;
+        layer.add(new Rect({ x: x - r, y: y - r, width: r * 2, height: r * 2, fill: colour }));
+      }
+    }
+    if (cursor) {
+      layer.add(
+        new Rect({
+          x: cursor.x * cell + 1,
+          y: cursor.y * cell + 1,
+          width: cell - 2,
+          height: cell - 2,
+          stroke: colours.ink,
+          strokeWidth: 2,
+          dash: [3, 3],
+        }),
+      );
+    }
+    const target = targetId === null ? null : battle.combatants.find((c) => c.id === targetId);
+    if (target) {
+      const blocked = aim?.targetId === target.id && !aim.preview.can_attack;
+      const span = target.footprint * cell;
+      layer.add(
+        new Rect({
+          x: target.x * cell - 2,
+          y: target.y * cell - 2,
+          width: span + 4,
+          height: span + 4,
+          stroke: blocked ? colours.bad : colours.accent,
+          strokeWidth: 3,
+          dash: blocked ? [4, 3] : undefined,
+        }),
+      );
+    }
+    layer.batchDraw();
+  }
+
   const occupant = (cx: number, cy: number): Combatant | null =>
     battle.combatants.find(
       (c) =>
@@ -496,17 +599,34 @@
     }, HOVER_MS);
   }
 
+  /** The cell under the pointer, or null off the grid. */
+  function cellAt(event: MouseEvent): { x: number; y: number } | null {
+    const rect = host?.getBoundingClientRect();
+    if (!rect) return null;
+    const x = Math.floor((event.clientX - rect.left - GUTTER) / cell);
+    const y = Math.floor((event.clientY - rect.top - GUTTER) / cell);
+    return x < 0 || y < 0 || x >= battle.map.w || y >= battle.map.h ? null : { x, y };
+  }
+
+  /** A click acts only on the player's turn in a fight the window runs; the keys reach the same moves without a mouse. */
+  function onClick(event: MouseEvent): void {
+    const at = cellAt(event);
+    if (at && turn?.canAct) turn.clickCell(at);
+  }
+
   /** Mouse only, as agreed: the same facts are already on the cards and in the log for everyone else. */
   function onMove(event: MouseEvent): void {
     const rect = host?.getBoundingClientRect();
     if (!rect) return;
-    const cx = Math.floor((event.clientX - rect.left - GUTTER) / cell);
-    const cy = Math.floor((event.clientY - rect.top - GUTTER) / cell);
-    if (cx < 0 || cy < 0 || cx >= battle.map.w || cy >= battle.map.h) {
+    const at = cellAt(event);
+    turn?.hoverCell(at);
+    if (!at) {
       tip = null;
       clearTimeout(hoverTimer);
       return;
     }
+    const cx = at.x;
+    const cy = at.y;
     const featureIndex = battle.map.features.findIndex(
       (f) => cx >= f.x && cx < f.x + f.w && cy >= f.y && cy < f.y + f.h,
     );
@@ -523,6 +643,7 @@
       who: who ? who.name : null,
       targetId: who?.id ?? null,
       lines: who ? linesFor(who) : [],
+      plan: turn ? turn.linesAt(at) : [],
     };
     if (who) requestCover(who);
     else clearTimeout(hoverTimer);
@@ -536,7 +657,8 @@
     terrainLayer = new Layer({ listening: false, x: GUTTER, y: GUTTER });
     tokenLayer = new Layer({ listening: false, x: GUTTER, y: GUTTER });
     fxLayer = new Layer({ listening: false, x: GUTTER, y: GUTTER });
-    stage.add(axisLayer, terrainLayer, tokenLayer, fxLayer);
+    planLayer = new Layer({ listening: false, x: GUTTER, y: GUTTER });
+    stage.add(axisLayer, terrainLayer, planLayer, tokenLayer, fxLayer);
 
     const resize = new ResizeObserver(([entry]) => (width = entry?.contentRect.width ?? 0));
     resize.observe(host);
@@ -565,16 +687,41 @@
     syncTokens(colours);
     drawAttack(colours);
   });
+
+  /** The previews redraw on their own layer, so a hover never repaints the terrain. */
+  $effect(() => {
+    void theme;
+    void battle;
+    const plan = turn?.movePlan ?? null;
+    const cursor = turn?.moveMode ? turn.cursor : null;
+    const targetId = turn?.armed !== null ? (turn?.targetId ?? null) : null;
+    const aim = turn?.aim ?? null;
+    if (!stage || width === 0) return;
+    drawPlan(palette(), plan, cursor, targetId, aim);
+  });
+
+  /** The tooltip follows the previews as their answers arrive. */
+  $effect(() => {
+    void turn?.movePlan;
+    void turn?.aim;
+    const shown = untrack(() => tip);
+    if (!shown || !turn) return;
+    const [x, y] = shown.coords.split(',').map(Number);
+    untrack(() => (tip = { ...shown, plan: turn.linesAt({ x: x ?? 0, y: y ?? 0 }) }));
+  });
 </script>
 
 <section>
-  <h2 class="section-title">Battlefield</h2>
+  <h2 class="section-title">{words.title}</h2>
   <div
     class="frame"
+    class:acting
     onmousemove={onMove}
+    onclick={onClick}
     onmouseleave={() => {
       tip = null;
       clearTimeout(hoverTimer);
+      turn?.hoverCell(null);
     }}
     role="presentation"
   >
@@ -592,6 +739,7 @@
           <span class="who">{tip.who}</span>
           {#each tip.lines as line, i (i)}<span class="muted">{line}</span>{/each}
         {/if}
+        {#each tip.plan as line, i (i)}<span class="plan">{line}</span>{/each}
       </div>
     {/if}
   </div>
@@ -613,12 +761,16 @@
       {/each}
     </ul>
   {/if}
-  <p class="foot label">5 ft per cell · hover a cell for what stands there</p>
+  <p class="foot label">{turn ? `${words.foot} · ${words.footWindow}` : words.foot}</p>
 </section>
 
 <style>
   .frame {
     position: relative;
+  }
+
+  .frame.acting .map {
+    cursor: pointer;
   }
 
   .map {
@@ -646,6 +798,11 @@
 
   .tip.placed {
     visibility: visible;
+  }
+
+  .tip .plan {
+    color: var(--ink);
+    font-weight: 500;
   }
 
   .tip .who {

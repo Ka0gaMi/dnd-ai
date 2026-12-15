@@ -1,6 +1,5 @@
 {
-  "src/components/Battle.svelte": 8,
-  "src/components/BattleMap.svelte": 2,
+  "src/components/Battle.svelte": 6,
   "src/components/BuildingPlan.svelte": 2,
   "src/components/CampaignPicker.svelte": 12,
   "src/components/CharacterSheet.svelte": 22,

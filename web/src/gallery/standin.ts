@@ -4,6 +4,7 @@ import { decisionTitle } from '../lib/decisions.svelte';
 import type { OptionDetail } from '../lib/progression';
 import type { RollResult } from '../lib/types';
 import { strings } from '../shell/strings';
+import { javelinAim, retreatPreview, stepPreview } from './fixtures/fight';
 import type { FixtureWorld } from './fixtures/types';
 import { WORLDS } from './fixtures/stress';
 import { face, westmarch } from './fixtures/westmarch';
@@ -69,7 +70,7 @@ function campaignAnswer(world: FixtureWorld, method: string, rest: string[], que
     case 'decisions':
       return ok(world.decisions);
     case 'combat':
-      return ok({ undone: 'nothing', state: world.battle, log: world.combatLog });
+      return combatAnswer(world, entityId, tail, query);
     case 'rewind':
       return ok({ reverted_events: 0, cancelled_rolls: 0, checkpoint_at: '2026-12-12T18:00:00.000Z' });
     case 'rumours': {
@@ -96,6 +97,18 @@ function campaignAnswer(world: FixtureWorld, method: string, rest: string[], que
     default:
       return missing;
   }
+}
+
+/** The fight's routes: the previews answer from the fight fixtures, and the gallery never acts, so the act route refuses. */
+function combatAnswer(world: FixtureWorld, route: string | undefined, kind: string | undefined, query: URLSearchParams): StandInAnswer {
+  if (route === 'preview' && kind === 'move') {
+    const to = { x: Number(query.get('x')), y: Number(query.get('y')) };
+    const retreat = retreatPreview.path[retreatPreview.path.length - 1]!;
+    return ok(to.x === retreat.x && to.y === retreat.y ? retreatPreview : { ...stepPreview, path: [to] });
+  }
+  if (route === 'preview' && kind === 'attack') return ok(javelinAim);
+  if (route === 'act') return { status: 409, body: { error: strings.gallery.notInFixtures } };
+  return ok({ undone: 'nothing', state: world.battle, log: world.combatLog });
 }
 
 function entityAnswer(world: FixtureWorld, id: number, tail: string | undefined): StandInAnswer {

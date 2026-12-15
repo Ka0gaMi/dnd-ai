@@ -1,5 +1,10 @@
 // Fresh stores for the entries that read one: every entry gets its own, so answering a card in one leaves the rest.
+import type { Unused } from '../lib/act';
+import { CombatStore } from '../lib/combat.svelte';
 import { DecisionStore, decisionTitle } from '../lib/decisions.svelte';
+import { LIVE_DEPS, TurnController, type Aim, type MovePlan } from '../lib/turn.svelte';
+import type { BattleState } from '../lib/types';
+import { bossStep, bossUp, windowAmbush } from './fixtures/fight';
 import { RollPromptStore } from '../lib/rollprompt.svelte';
 import type { DockCard } from '../shell/dock';
 import { strings } from '../shell/strings';
@@ -26,6 +31,41 @@ export function dockCards(rolls: RollPromptStore, decisions: DecisionStore): Doc
     ...rolls.queue.map((row) => ({ kind: 'roll', key: `roll:${row.id}`, seq: row.id, label: strings.roll.heading, what: row.purpose, enter: true })),
     ...decisions.queue.map((row) => ({ kind: 'decision', key: `decision:${row.id}`, seq: row.id, label: strings.decision.kind, what: decisionTitle(row), enter: false })),
   ];
+}
+
+/** What a demo's turn controls start out showing. */
+export interface TurnSeed {
+  plan?: MovePlan;
+  aim?: Aim;
+  armed?: string;
+  targetId?: number;
+  nudge?: Unused;
+  note?: string;
+  combat?: CombatStore;
+}
+
+/** A turn controller over the gallery's stand-in, already showing what the seed says; its nudge choice is kept in memory only. */
+export function turnDemo(battle: BattleState, campaignId: number, seed: TurnSeed = {}): TurnController {
+  let off: number | null = null;
+  const turn = new TurnController(seed.combat ?? null, { ...LIVE_DEPS, nudgeOff: { read: () => off, write: (id) => (off = id) } });
+  turn.sync(battle, campaignId);
+  turn.armed = seed.armed ?? null;
+  turn.targetId = seed.targetId ?? null;
+  turn.movePlan = seed.plan ?? null;
+  turn.aim = seed.aim ?? null;
+  turn.nudge = seed.nudge ?? null;
+  turn.note = seed.note ?? null;
+  return turn;
+}
+
+/** A store mid-sweep: Bram has ended his turn, the boss is up and its next step waits behind a held queue. */
+export function sweepStore(): CombatStore {
+  const store = new CombatStore(false);
+  store.applySnapshot(windowAmbush);
+  store.applyEvent(bossUp);
+  store.holdBeatsForReaction(true);
+  store.applyEvent(bossStep);
+  return store;
 }
 
 export const noop = (): void => undefined;
