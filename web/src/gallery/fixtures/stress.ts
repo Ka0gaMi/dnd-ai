@@ -2,6 +2,7 @@
 // Still only what the player may see; the long words are long, not secret.
 import type { PendingDecision } from '../../lib/decisions.svelte';
 import type { PowerReport } from '../../lib/progression';
+import type { DiceEntry } from '../../lib/dicelog';
 import type {
   Combatant,
   CombatLogEntry,
@@ -9,7 +10,6 @@ import type {
   PartyMember,
   Pc,
   PendingRoll,
-  RollEntry,
   Snapshot,
 } from '../../lib/types';
 import type { FixtureWorld } from './types';
@@ -190,7 +190,8 @@ export const longDecision: PendingDecision = {
   resolved_at: null,
 };
 
-const longRolls: RollEntry[] = Array.from({ length: 12 }, (_, index) => ({
+const longRolls: DiceEntry[] = Array.from({ length: 12 }, (_, index) => ({
+  ...(index < 3 ? { roll_type: index === 1 ? 'save' : 'attack', roller: LONG_NAME, team: index === 2 ? 'enemy' : 'party', encounter_id: 7, log_id: 40 + index } : {}),
   key: `s${index}`,
   purpose: index === 0 ? longRoll.purpose : `Attack ${index + 1}`,
   expr: index === 0 ? longRoll.expr : '1d20+11',

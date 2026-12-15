@@ -323,6 +323,12 @@ export function reachable(map: BattleMap, combatants: Combatant[], active: Comba
   return done;
 }
 
+/** The cells shaded as reachable: none on a fight that has ended, nor on a turn that is not the party's. */
+export function reachableShown(battle: BattleState, active: Combatant | null): Set<string> {
+  if (battle.encounter.status !== 'active' || !active || active.team !== 'party') return new Set();
+  return reachable(battle.map, battle.combatants, active);
+}
+
 export interface EncounterEnd {
   encounter_id: number;
   outcome: string;
@@ -405,6 +411,8 @@ export class CombatStore {
   beatShowing = $state(false);
   /** The party member a reaction card waits on, while one holds the queue. */
   reactor = $state<string | null>(null);
+  /** A reaction card is open and holds the queue. */
+  reactionHeld = $state(false);
   /** The encounter whose full log was already asked for, so later snapshots do not refetch it. */
   private historyFor: number | null = null;
   private beats = new BeatQueue<CombatEventPayload>((payload) => this.show(payload));
@@ -449,6 +457,12 @@ export class CombatStore {
     this.show({ tool: 'act', encounter_id: reply.state.encounter.id, log: reply.log, state: reply.state });
   }
 
+  /** The watch switch's answer carries no log: its state is shown only when nothing waits, or the steps bring it. */
+  applyWatch(state: BattleState | null): void {
+    if (!state || this.beatsBusy || this.state?.encounter.id !== state.encounter.id) return;
+    this.state = dedupeState(state);
+  }
+
   /** Shows every waiting step at once, then a snapshot that waited behind them if it is newer. */
   skipBeats(): void {
     if (this.beatTimer !== null) clearTimeout(this.beatTimer);
@@ -465,6 +479,7 @@ export class CombatStore {
    */
   holdBeatsForReaction(held: boolean, reactor: string | null = null): void {
     this.reactor = held ? reactor : null;
+    this.reactionHeld = held;
     this.beats.hold(held);
     if (!held) this.pumpBeats();
   }

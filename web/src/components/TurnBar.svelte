@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { tick, untrack } from 'svelte';
-  import { nudgeText } from '../lib/act';
+  import ActionPicker from './ActionPicker.svelte';
+  import { nudgeText, type TurnButton } from '../lib/act';
   import { STALL_MS } from '../lib/fallen';
   import type { TurnController } from '../lib/turn.svelte';
   import { DOCK_HOLDS_KEYS, keySource, modalOpen } from '../shell/dock';
@@ -20,6 +21,7 @@
   } = $props();
 
   const words = strings.battle;
+  const uid = $props.id();
 
   const actor = $derived(turn.actor);
   const shownActive = $derived(turn.battle?.active ?? null);
@@ -73,6 +75,7 @@
       source: keySource(target),
       modalOpen: modalOpen(document),
       dockWaiting: document.querySelector(DOCK_HOLDS_KEYS) !== null,
+      inTurnBar: target?.closest('section.turnbar') != null,
     });
     if (handled) event.preventDefault();
   }
@@ -82,7 +85,9 @@
 
 <section class="turnbar" aria-label={words.turn.label}>
   <div class="head">
-    {#if actor}
+    {#if turn.watching}
+      <span class="who">{shownActive ? words.turn.watchingShown(shownActive.name) : words.turn.watching}</span>
+    {:else if actor}
       <span class="who">{words.turn.whose(actor.name)}</span>
       <span class="num move">{words.turn.movement(actor.movement_left)}</span>
       <ul class="economy" aria-label={words.turn.economyLabel}>
@@ -102,33 +107,47 @@
       <span class="stalled">{words.turn.stalled(shownActive.name)}</span>
       <button type="button" class="skip" onclick={() => turn.resume()}>{words.turn.resume}</button>
     {/if}
+    <button type="button" class="watch" aria-pressed={turn.watching} title={words.turn.watchLabel} aria-label={words.turn.watchLabel} onclick={() => void turn.setWatch(!turn.watching)}>
+      {words.turn.watch}
+    </button>
   </div>
+
+  {#snippet actButton(button: TurnButton, attack: boolean, reasonId: string)}
+    <button
+      type="button"
+      class="act"
+      class:off={button.unavailable !== undefined}
+      aria-pressed={attack ? turn.armed === button.name : undefined}
+      aria-expanded={!attack && (button.needs?.fields.length ?? 0) > 0 ? turn.picker?.id === button.id : undefined}
+      aria-disabled={button.unavailable !== undefined ? 'true' : undefined}
+      aria-describedby={button.unavailable !== undefined ? reasonId : undefined}
+      data-needs={button.needs ? [...new Set(button.needs.fields.filter((f) => f.required).map((f) => f.kind))].join(' ') : undefined}
+      title={button.unavailable !== undefined ? words.turn.notAvailable(button.unavailable) : button.hint}
+      onclick={() => (attack ? turn.arm(button.name) : void turn.choose(button))}>{button.text}</button
+    >
+    {#if button.unavailable !== undefined}<span id={reasonId} class="sr-only">{words.turn.notAvailable(button.unavailable)}</span>{/if}
+  {/snippet}
 
   <div class="controls">
     {#if actor}
-      {#if sorted.attacks.length > 0}
-        <div class="group" role="group" aria-label={words.turn.attacks} bind:this={attackRow}>
-          <span class="label">{words.turn.attacks}</span>
-          {#each sorted.attacks as attack (attack.id)}
-            <button
-              type="button"
-              class="act"
-              aria-pressed={turn.armed === attack.name}
-              title={attack.hint}
-              disabled={locked}
-              onclick={() => turn.arm(attack.name)}>{attack.text}</button
-            >
-          {/each}
-        </div>
-      {/if}
-      {#if sorted.uses.length > 0}
-        <div class="group" role="group" aria-label={words.turn.actions}>
-          <span class="label">{words.turn.actions}</span>
-          {#each sorted.uses as use (use.id)}
-            <button type="button" class="act" title={use.hint} disabled={locked} onclick={() => turn.use(use.name)}>{use.text}</button>
-          {/each}
-        </div>
-      {/if}
+      <div class="groups">
+        {#if sorted.attacks.length > 0}
+          <div class="group" role="group" aria-label={words.turn.attacks} bind:this={attackRow}>
+            <span class="label">{words.turn.attacks}</span>
+            <div class="buttons">
+              {#each sorted.attacks as attack, i (attack.id)}{@render actButton(attack, true, `${uid}-a${i}`)}{/each}
+            </div>
+          </div>
+        {/if}
+        {#each sorted.groups as group (group.key)}
+          <div class="group" role="group" aria-label={group.label}>
+            <span class="label">{group.label}</span>
+            <div class="buttons">
+              {#each group.buttons as button, i (button.id)}{@render actButton(button, false, `${uid}-${group.key}${i}`)}{/each}
+            </div>
+          </div>
+        {/each}
+      </div>
     {/if}
     <div class="end">
       {#if actor && turn.nudge}
@@ -144,9 +163,12 @@
       {:else if actor}
         <button type="button" class="go" disabled={locked} onclick={() => turn.endTurn()}>{words.turn.endTurn}</button>
       {/if}
-      {@render undo?.()}
+      {#if !turn.watching}{@render undo?.()}{/if}
     </div>
   </div>
+
+  <!-- Mounted with the turn, so a picker opened later takes the keyboard; it draws nothing while none is open. -->
+  {#if actor}<ActionPicker {turn} />{/if}
 
   <div class="lines">
     <p class="status" aria-live="polite">{#each turn.statusLines as line, i (i)}<span class="line">{line}</span>{/each}</p>
@@ -205,17 +227,33 @@
   .controls {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
+    align-items: flex-end;
     gap: 0.5rem 1.2rem;
   }
 
-  .group,
+  /* One row per group, the headings in a column of their own so thirty-odd buttons still read as a list. */
+  .groups {
+    display: grid;
+    gap: 0.35rem;
+    flex: 1 1 28rem;
+    min-width: 0;
+  }
+
+  .group {
+    display: grid;
+    grid-template-columns: minmax(5.5rem, max-content) minmax(0, 1fr);
+    align-items: baseline;
+    gap: 0.35rem;
+    min-width: 0;
+  }
+
+  .buttons,
   .end,
   .nudge {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.35rem;
+    gap: 0.3rem;
     min-width: 0;
   }
 
@@ -225,6 +263,43 @@
 
   .group .label {
     margin-right: 0.15rem;
+  }
+
+  /* The engine would refuse it now: a dashed edge and a fainter face, and the reason in words for every reader. */
+  .act.off {
+    border-style: dashed;
+    color: var(--ink-2);
+    cursor: not-allowed;
+  }
+
+  .act[aria-expanded='true'] {
+    border-color: var(--accent);
+    border-width: 2px;
+    font-weight: 600;
+  }
+
+  .watch {
+    margin-left: auto;
+    font-size: var(--t-13);
+  }
+
+  .watch[aria-pressed='true'] {
+    color: var(--on-accent);
+    background: var(--accent);
+    border-color: var(--accent);
+    font-weight: 600;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
   }
 
   button {

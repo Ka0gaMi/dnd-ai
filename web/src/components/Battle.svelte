@@ -59,6 +59,9 @@
   const names = $derived(new Map(battle.combatants.map((c) => [c.id, c.name])));
   const nameOf = (id: number): string => names.get(id) ?? 'someone';
 
+  /** A reaction card holds the fight: Undo waits until it is answered. */
+  const reacting = $derived(turn.combat?.reactionHeld ?? false);
+
   let confirmUndo = $state(false);
   let undoNote = $state<string | null>(null);
 
@@ -75,11 +78,13 @@
 </script>
 
 {#snippet undoControls()}
-  <button type="button" class="label undo" aria-expanded={confirmUndo} onclick={() => (confirmUndo = !confirmUndo)}>
-    {strings.battle.undo.ask}
-  </button>
-  {#if confirmUndo}
-    <button type="button" class="label undo go" onclick={undo}>{strings.battle.undo.confirm}</button>
+  {#if !reacting}
+    <button type="button" class="label undo" aria-expanded={confirmUndo} onclick={() => (confirmUndo = !confirmUndo)}>
+      {strings.battle.undo.ask}
+    </button>
+    {#if confirmUndo}
+      <button type="button" class="label undo go" onclick={undo}>{strings.battle.undo.confirm}</button>
+    {/if}
   {/if}
   {#if undoNote}<span class="muted note">{undoNote}</span>{/if}
 {/snippet}
@@ -158,6 +163,7 @@
             {#if said.caveat}
               <span class="caveat"><Help k="weapon_proficiency" text={said.caveat} /></span>
             {/if}
+            {#if action.needs?.gap}<span class="gap">{action.needs.gap}</span>{/if}
           </span>
         </li>
       {/each}
@@ -219,6 +225,11 @@
 
   .what {
     font-weight: 500;
+  }
+
+  .gap {
+    display: block;
+    font-style: italic;
   }
 
   /* "Not proficient: no proficiency bonus." sits quieter than the rest of the hint. */

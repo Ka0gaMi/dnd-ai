@@ -1,6 +1,7 @@
 // The gallery's registry: every component under src/components and src/shell, with a normal entry and its stress entries.
 // A component added without an entry here fails test/gallery.test.ts.
 import type { Component } from 'svelte';
+import ActionPicker from '../components/ActionPicker.svelte';
 import Battle from '../components/Battle.svelte';
 import BattleMap from '../components/BattleMap.svelte';
 import BuildingPlan from '../components/BuildingPlan.svelte';
@@ -65,6 +66,7 @@ import OverlayDemo from './demos/OverlayDemo.svelte';
 import ShellDemo from './demos/ShellDemo.svelte';
 import { DEFEATS, leavingReach, sixOptions } from './fixtures/cards';
 import { bossUp, javelinAim, longRefusal, retreatPreview, windowAmbush, windowStress } from './fixtures/fight';
+import { casterTurn, longTurn } from './fixtures/pickers';
 import {
   abandoned,
   defeat,
@@ -365,7 +367,40 @@ export function buildEntries(now: string = new Date().toISOString()): Entry[] {
           keyless: true,
         }),
         demo('long', TurnBar, { turn: turnDemo(bossUp.state, westmarch.campaignId, { combat: sweepStore() }), keyless: true }),
+        // Watching: the engine plays the party's turn too, and only the switch and Skip are live.
+        demo('long', TurnBar, { turn: turnDemo({ ...windowAmbush, encounter: { ...windowAmbush.encounter, auto_party: true } }, westmarch.campaignId), keyless: true }),
         demo('empty', TurnBar, { turn: turnDemo({ ...empty.battle, encounter: { ...empty.battle.encounter, driver: 'window' } }, EMPTY_ID), keyless: true }),
+      ],
+    },
+    {
+      file: 'components/ActionPicker.svelte', group: 'line', wide: true,
+      normal: demo('normal', ActionPicker, { turn: turnDemo(casterTurn, westmarch.campaignId, { picker: { id: 'help', picks: { target_id: { kind: 'creature', id: 1 } } } }) }),
+      stress: [
+        // A slot choice that reaches three creatures, all three picked.
+        demo('long', ActionPicker, {
+          turn: turnDemo(casterTurn, westmarch.campaignId, {
+            picker: { id: 'cast:Hold Person', picks: { slot_level: { kind: 'choice', options: [2] }, target_ids: { kind: 'creatures', ids: [3, 4, 6] } }, keyed: 7 },
+          }),
+        }),
+        // An area centred on a cell, picked on the Goblin Boss.
+        demo('long', ActionPicker, {
+          turn: turnDemo(casterTurn, westmarch.campaignId, { picker: { id: 'cast:Flame Strike', picks: { slot_level: { kind: 'choice', options: [0] }, point: { kind: 'point', at: { x: 9, y: 4 } } } } }),
+        }),
+        // Two picks of a multiple choice, the second showing the field that waits on it.
+        demo('long', ActionPicker, {
+          turn: turnDemo(casterTurn, westmarch.campaignId, { picker: { id: 'feature:rallying_cry', picks: { option: { kind: 'choice', options: [0, 1] } } } }),
+        }),
+        // The whole turn bar of a level 11 caster: unavailable actions disabled with their reasons, a picker open.
+        demo('long', TurnBar, {
+          turn: turnDemo(casterTurn, westmarch.campaignId, { picker: { id: 'cast:Hold Person', picks: { slot_level: { kind: 'choice', options: [0] } } } }),
+          keyless: true,
+        }),
+        demo('long', ActionPicker, {
+          turn: turnDemo(longTurn, westmarch.campaignId, { picker: { id: 'ready', picks: { trigger: { kind: 'text', value: stress.card.why } }, error: longRefusal } }),
+        }),
+        demo('narrow', ActionPicker, {
+          turn: turnDemo(casterTurn, westmarch.campaignId, { picker: { id: 'cast:Hold Person', picks: { slot_level: { kind: 'choice', options: [1] } } } }),
+        }),
       ],
     },
     {

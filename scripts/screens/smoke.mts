@@ -1,6 +1,7 @@
 // The screenshot gate's smoke: one real turn of a seeded window-run fight, played by keys alone in a browser.
 // It moves one cell, readies and makes an attack, answers the roll cards with Enter, ends the turn, watches the
-// other side's steps shown one after the other with Skip offered, and waits for the turn to come back.
+// other side's steps shown one after the other with Skip offered, waits for the turn to come back, then opens a
+// picker for an action that needs a creature, picks it by Tab and Space and sends it with Space on "Do it".
 import type { Browser, Page } from 'playwright-core';
 import type { Finding } from './checks.mjs';
 
@@ -122,6 +123,22 @@ export async function runSmoke(browser: Browser, base: string, campaignId: numbe
     const spread = shown.at(-1)!.at - shown[0]!.at;
     if (spread < 300) fail(`the other side’s steps all landed within ${Math.round(spread)} ms, not one after the other`);
     done.push(`saw ${lines.size} steps of the other side one after the other with Skip offered`, 'the turn came back');
+
+    // An action that needs a creature (not an attack, whose quick path is above): opened, picked and sent by keys alone.
+    const needing = page.locator(`${TURN} .act[data-needs~="creature"]:not([aria-disabled="true"]):not([aria-pressed])`).first();
+    await needing.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => fail('no action that needs a creature was offered'));
+    const what = ((await needing.textContent()) ?? '').trim();
+    await needing.focus();
+    await page.keyboard.press(' ');
+    const picker = page.locator(`${TURN} section.picker`);
+    await page.locator(`${TURN} section.picker:focus`).waitFor({ state: 'visible', timeout: 3_000 }).catch(() => fail(`Space on ${what} opened no picker with the keyboard in it`));
+    await page.keyboard.press('Tab');
+    await page.keyboard.press(' ');
+    await page.locator(`${TURN} section.picker button.go:focus:not(:disabled)`).waitFor({ state: 'visible', timeout: 3_000 }).catch(() => fail(`Tab and Space picked no creature for ${what}`));
+    await page.keyboard.press(' ');
+    await answerRolls(page, 2_000);
+    await picker.waitFor({ state: 'hidden', timeout: 10_000 }).catch(async () => fail(`"Do it" did not send ${what}: ${((await picker.locator('.error').textContent().catch(() => '')) ?? '').trim()}`));
+    done.push(`opened ${what}’s picker, picked a creature by Tab and Space and sent it`);
     return { findings, summary: done.join(', ') };
   } catch (error) {
     findings.push({ where: 'smoke', check: 'smoke', what: error instanceof Error ? error.message : String(error), seen: 'smoke' });

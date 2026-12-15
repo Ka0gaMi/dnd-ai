@@ -8,6 +8,7 @@ import type { PlayerRegionMap } from '../../lib/regionmap';
 import { DEFAULT_SETTINGS } from '../../lib/settings';
 import type { CharacterOptions } from '../../lib/wizard';
 import type { PlayerWorld } from '../../lib/world';
+import type { DiceEntry } from '../../lib/dicelog';
 import type {
   BattleMap,
   BattleState,
@@ -21,7 +22,6 @@ import type {
   PartyMember,
   Pc,
   PendingRoll,
-  RollEntry,
   Rumour,
   Snapshot,
   StoryArc,
@@ -776,7 +776,11 @@ const glossary: GlossaryEntry[] = [
   { term: 'Lantern Night', definition: 'The autumn festival in Caldmark, when the tithe is due.', source: 'campaign', chapter_id: 1 },
 ];
 
-const rolls: RollEntry[] = [
+const rolls: DiceEntry[] = [
+  // The fight's own rolls name who rolled and what kind: a foe's attack reads its target as an AC.
+  { key: 'e44', purpose: 'Scimitar attack against Bram', expr: '1d20+4', groups: [{ value: 11, dice: [{ value: 11, modifiers: [] }] }, '+', 4], total: 15, dc: 18, outcome: 'failure', natural: 11, overridden: false, ts: at(11), roll_type: 'attack', roller: 'Goblin Boss', team: 'enemy', encounter_id: 7, log_id: 6 },
+  { key: 'e43', purpose: 'Wisdom save against Hold Person', expr: '1d20+3', groups: [{ value: 9, dice: [{ value: 9, modifiers: [] }] }, '+', 3], total: 12, dc: 13, outcome: 'failure', natural: 9, overridden: false, ts: at(11), roll_type: 'save', roller: 'Sister Elowen', team: 'party', encounter_id: 7, log_id: 5 },
+  { key: 'e42', purpose: 'Longsword attack against Goblin 3', expr: '1d20+5', groups: [{ value: 14, dice: [{ value: 14, modifiers: [] }] }, '+', 5], total: 19, dc: 15, outcome: 'success', natural: 14, overridden: false, ts: at(10), roll_type: 'attack', roller: 'Bram', team: 'party', encounter_id: 7, log_id: 4 },
   { key: 'e40', purpose: 'Longsword attack against Goblin 3', expr: '1d20+5', groups: [{ value: 14, dice: [{ value: 14, modifiers: [] }] }, '+', 5], total: 19, dc: 15, outcome: 'success', natural: 14, overridden: false, ts: at(10) },
   { key: 'e41', purpose: 'Longsword damage', expr: '1d8+3', groups: [{ value: 6, dice: [{ value: 6, modifiers: [] }] }, '+', 3], total: 9, dc: null, outcome: null, natural: null, overridden: false, ts: at(10) },
   { key: 'e39', purpose: 'Initiative', expr: '1d20+1', groups: [{ value: 16, dice: [{ value: 16, modifiers: [] }] }, '+', 1], total: 17, dc: null, outcome: null, natural: null, overridden: false, ts: at(9) },

@@ -2,6 +2,7 @@
 import type { Unused } from '../lib/act';
 import { CombatStore } from '../lib/combat.svelte';
 import { DecisionStore, decisionTitle } from '../lib/decisions.svelte';
+import type { Picks } from '../lib/needs';
 import { LIVE_DEPS, TurnController, type Aim, type MovePlan } from '../lib/turn.svelte';
 import type { BattleState } from '../lib/types';
 import { bossStep, bossUp, windowAmbush } from './fixtures/fight';
@@ -43,6 +44,8 @@ export interface TurnSeed {
   nudge?: Unused;
   note?: string;
   combat?: CombatStore;
+  /** A picker open on this legal action, with these picks, the keyboard's ringed creature and the server's refusal. */
+  picker?: { id: string; picks?: Picks; keyed?: number; error?: string };
 }
 
 /** A turn controller over the gallery's stand-in, already showing what the seed says; its nudge choice is kept in memory only. */
@@ -56,6 +59,20 @@ export function turnDemo(battle: BattleState, campaignId: number, seed: TurnSeed
   turn.aim = seed.aim ?? null;
   turn.nudge = seed.nudge ?? null;
   turn.note = seed.note ?? null;
+  const action = seed.picker ? battle.legal_actions.find((one) => one.id === seed.picker!.id) : undefined;
+  if (seed.picker && action?.needs) {
+    turn.picker = {
+      id: action.id,
+      label: action.label.replace(/^(Cast|Bonus action:)\s+/, ''),
+      needs: action.needs,
+      picks: seed.picker.picks ?? {},
+      quick: false,
+      aimed: null,
+      keyed: seed.picker.keyed ?? null,
+      cursor: null,
+      error: seed.picker.error ?? null,
+    };
+  }
   return turn;
 }
 

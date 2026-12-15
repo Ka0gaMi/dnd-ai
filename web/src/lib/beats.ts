@@ -15,15 +15,20 @@ export function windowRun(state: BattleState | null | undefined): boolean {
   return state?.encounter.driver === 'window' && state.encounter.status === 'active';
 }
 
+/** The window watches: the engine plays the party's characters too. */
+export function watching(state: BattleState | null | undefined): boolean {
+  return state?.encounter.auto_party === true;
+}
+
 /**
  * An event waits its turn when the fight is the window's and it belongs to a turn the player does not play: the
- * turn shown when it arrived was someone else's, or a step before it still waits. Chat-run fights never wait.
+ * turn shown when it arrived was someone else's, the window watches, or a step before it still waits. Chat-run fights never wait.
  */
 export function isBeat(shown: BattleState | null, incoming: CombatEventPayload, queued: number): boolean {
   if (incoming.state.encounter.driver !== 'window') return false;
   if (queued > 0) return true;
   if (!shown || shown.encounter.id !== incoming.encounter_id) return false;
-  return shown.active !== null && !playable(shown.active);
+  return shown.active !== null && (!playable(shown.active) || watching(shown) || watching(incoming.state));
 }
 
 /** A reply to the player's own call may redraw the fight only when no step waits and it is not older than what is shown. */

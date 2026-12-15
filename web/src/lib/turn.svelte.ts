@@ -19,19 +19,40 @@ import {
   previewMove,
   Previewer,
   provokeWarning,
+  SENDING_KEYS,
   sortActions,
   useBody,
+  watchBody,
   type ActReply,
   type AttackPreview,
+  type FightKey,
   type FightKeyPress,
   type MovePreview,
+  type NeedsBody,
   type Point,
   type SortedActions,
+  type TurnButton,
   type Unused,
   type WindowAction,
 } from './act';
 import { requests } from './api';
-import { playable, windowRun } from './beats';
+import { playable, watching, windowRun } from './beats';
+import {
+  activeMapField,
+  buildBody,
+  canSend,
+  mapCandidates,
+  missingFields,
+  pickCreature,
+  pickOption,
+  quickTarget,
+  setPick,
+  settle,
+  type ActionNeeds,
+  type MapField,
+  type Pick,
+  type Picks,
+} from './needs';
 import { reachable, type CombatStore } from './combat.svelte';
 import { fallenLines, stalledFight } from './fallen';
 import type { BattleState, Combatant } from './types';
@@ -78,6 +99,24 @@ export interface Aim {
   preview: AttackPreview;
 }
 
+/** An action's picker, open in place by the turn bar: the engine's needs and what the player has picked so far. */
+export interface OpenPicker {
+  /** The legal action's id. */
+  id: string;
+  label: string;
+  needs: ActionNeeds;
+  picks: Picks;
+  /** An armed attack's options: its target is the foe clicked on the map, so the picker sends nothing itself. */
+  quick: boolean;
+  /** The map field the player chose to aim with; null aims with the first one still needed. */
+  aimed: string | null;
+  /** The creature Tab rings for a creature field, or the cell the keyboard's cursor is on for a point. */
+  keyed: number | null;
+  cursor: Point | null;
+  /** The server's refusal of the last send, shown in place; the picks stay. */
+  error: string | null;
+}
+
 export class TurnController {
   battle = $state.raw<BattleState | null>(null);
   campaignId = $state(0);
@@ -99,6 +138,13 @@ export class TurnController {
   pickAttack = $state(0);
   /** Cards open in the dock that the fight waits on (rolls, reactions, decisions), as the desk counts them. */
   cardsOpen = $state(0);
+  picker = $state.raw<OpenPicker | null>(null);
+  /** The cell the pointer rests on while a picker aims at a point: the area is drawn from it. */
+  pickHover = $state.raw<Point | null>(null);
+  /** Bumped when a key completes a picker, so the keyboard moves to "Do it". */
+  doItFocus = $state(0);
+  /** The watch switch as pressed, until the fight's state says the same. */
+  watchWanted = $state<boolean | null>(null);
 
   private aims = new Map<string, AttackPreview>();
   /** Bumped on every change to the fight, so a prefetch answered late is dropped. */
@@ -107,6 +153,8 @@ export class TurnController {
   private aimKey: string | null = null;
   private moves = new Previewer<MovePreview>(PREVIEW_MS);
   private aimer = new Previewer<AttackPreview>(PREVIEW_MS);
+  /** A sending key pressed while a call was in flight: applied once when the turn bar is free, dropped if the turn passed. */
+  private pending: { actorId: number; apply: () => void } | null = null;
 
   constructor(
     readonly combat: CombatStore | null = null,
@@ -117,11 +165,21 @@ export class TurnController {
     return windowRun(this.battle);
   }
 
-  /** The active combatant when it is the player's to click for in a window-run fight. */
+  /** The engine plays both sides: the switch as pressed, else as the fight's state says. */
+  get watching(): boolean {
+    return this.watchWanted ?? watching(this.battle);
+  }
+
+  /** The active combatant when it is the player's to click for in a window-run fight they are not watching. */
   get actor(): Combatant | null {
     const battle = this.battle;
-    if (!battle || !windowRun(battle) || !playable(battle.active)) return null;
+    if (!battle || !windowRun(battle) || !playable(battle.active) || this.watching) return null;
     return battle.combatants.find((c) => c.id === battle.active?.id) ?? null;
+  }
+
+  /** The player's turn, a call in flight or not: keys that change only the window work now. */
+  get mayPlan(): boolean {
+    return this.actor !== null;
   }
 
   get beatsWaiting(): number {
@@ -165,7 +223,22 @@ export class TurnController {
       this.note = failure instanceof Error ? failure.message : String(failure);
     } finally {
       this.busy = false;
+      this.flushPending();
     }
+  }
+
+  /** The map field an open (non-quick) picker aims with now, or null. */
+  get pickField(): MapField | null {
+    const open = this.picker;
+    if (!open || open.quick) return null;
+    return activeMapField(open.needs, open.picks, open.aimed);
+  }
+
+  /** The extra fields of the armed attack, those its quick path does not fill. */
+  get quickSkip(): string[] {
+    const open = this.picker;
+    const target = open?.quick ? quickTarget(open.needs) : null;
+    return target === null ? [] : [target];
   }
 
   /** The words for the current previews: the walk, then the aim; the line warning of a foe's reach is marked. */
@@ -203,19 +276,37 @@ export class TurnController {
     this.aimKey = null;
     this.movePlan = null;
     this.aim = null;
+    if (this.watchWanted !== null && watching(battle) === this.watchWanted) this.watchWanted = null;
     const now = this.actor;
     if (!now || now.id !== before) {
       this.reset();
       return;
     }
-    if (this.armed !== null && !this.sorted.attacks.some((a) => a.name === this.armed)) this.armed = null;
+    if (this.armed !== null && !this.sorted.attacks.some((a) => a.name === this.armed)) {
+      this.armed = null;
+      if (this.picker?.quick) this.picker = null;
+    }
     if (this.targetId !== null && !this.livingFoe(this.targetId)) this.targetId = null;
+    this.refreshPicker();
     if (this.armed !== null) this.prefetchAims();
     if (this.moveMode && this.cursor) this.hoverCell(this.cursor);
     else if (this.armed !== null && this.targetId !== null) this.requestAim(this.targetId);
+    this.flushPending();
   }
 
-  /** Clears every choice, as a new turn or Escape does. */
+  /** The open picker follows the engine's newest needs for its action, and closes when the action is gone. */
+  private refreshPicker(): void {
+    const open = this.picker;
+    if (!open) return;
+    const found = this.battle?.legal_actions.find((action) => action.id === open.id);
+    if (!found?.needs || (!open.quick && found.needs.fields.length === 0)) {
+      this.picker = null;
+      return;
+    }
+    this.picker = { ...open, needs: found.needs, picks: settle(found.needs, open.picks) };
+  }
+
+  /** Clears every choice, as a new turn or Escape does; a key still waiting is dropped. */
   reset(): void {
     this.armed = null;
     this.moveMode = false;
@@ -223,11 +314,20 @@ export class TurnController {
     this.targetId = null;
     this.nudge = null;
     this.dontAsk = false;
+    this.picker = null;
+    this.pickHover = null;
+    this.pending = null;
   }
 
   /** The pointer rests on a cell, or left the map (null). */
   hoverCell(cell: Point | null): void {
-    if (!this.canAct) return;
+    if (!this.mayPlan) return;
+    if (this.picker && !this.picker.quick) {
+      // A picker aims: no walk is previewed, and the area follows the pointer.
+      this.clearMovePlan();
+      this.pickHover = cell;
+      return;
+    }
     if (!cell) {
       if (this.moveMode) return;
       this.clearMovePlan();
@@ -251,6 +351,10 @@ export class TurnController {
 
   clickCell(cell: Point): void {
     if (!this.canAct) return;
+    if (this.picker && !this.picker.quick) {
+      this.pickAt(cell);
+      return;
+    }
     const actor = this.actor!;
     const battle = this.battle!;
     const plan = this.movePlan && this.movePlan.cell.x === cell.x && this.movePlan.cell.y === cell.y ? this.movePlan.preview : null;
@@ -276,27 +380,39 @@ export class TurnController {
     } else this.note = intent.text;
   }
 
-  /** Presses an attack button: arms it, or disarms it when it was armed already. */
+  /** Presses an attack button: arms it, or disarms it when it was armed already; its options open beside it. */
   arm(name: string): void {
-    if (!this.canAct) return;
+    if (!this.mayPlan) return;
     this.moveMode = false;
     this.cursor = null;
     this.clearMovePlan();
     this.note = null;
+    this.picker = null;
+    this.pickHover = null;
     if (this.armed === name) {
       this.armed = null;
       this.aim = null;
       return;
     }
+    const button = this.sorted.attacks.find((a) => a.name === name);
+    if (button?.unavailable) {
+      this.note = button.unavailable;
+      return;
+    }
     this.armed = name;
     this.aim = null;
+    const needs = button?.needs;
+    const target = needs ? quickTarget(needs) : null;
+    if (button && needs && needs.fields.some((f) => f.field !== target)) {
+      this.picker = { id: button.id, label: button.text, needs, picks: {}, quick: true, aimed: null, keyed: null, cursor: null, error: null };
+    }
     this.prefetchAims();
     if (this.targetId !== null) this.requestAim(this.targetId);
   }
 
   /** `A`: the first attack, then the next; the nearest foe the server says can be hit is chosen if none is. */
   armNext(): void {
-    const next = cycle(this.sorted.attacks.map((a) => a.name), this.armed, 1);
+    const next = cycle(this.sorted.attacks.filter((a) => !a.unavailable).map((a) => a.name), this.armed, 1);
     if (next === null) {
       this.note = strings.battle.turn.noAttack;
       return;
@@ -315,6 +431,180 @@ export class TurnController {
     const actor = this.actor;
     if (!actor || !this.canAct) return;
     await this.run(useBody(actor.id, name));
+  }
+
+  /**
+   * A turn-bar button: an unavailable one says why, one with nothing to fill is sent at once, any other opens its
+   * picker (pressed again, it closes). One without needs is a plain action, as before.
+   */
+  async choose(button: TurnButton): Promise<void> {
+    const actor = this.actor;
+    if (!actor) return;
+    if (button.unavailable) {
+      this.note = button.unavailable;
+      return;
+    }
+    if (this.picker?.id === button.id) {
+      this.closePicker();
+      return;
+    }
+    if (!button.needs || button.needs.fields.length === 0) {
+      const body = button.needs ? (buildBody(button.needs, actor.id, {}) as NeedsBody) : useBody(actor.id, button.name);
+      await this.sendOnce(actor.id, body);
+      return;
+    }
+    this.armed = null;
+    this.aim = null;
+    this.moveMode = false;
+    this.cursor = null;
+    this.clearMovePlan();
+    this.note = null;
+    this.pickHover = null;
+    this.picker = { id: button.id, label: button.text, needs: button.needs, picks: {}, quick: false, aimed: null, keyed: null, cursor: null, error: null };
+  }
+
+  closePicker(): void {
+    const quick = this.picker?.quick ?? false;
+    this.picker = null;
+    this.pickHover = null;
+    if (quick) {
+      this.armed = null;
+      this.aim = null;
+    }
+  }
+
+  /** Changes the open picker's picks; every change clears the last refusal. */
+  private repick(change: (needs: ActionNeeds, picks: Picks) => Picks): void {
+    const open = this.picker;
+    if (!open || !this.mayPlan) return;
+    this.picker = { ...open, picks: change(open.needs, open.picks), error: null };
+  }
+
+  pickCreature(field: string, id: number): void {
+    this.repick((needs, picks) => pickCreature(needs, picks, field, id));
+  }
+
+  pickOption(field: string, index: number): void {
+    this.repick((needs, picks) => pickOption(needs, picks, field, index));
+  }
+
+  setPick(field: string, pick: Pick | null): void {
+    this.repick((needs, picks) => setPick(needs, picks, field, pick));
+  }
+
+  /** "Pick on the map" for one field: map clicks and Tab fill it until another is chosen; again, it lets go. */
+  aimWith(field: string | null): void {
+    const open = this.picker;
+    if (!open) return;
+    this.picker = { ...open, aimed: open.aimed === field ? null : field, keyed: null };
+  }
+
+  /** Sends now when the turn bar is free; pressed while a call is in flight, it waits and is sent once. */
+  private async sendOnce(actorId: number, body: WindowAction): Promise<void> {
+    if (this.canAct) await this.run(body);
+    else if (!this.pending) this.pending = { actorId, apply: () => void this.run(body) };
+  }
+
+  /** "Do it": sends the picks; a refusal stays in place with them, a success closes the picker. */
+  async sendPicker(): Promise<void> {
+    const open = this.picker;
+    const actor = this.actor;
+    if (!open || open.quick || !actor || !canSend(open.needs, open.picks)) return;
+    if (!this.canAct) {
+      if (!this.pending) this.pending = { actorId: actor.id, apply: () => void this.sendPicker() };
+      return;
+    }
+    const reply = await this.run(buildBody(open.needs, actor.id, open.picks) as NeedsBody, (message) => {
+      if (this.picker?.id === open.id) this.picker = { ...this.picker, error: message };
+    });
+    if (reply && this.picker?.id === open.id) this.closePicker();
+  }
+
+  /** A map click while a picker aims: a ringed creature for a creature field, any cell for a point. */
+  private pickAt(cell: Point): void {
+    const open = this.picker!;
+    const field = activeMapField(open.needs, open.picks, open.aimed);
+    if (!field) return;
+    if (field.kind === 'point') {
+      this.setPick(field.field, { kind: 'point', at: { x: cell.x, y: cell.y } });
+      return;
+    }
+    const who = this.livingAt(cell);
+    if (!who) this.note = strings.picker.notCell;
+    else if (!field.candidates.includes(who.id)) this.note = strings.picker.notCandidate(who.name);
+    else {
+      this.note = null;
+      this.pickCreature(field.field, who.id);
+    }
+  }
+
+  /** Tab in a picker: the next ringed creature, or for a point the next creature in range, whose cell the cursor takes. */
+  private pickNext(step: 1 | -1): void {
+    const open = this.picker;
+    const field = this.pickField;
+    if (!open || !field) return;
+    const list = mapCandidates(field);
+    const keyed = cycle(list, open.keyed !== null && list.includes(open.keyed) ? open.keyed : null, step);
+    const at = keyed === null ? null : (this.battle?.combatants.find((c) => c.id === keyed) ?? null);
+    this.picker = { ...open, keyed, cursor: field.kind === 'point' && at ? { x: at.x, y: at.y } : open.cursor };
+    if (field.kind === 'point' && at) this.pickHover = { x: at.x, y: at.y };
+  }
+
+  /** The arrow keys move a point field's cell cursor, from the actor when it has none. */
+  private pickCursor(dx: number, dy: number): void {
+    const open = this.picker;
+    const map = this.battle?.map;
+    if (!open || !map) return;
+    const from = open.cursor ?? { x: this.actor!.x, y: this.actor!.y };
+    const cursor = { x: clamp(from.x + dx, map.w - 1), y: clamp(from.y + dy, map.h - 1) };
+    this.picker = { ...open, cursor };
+    this.pickHover = cursor;
+  }
+
+  /** Space in a picker: picks the creature Tab rings, or the cursor's cell; a pick that completes it moves the keyboard to "Do it". */
+  private pickKeyed(): void {
+    const open = this.picker;
+    const field = this.pickField;
+    if (!open || !field) return;
+    if (field.kind === 'point') {
+      if (open.cursor) this.setPick(field.field, { kind: 'point', at: open.cursor });
+    } else if (open.keyed !== null) {
+      this.pickCreature(field.field, open.keyed);
+    }
+    const after = this.picker;
+    if (after && canSend(after.needs, after.picks)) this.doItFocus += 1;
+  }
+
+  /** The armed attack's body: its target and the options picked, or null with the note saying what is still needed. */
+  private attackWith(actorId: number, targetId: number, action: string): WindowAction | null {
+    const open = this.picker;
+    const button = this.sorted.attacks.find((a) => a.name === action);
+    const needs = open?.quick && open.id === button?.id ? open.needs : button?.needs;
+    const target = needs ? quickTarget(needs) : null;
+    if (!needs || target === null) return attackBody(actorId, targetId, action);
+    const picks: Picks = { ...(open?.quick ? open.picks : {}), [target]: { kind: 'creature', id: targetId } };
+    const missing = missingFields(needs, picks, [target]);
+    if (missing.length > 0) {
+      this.note = strings.picker.missing(nameList(missing.map((f) => f.label)));
+      return null;
+    }
+    return buildBody(needs, actorId, picks) as NeedsBody;
+  }
+
+  /** The watch switch: the engine plays the party's characters too, or hands them back; it waits for nothing in flight. */
+  async setWatch(on: boolean): Promise<void> {
+    if (!windowRun(this.battle)) return;
+    this.watchWanted = on;
+    this.reset();
+    this.clearMovePlan();
+    this.aim = null;
+    try {
+      const reply = await this.deps.send(this.campaignId, watchBody(on));
+      this.combat?.applyWatch(reply.state);
+    } catch (failure) {
+      this.watchWanted = null;
+      this.note = failure instanceof Error ? failure.message : String(failure);
+    }
   }
 
   /** End turn asks first when part of the turn is unused, unless turned off for this fight. */
@@ -345,20 +635,73 @@ export class TurnController {
     this.combat?.skipBeats();
   }
 
-  /** A key on the fight screen; true when it did something, so the caller keeps it from the page. */
+  /**
+   * A key on the fight screen; true when it did something, so the caller keeps it from the page. A key that changes
+   * only the window works at once; one that sends waits for a call in flight, then applies once on the same turn.
+   */
   onKey(press: FightKeyPress): boolean {
+    const field = this.pickField;
     const key = fightKey(press, {
       windowRun: this.windowRun,
-      myTurn: this.canAct,
+      myTurn: this.mayPlan,
       moveMode: this.moveMode,
       armed: this.armed !== null,
       nudgeOpen: this.nudge !== null,
+      picking: this.picker && !this.picker.quick ? (field ? (field.kind === 'point' ? 'point' : 'creature') : 'panel') : null,
     });
+    if (key.kind === 'none') return false;
+    if (SENDING_KEYS.has(key.kind) && !this.canAct) {
+      this.defer(key);
+      return true;
+    }
+    return this.apply(key);
+  }
+
+  /** Keeps one sending key for when the turn bar is free; what it acts on is taken now, so later keys cannot change it. */
+  private defer(key: FightKey): void {
+    const actor = this.actor;
+    if (!actor || this.pending) return;
+    if (key.kind === 'confirm-move') {
+      const cell = this.cursor;
+      this.moveMode = false;
+      this.cursor = null;
+      if (cell) this.pending = { actorId: actor.id, apply: () => this.confirmMove(cell) };
+    } else if (key.kind === 'attack') {
+      const target = this.targetId;
+      const armed = this.armed;
+      this.pending = {
+        actorId: actor.id,
+        apply: () => {
+          if (target === null || armed === null || this.armed !== armed) this.note = strings.battle.turn.armed(armed ?? '');
+          else this.clickFoe(target);
+        },
+      };
+    } else {
+      this.pending = { actorId: actor.id, apply: () => void this.endTurn() };
+    }
+  }
+
+  /** The waiting key, once the turn bar is free and the shown fight is the newest; never on a turn that has passed. */
+  private flushPending(): void {
+    const waiting = this.pending;
+    if (!waiting || !this.canAct) return;
+    if (this.combat?.state && this.combat.state !== this.battle) return;
+    this.pending = null;
+    if (this.actor?.id === waiting.actorId) waiting.apply();
+  }
+
+  private confirmMove(cell: Point): void {
+    if (this.livingAt(cell)) this.note = strings.battle.move.unreachable;
+    else this.clickCell(cell);
+  }
+
+  private apply(key: FightKey): boolean {
     switch (key.kind) {
       case 'none':
         return false;
       case 'move-mode': {
         const actor = this.actor!;
+        this.closePicker();
         this.armed = null;
         this.aim = null;
         this.moveMode = true;
@@ -377,9 +720,7 @@ export class TurnController {
         const cell = this.cursor;
         this.moveMode = false;
         this.cursor = null;
-        if (!cell) return true;
-        if (this.livingAt(cell)) this.note = strings.battle.move.unreachable;
-        else this.clickCell(cell);
+        if (cell) this.confirmMove(cell);
         return true;
       }
       case 'arm-next':
@@ -395,8 +736,18 @@ export class TurnController {
       case 'end-turn':
         void this.endTurn();
         return true;
+      case 'pick-next':
+        this.pickNext(key.step);
+        return true;
+      case 'pick-cursor':
+        this.pickCursor(key.dx, key.dy);
+        return true;
+      case 'pick':
+        this.pickKeyed();
+        return true;
       case 'cancel':
         if (this.nudge) this.nudge = null;
+        else if (this.picker && !this.picker.quick && this.picker.aimed !== null) this.aimWith(null);
         else {
           this.reset();
           this.clearMovePlan();
@@ -419,11 +770,12 @@ export class TurnController {
     const actor = this.actor;
     if (!actor) return;
     this.targetId = targetId;
-    await this.run(attackBody(actor.id, targetId, action));
+    const body = this.attackWith(actor.id, targetId, action);
+    if (body) await this.run(body);
   }
 
-  /** One call to the act route; a refusal or a busy fight lands on the note line, never in a dialog. */
-  private async run(body: WindowAction): Promise<ActReply | null> {
+  /** One call to the act route; a refusal or a busy fight lands on the note line (or `refused`), never in a dialog. */
+  private async run(body: WindowAction, refused?: (message: string) => void): Promise<ActReply | null> {
     this.busy = true;
     this.note = null;
     try {
@@ -431,10 +783,13 @@ export class TurnController {
       this.combat?.applyReply(reply);
       return reply;
     } catch (failure) {
-      this.note = failure instanceof Error ? failure.message : String(failure);
+      const message = failure instanceof Error ? failure.message : String(failure);
+      if (refused) refused(message);
+      else this.note = message;
       return null;
     } finally {
       this.busy = false;
+      this.flushPending();
     }
   }
 
