@@ -1,4 +1,5 @@
 // The Druid features as engine mechanics; registry.ts files this array in FEATURES.
+import * as srd from '../../srd/data.js';
 import { distanceToPoint } from '../grid.js';
 import type { FeatureHandler } from './types.js';
 import {
@@ -62,6 +63,7 @@ export const DRUID: FeatureHandler[] = [
           } or lower${limits.fly ? '' : ' with no Fly Speed'}; you gain ${sheet.level} temporary hit points and cast no spells while shifted.`,
           cost: { resource: 'wild_shape', amount: 1 },
           targets: 'self',
+          takes: { option: { label: 'Beast form', required: true, options: srdBeasts() } },
         },
         {
           id: 'wild_shape_revert',
@@ -117,6 +119,7 @@ export const DRUID: FeatureHandler[] = [
         name: 'Wild Resurgence (a use back)',
         hint: 'With no Wild Shape left, burn a spell slot for one use of it. Once on each of your turns.',
         targets: 'self',
+        takes: { slot: { label: 'Spell slot to burn', mode: 'spend' } },
       },
       {
         id: 'wild_resurgence_slot',
@@ -231,6 +234,10 @@ export const DRUID: FeatureHandler[] = [
       )}d6 hit points.`,
       cost: { resource: 'wild_shape', amount: 1 },
       targets: 'creature',
+      takes: {
+        point: { label: 'Centre of the sphere', range_ft: LANDS_AID_FT, area: { kind: 'sphere', size_ft: LANDS_AID_RADIUS } },
+        target_optional: true,
+      },
     }),
     resolve: (ask) => {
       const point = ask.point ?? (ask.target ? { x: ask.target.x, y: ask.target.y } : null);
@@ -314,13 +321,14 @@ export const DRUID: FeatureHandler[] = [
         text: `${ask.actor.name} rolls Initiative with no Wild Shape left and one use blooms back (Archdruid).`,
       };
     },
-    action: () => ({
+    action: (sheet) => ({
       id: 'natures_magician',
       kind: 'free',
       name: 'Archdruid: Nature Magician',
       hint: 'Turn unexpended uses of Wild Shape into one spell slot, each use worth 2 spell levels: pass amount with the number of uses. Once per long rest.',
       cost: { resource: 'natures_magician', amount: 1 },
       targets: 'self',
+      takes: { amount: { label: 'Uses of Wild Shape to turn into a slot', max: leftOf(sheet, 'wild_shape') } },
     }),
     resolve: (ask) => {
       const uses = Math.max(1, ask.amount ?? 1);
@@ -372,6 +380,7 @@ export const DRUID: FeatureHandler[] = [
       }.`,
       cost: { resource: 'wild_shape', amount: 1 },
       targets: 'self',
+      takes: { point: { label: 'Where the trees grow', range_ft: 120, area: { kind: 'cube', size_ft: 15 } } },
     }),
     resolve: (ask) => {
       const point = ask.point ?? (ask.target ? { x: ask.target.x, y: ask.target.y } : null);
@@ -392,6 +401,17 @@ export const DRUID: FeatureHandler[] = [
     },
   },
 ];
+
+let beasts: Array<{ value: string; label: string }> | null = null;
+
+/** Every SRD Beast by name, the forms Wild Shape may be asked for; the engine refuses the ones this Druid cannot take. */
+function srdBeasts(): Array<{ value: string; label: string }> {
+  beasts ??= srd
+    .creatures()
+    .filter((c) => /beast/i.test(c.fields.type))
+    .map((c) => ({ value: c.fields.name, label: c.fields.name }));
+  return beasts;
+}
 
 /** Land's Aid: 2d6, and one die more at Druid levels 10 and 14. */
 function landsAidDice(level: number): number {

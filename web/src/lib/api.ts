@@ -80,6 +80,9 @@ async function postChecked<T>(path: string, body: unknown): Promise<T> {
   return data as T;
 }
 
+/** The two helpers for modules beside this one (the fight's act client); an object, so it is not itself a request. */
+export const requests = { getJson, postChecked };
+
 async function send(path: string, method: string): Promise<void> {
   const res = await fetch(path, { method });
   if (res.status === 404) throw new Error(MISSING_ENDPOINT);

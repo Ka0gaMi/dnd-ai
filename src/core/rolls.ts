@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { playerKeySalt, scrubPurpose } from '../combat/log-view.js';
+import { maskFlat, maskedExpr, maskedGroups, playerKeySalt, scrubPurpose } from '../combat/log-view.js';
 import type { Db } from '../db/connection.js';
 import { bus } from './bus.js';
 import {
@@ -22,6 +22,7 @@ import {
   type RestRollSource,
 } from './character.js';
 import { maskItemKeys, type RollBoost } from '../combat/homebrew.js';
+import { fightColumns, type FightColumns, type FightRollType } from '../combat/roll-record.js';
 import {
   applyRollOverride,
   expressionDice,
@@ -74,6 +75,8 @@ type StoredContext = Partial<RollContext> &
     advantage_sources?: Advantage[];
     /** RollInput.reroll_ones, kept so the card the player clicks gets the same reroll. */
     reroll_ones?: string;
+    /** RollInput.hidden_bonus: DM-only, never in the player's copy of the context. */
+    hidden_bonus?: number;
   };
 
 export interface PendingRollRow {
@@ -117,6 +120,8 @@ export interface RollInput {
   hidden?: boolean;
   /** The trait that rerolls a natural 1 on this d20 and keeps the new roll: Halfling Luck. */
   reroll_ones?: string;
+  /** The +N unidentified gear puts on this roll: rolled in full, shown to the player as "+?". */
+  hidden_bonus?: number;
 }
 
 export interface RollOverride {
@@ -211,22 +216,66 @@ function forPlayer<T extends { dc: number | null; purpose?: string }>(db: Db, ca
   return roll.purpose === undefined ? { ...roll, dc: null } : { ...roll, dc: null, purpose: scrubPurpose(roll.purpose) };
 }
 
+/** The +N unidentified gear put on a pending roll, which the player's window reads as "+?". */
+const hiddenBonusOf = (row: PendingRollRow): number => parseContext(row.context_json)?.hidden_bonus ?? 0;
+
+/** A rolled result in the player's words: an unidentified item's +N cut from every expression, printout and sum. */
+function maskedRoll<T extends RollDetail & { purpose?: string }>(roll: T, hidden: number): T {
+  if (!hidden) return roll;
+  return {
+    ...roll,
+    expr: maskedExpr(roll.expr, hidden),
+    requested_expr: maskedExpr(roll.requested_expr, hidden),
+    output: maskFlat(roll.output, hidden) ?? roll.output,
+    groups: maskedGroups(roll.groups, hidden) as RollDetail['groups'],
+    ...(roll.purpose === undefined ? {} : { purpose: maskFlat(roll.purpose, hidden) ?? roll.purpose }),
+  };
+}
+
+/**
+ * Whether a previewed roll may say how it went: under cheat mode, or while the table shows DCs. A player
+ * previewing only to decide on Heroic Inspiration sees the dice and the total, not success or failure.
+ */
+const previewOutcomeShown = (db: Db, campaignId: number): boolean =>
+  getSettings(db, campaignId).cheat_mode || dcShown(db, campaignId);
+
+/** A previewed roll as the player may read it: masked, without its DC, and without its outcome when that is not theirs to see. */
+function previewForPlayer<T extends RollDetail & { purpose?: string }>(db: Db, row: PendingRollRow, detail: T): T {
+  const shown = forPlayer(db, row.campaign_id, maskedRoll(detail, hiddenBonusOf(row)));
+  return previewOutcomeShown(db, row.campaign_id) ? shown : { ...shown, outcome: null };
+}
+
 /**
  * A pending roll as the player's window may read it, the DC gone from its purpose and any previewed dice
- * as well. A boost off a magic item carries its counter key in an opaque form.
+ * as well, and an unidentified item's +N shown as "+?". A boost off a magic item carries its counter key in an opaque form.
  */
-function pendingForPlayer(db: Db, raw: PendingRollRow): PendingRollRow {
+function pendingForPlayer(db: Db, raw: PendingRollRow): PendingRollRow & { timeout_s: number | null } {
   const salt = playerKeySalt(db, raw.campaign_id);
   const context = parseContext(raw.context_json);
-  const row = { ...raw, ...(context ? { context_json: JSON.stringify(maskItemKeys(context, salt)) } : {}) };
-  if (dcShown(db, row.campaign_id)) return row;
-  const preview = storedPreview(row);
-  return {
-    ...row,
-    purpose: scrubPurpose(row.purpose),
-    dc: null,
-    preview_json: preview ? JSON.stringify({ ...preview, dc: null }) : row.preview_json,
+  const hidden = context?.hidden_bonus ?? 0;
+  let shownContext: StoredContext | null = null;
+  if (context) {
+    const { hidden_bonus: _secret, ...rest } = context;
+    shownContext = hidden && rest.dice_notes ? { ...rest, dice_notes: rest.dice_notes.map((note) => maskFlat(note, hidden) ?? note) } : rest;
+  }
+  const preview = storedPreview(raw);
+  const row: PendingRollRow & { timeout_s: number | null } = {
+    ...raw,
+    timeout_s: waitsWithoutLimit(db, raw) ? null : getSettings(db, raw.campaign_id).roll_timeout_s,
+    ...(shownContext ? { context_json: JSON.stringify(maskItemKeys(shownContext, salt)) } : {}),
+    ...(hidden ? { expr: maskedExpr(raw.expr, hidden), purpose: maskFlat(raw.purpose, hidden) ?? raw.purpose } : {}),
+    ...(preview ? { preview_json: JSON.stringify(previewForPlayer(db, raw, preview)) } : {}),
   };
+  if (dcShown(db, row.campaign_id)) return row;
+  return { ...row, purpose: scrubPurpose(row.purpose), dc: null };
+}
+
+/** A card raised in a fight the window runs waits for its answer: no chat host's call is there to time out. */
+function waitsWithoutLimit(db: Db, row: PendingRollRow): boolean {
+  const encounterId = parseContext(row.context_json)?.encounter_id;
+  if (typeof encounterId !== 'number') return false;
+  const fight = db.prepare('SELECT driver FROM encounter WHERE id = ?').get(encounterId) as { driver: string } | undefined;
+  return fight?.driver === 'window';
 }
 
 /** No character named means the player character; a named one is only the PC when their row says so. */
@@ -252,8 +301,8 @@ export function getPendingRoll(db: Db, id: number): PendingRollRow | undefined {
   return db.prepare('SELECT * FROM pending_roll WHERE id = ?').get(id) as PendingRollRow | undefined;
 }
 
-/** The rolls still waiting on the player, as their window may read them. */
-export function openPendingRolls(db: Db, campaignId: number): PendingRollRow[] {
+/** The rolls still waiting on the player, as their window may read them; timeout_s is null when the card has no time limit. */
+export function openPendingRolls(db: Db, campaignId: number): Array<PendingRollRow & { timeout_s: number | null }> {
   return (
     db
       .prepare('SELECT * FROM pending_roll WHERE campaign_id = ? AND resolved_at IS NULL ORDER BY id')
@@ -302,7 +351,8 @@ function storedContext(input: RollInput & { campaign_id: number }): string | nul
   const parts = input.modifier_parts ?? [];
   const notes = input.dice_notes ?? [];
   const sources = (input.advantage_sources ?? []).filter((one) => one !== 'none');
-  if (!input.context && boosts.length === 0 && parts.length === 0 && notes.length === 0 && !input.reroll_ones) return null;
+  const hidden = input.hidden_bonus ?? 0;
+  if (!input.context && boosts.length === 0 && parts.length === 0 && notes.length === 0 && !input.reroll_ones && !hidden) return null;
   const stored: StoredContext = {
     ...(input.context ?? {}),
     ...(boosts.length ? { boosts_available: boosts } : {}),
@@ -311,6 +361,7 @@ function storedContext(input: RollInput & { campaign_id: number }): string | nul
     ...(notes.length ? { dice_notes: notes } : {}),
     ...(sources.length ? { advantage_sources: sources } : {}),
     ...(input.reroll_ones ? { reroll_ones: input.reroll_ones } : {}),
+    ...(hidden ? { hidden_bonus: hidden } : {}),
   };
   return JSON.stringify(stored);
 }
@@ -445,7 +496,7 @@ export function previewPendingRoll(db: Db, id: number): RollRecord {
     );
     db.prepare('UPDATE pending_roll SET preview_json = ? WHERE id = ?').run(JSON.stringify(detail), id);
   }
-  return forPlayer(db, row.campaign_id, { ...detail, id: null, purpose: row.purpose, campaign_id: row.campaign_id });
+  return previewForPlayer(db, row, { ...detail, id: null, purpose: row.purpose, campaign_id: row.campaign_id });
 }
 
 /**
@@ -459,7 +510,8 @@ export function resolvePendingRoll(
   source: RollSource = override ? 'override' : 'player',
 ): RollRecord {
   const roll = settlePendingRoll(db, id, override, source);
-  return forPlayer(db, roll.campaign_id!, roll);
+  const row = getPendingRoll(db, id)!;
+  return forPlayer(db, roll.campaign_id!, maskedRoll(roll, hiddenBonusOf(row)));
 }
 
 /** The resolve itself, answering with the whole roll: the waiting tool reads this, the DC included. */
@@ -489,6 +541,7 @@ function settlePendingRoll(db: Db, id: number, override: RollOverride | undefine
   const roll = recordRoll(db, final, row.campaign_id, row.purpose, luck, {
     overridden: Boolean(override),
     pending_roll_id: id,
+    hidden_bonus: hiddenBonusOf(row),
   });
   db.prepare('UPDATE pending_roll SET result_json = ? WHERE id = ?').run(
     JSON.stringify({
@@ -583,7 +636,7 @@ export function inspirePendingRoll(db: Db, id: number): RollRecord {
     parseContext(row.context_json)?.reroll_ones,
     luck,
   );
-  const recorded = recordRoll(db, again, row.campaign_id, row.purpose, luck, { pending_roll_id: id });
+  const recorded = recordRoll(db, again, row.campaign_id, row.purpose, luck, { pending_roll_id: id, hidden_bonus: hiddenBonusOf(row) });
   // The boost the player chose is on this reroll as much as on the first one: it is spent all the same.
   spendChosenBoosts(db, row);
   const inspired = { from: shown.total, to: recorded.total };
@@ -600,7 +653,7 @@ export function inspirePendingRoll(db: Db, id: number): RollRecord {
     id,
   );
   waiters.emit(`roll:${id}`);
-  return forPlayer(db, row.campaign_id, roll);
+  return forPlayer(db, row.campaign_id, maskedRoll(roll, hiddenBonusOf(row)));
 }
 
 /** A rewind drops the rolls nobody answered; a tool still waiting rolls them itself. */
@@ -655,12 +708,15 @@ export async function rollForTool(db: Db, input: RollInput): Promise<RollRecord>
  */
 export function playerRollsStep(db: Db, campaignId: number, isPlayerCharacter: boolean, step: RollStep): boolean {
   if (!isPlayerCharacter) return false;
+  // While the window watches a fight, the server rolls the player character's dice as it rolls a companion's.
+  const watched = db.prepare("SELECT 1 FROM encounter WHERE campaign_id = ? AND status = 'active' AND auto_party = 1").get(campaignId);
+  if (watched) return false;
   const settings = getSettings(db, campaignId);
   if (settings.roll_mode !== 'player' || settings.player_rolls === 'none') return false;
   return settings.player_rolls === 'all' || step !== 'damage';
 }
 
-/** One step of a combat chain: the card goes out, the engine waits, the timeout rolls it instead. */
+/** One step of a combat chain: the card goes out, the engine waits, the timeout rolls it instead (none in a fight the window runs). */
 export async function awaitPlayerRoll(
   db: Db,
   input: RollInput & { campaign_id: number; context: RollContext },
@@ -760,15 +816,18 @@ async function awaitPendingRoll(db: Db, pending: PendingRollRow, timeoutMs: numb
   // A listener on the pushed card can resolve the roll before we start waiting: do not wait for a
   // wake-up that has already happened.
   if (getPendingRoll(db, pending.id)?.resolved_at === null) {
+    const unlimited = waitsWithoutLimit(db, pending);
     await new Promise<void>((resolve) => {
       const done = (): void => {
-        clearTimeout(timer);
+        if (timer) clearTimeout(timer);
         resolve();
       };
-      const timer = setTimeout(() => {
-        waiters.off(key, done);
-        resolve();
-      }, timeoutMs);
+      const timer = unlimited
+        ? null
+        : setTimeout(() => {
+            waiters.off(key, done);
+            resolve();
+          }, timeoutMs);
       waiters.once(key, done);
     });
   }
@@ -794,7 +853,7 @@ async function awaitPendingRoll(db: Db, pending: PendingRollRow, timeoutMs: numb
         reroll_ones: parseContext(pending.context_json)?.reroll_ones,
       },
       pendingRollLuck(db, pending),
-      { pending_roll_id: pending.id },
+      { pending_roll_id: pending.id, hidden_bonus: hiddenBonusOf(pending) },
     );
   }
 }
@@ -803,7 +862,7 @@ function rollNow(
   db: Db,
   input: RollInput & { campaign_id: number },
   luckBias: number,
-  extra: { overridden?: boolean; pending_roll_id?: number; hidden?: boolean } = {},
+  extra: { overridden?: boolean; pending_roll_id?: number; hidden?: boolean; hidden_bonus?: number } = {},
 ): RollRecord {
   const detail = luckyD20(
     rollDice(input.expr, {
@@ -860,31 +919,56 @@ export function recordPassiveCheck(
   return { event_id: event.id, purpose, total: input.total, dc, outcome };
 }
 
-/** One roll row plus its event. The luck dial and the cheat flag stay in the database. */
+/** The kind of roll each combat step is, for the roll row. */
+const STEP_TYPE: Record<RollStep, FightRollType> = {
+  attack: 'attack',
+  damage: 'damage',
+  save: 'save',
+  check: 'check',
+  initiative: 'initiative',
+  death_save: 'death_save',
+};
+
+/** The fight columns of a clicked die: which fight, step and combatant its card was pushed for. */
+function fightOfPending(db: Db, pendingRollId: number | undefined, hidden: boolean): FightColumns | null {
+  if (pendingRollId === undefined) return null;
+  const context = parseContext(getPendingRoll(db, pendingRollId)?.context_json ?? null);
+  if (typeof context?.encounter_id !== 'number' || !context.step) return null;
+  return fightColumns(db, context.encounter_id, context.actor_id ?? null, STEP_TYPE[context.step] ?? 'other', hidden);
+}
+
+/**
+ * One roll row plus its event, answering with the whole roll. The luck dial and the cheat flag stay in the
+ * database; the row and the event are the player's dice log, so an unidentified item's +N reads "+?" in both.
+ */
 function recordRoll(
   db: Db,
   detail: LuckyDetail,
   campaignId: number,
   purpose: string,
   luckBias: number,
-  extra: { overridden?: boolean; pending_roll_id?: number; hidden?: boolean } = {},
+  extra: { overridden?: boolean; pending_roll_id?: number; hidden?: boolean; hidden_bonus?: number } = {},
 ): RollRecord {
   const campaign = getCampaign(db, campaignId);
   // The luck dial is the player's own: the event and the roll the tool reads back read as the roll
   // that was asked for, while the row keeps the whole pool for their ledger.
   const shown = withoutLuckPool(detail);
+  const hidden = extra.hidden_bonus ?? 0;
+  const logged = maskedRoll({ ...shown, purpose }, hidden);
+  const stored = maskedRoll({ ...detail, purpose }, hidden);
   // The event is the player's dice log too, so it names the DC, after the purpose or in it, only when the table shows it.
-  const told = forPlayer(db, campaignId, { dc: detail.dc, purpose });
+  const told = forPlayer(db, campaignId, { dc: detail.dc, purpose: logged.purpose });
+  const fight = fightOfPending(db, extra.pending_roll_id, Boolean(extra.hidden));
   const id = db.transaction(() => {
     const event = logEvent(db, {
       campaign_id: campaign.id,
       // A DM-only kind keeps the event off the bus and the roll out of the player's dice route.
       kind: extra.hidden ? 'secret_roll' : 'roll',
-      text: `${told.purpose}: ${shown.output}${told.dc === null ? '' : ` vs DC ${told.dc}`}${
+      text: `${told.purpose}: ${logged.output}${told.dc === null ? '' : ` vs DC ${told.dc}`}${
         detail.outcome ? ` -> ${detail.outcome}` : ''
       }${detail.natural ? ` (natural ${detail.natural})` : ''}`,
       payload: {
-        expr: shown.expr,
+        expr: logged.expr,
         total: detail.total,
         outcome: detail.outcome,
         advantage: detail.advantage,
@@ -897,20 +981,28 @@ function recordRoll(
     return Number(
       db
         .prepare(
-          'INSERT INTO roll (campaign_id, event_id, expr, results_json, total, purpose, dc, outcome, luck_bias_applied, overridden, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          `INSERT INTO roll (campaign_id, event_id, expr, results_json, total, purpose, dc, outcome, luck_bias_applied, overridden, ts,
+             encounter_id, combatant_id, roller, team, roll_type, hidden, call_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           campaign.id,
           event.id,
-          detail.expr,
-          JSON.stringify(detail.groups),
+          stored.expr,
+          JSON.stringify(stored.groups),
           detail.total,
-          purpose,
+          stored.purpose,
           detail.dc,
           detail.outcome,
           luckBias,
           extra.overridden ? 1 : 0,
           event.ts,
+          fight?.encounter_id ?? null,
+          fight?.combatant_id ?? null,
+          fight?.roller ?? null,
+          fight?.team ?? null,
+          fight?.roll_type ?? detail.roll_type,
+          extra.hidden ? 1 : 0,
+          fight?.call_id ?? null,
         ).lastInsertRowid,
     );
   })();

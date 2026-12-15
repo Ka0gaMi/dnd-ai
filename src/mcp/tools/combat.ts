@@ -14,6 +14,7 @@ import {
   undoLastCombatAction,
   useAction,
 } from '../../combat/engine.js';
+import { withCombatLock } from '../../combat/mutex.js';
 import { useFeatureOutsideCombat } from '../../combat/use-action.js';
 import {
   activeEncounter,
@@ -217,22 +218,23 @@ export function registerCombatTools(server: McpServer, db: Db): void {
       }),
       annotations: { ...WRITES },
     },
-    async (input) => {
-      const started = await startEncounter(db, input);
-      const battle = renderBattle(started.state);
-      // The battle text keeps only the last few log lines, so an Initiative reminder older than those is listed here.
-      const reminders = (started.reminders ?? []).filter((r) => !battle.includes(r.text)).map((r) => `Reminder: ${r.text}`);
-      return reply(
-        db,
-        input.campaign_id,
-        started as unknown as Record<string, unknown>,
-        [
-          battle,
-          ...offerLines(started, reminders),
-          'Turn loop: read_guide {section: "combat", topic: "turn-loop"}.',
-        ].join('\n'),
-      );
-    },
+    (input) =>
+      withCombatLock(input.campaign_id, async () => {
+        const started = await startEncounter(db, { ...input, driver: 'chat' });
+        const battle = renderBattle(started.state);
+        // The battle text keeps only the last few log lines, so an Initiative reminder older than those is listed here.
+        const reminders = (started.reminders ?? []).filter((r) => !battle.includes(r.text)).map((r) => `Reminder: ${r.text}`);
+        return reply(
+          db,
+          input.campaign_id,
+          started as unknown as Record<string, unknown>,
+          [
+            battle,
+            ...offerLines(started, reminders),
+            'Turn loop: read_guide {section: "combat", topic: "turn-loop"}.',
+          ].join('\n'),
+        );
+      }),
   );
 
   server.registerTool(
@@ -260,11 +262,12 @@ export function registerCombatTools(server: McpServer, db: Db): void {
       }),
       annotations: { ...WRITES },
     },
-    async (input) => {
-      const added = await addCombatant(db, input);
-      const newcomer = added.state.combatants.find((c) => c.id === added.combatant_id)!;
-      return turnReply(db, input.campaign_id, added, `${newcomer.name} is combatant id ${newcomer.id}.`);
-    },
+    (input) =>
+      withCombatLock(input.campaign_id, async () => {
+        const added = await addCombatant(db, input);
+        const newcomer = added.state.combatants.find((c) => c.id === added.combatant_id)!;
+        return turnReply(db, input.campaign_id, added, `${newcomer.name} is combatant id ${newcomer.id}.`);
+      }),
   );
 
   server.registerTool(
@@ -345,10 +348,11 @@ export function registerCombatTools(server: McpServer, db: Db): void {
       }),
       annotations: { ...WRITES },
     },
-    (input) => {
-      const moved = moveToken(db, input);
-      return turnReply(db, input.campaign_id, moved);
-    },
+    (input) =>
+      withCombatLock(input.campaign_id, () => {
+        const moved = moveToken(db, input);
+        return turnReply(db, input.campaign_id, moved);
+      }),
   );
 
   server.registerTool(
@@ -460,10 +464,11 @@ export function registerCombatTools(server: McpServer, db: Db): void {
       }),
       annotations: { ...WRITES },
     },
-    async (input) => {
-      const result = await attack(db, input);
-      return turnReply(db, input.campaign_id, result);
-    },
+    (input) =>
+      withCombatLock(input.campaign_id, async () => {
+        const result = await attack(db, input);
+        return turnReply(db, input.campaign_id, result);
+      }),
   );
 
   server.registerTool(
@@ -574,14 +579,15 @@ export function registerCombatTools(server: McpServer, db: Db): void {
       }),
       annotations: { ...WRITES },
     },
-    async (input) => {
-      if (!activeEncounter(db, input.campaign_id)) return reply(db, input.campaign_id, useFeatureOutsideCombat(db, input));
-      const result = await useAction(db, {
-        ...input,
-        effect: input.effect ? { ...input.effect, kind: input.effect.kind ?? 'damage' } : undefined,
-      });
-      return turnReply(db, input.campaign_id, result);
-    },
+    (input) =>
+      withCombatLock(input.campaign_id, async () => {
+        if (!activeEncounter(db, input.campaign_id)) return reply(db, input.campaign_id, useFeatureOutsideCombat(db, input));
+        const result = await useAction(db, {
+          ...input,
+          effect: input.effect ? { ...input.effect, kind: input.effect.kind ?? 'damage' } : undefined,
+        });
+        return turnReply(db, input.campaign_id, result);
+      }),
   );
 
   registerOpTool(server, 'effect', {
@@ -608,25 +614,27 @@ export function registerCombatTools(server: McpServer, db: Db): void {
         summary: 'Put an engine-owned ongoing effect on a combatant',
         requires: ['target_id', 'name', 'kind', 'tick', 'ends'],
         uses: ['damage_expr', 'damage_type', 'save_ability', 'save_dc', 'remaining_rounds', 'source_id'],
-        run: (args) => {
-          const { op, ...input } = args;
-          const result = applyEffect(db, {
-            ...input,
-            target_id: input.target_id!,
-            name: input.name!,
-            kind: input.kind!,
-          });
-          return turnReply(db, input.campaign_id, result, `Effect ${effectLine(result.effect, result.state)}.`);
-        },
+        run: (args) =>
+          withCombatLock(args.campaign_id, () => {
+            const { op, ...input } = args;
+            const result = applyEffect(db, {
+              ...input,
+              target_id: input.target_id!,
+              name: input.name!,
+              kind: input.kind!,
+            });
+            return turnReply(db, input.campaign_id, result, `Effect ${effectLine(result.effect, result.state)}.`);
+          }),
       },
       end: {
         summary: 'Stop an ongoing effect early',
         requires: ['effect_id'],
-        run: (args) => {
-          const { op, ...input } = args;
-          const result = endEffectById(db, { campaign_id: input.campaign_id, effect_id: input.effect_id! });
-          return turnReply(db, input.campaign_id, result);
-        },
+        run: (args) =>
+          withCombatLock(args.campaign_id, () => {
+            const { op, ...input } = args;
+            const result = endEffectById(db, { campaign_id: input.campaign_id, effect_id: input.effect_id! });
+            return turnReply(db, input.campaign_id, result);
+          }),
       },
     },
     annotations: { ...WRITES },
@@ -641,25 +649,26 @@ export function registerCombatTools(server: McpServer, db: Db): void {
       inputSchema: z.object({ campaign_id: CAMPAIGN_ID, rolls: PRE_ROLLS.optional() }),
       annotations: { ...WRITES },
     },
-    async ({ campaign_id, rolls }) => {
-      const result = await advanceTurn(db, campaign_id, rolls);
-      // The turn view carries these four already; the engine's copies would only double the reply.
-      const slim: Record<string, unknown> & { log: CombatLogEntry[]; state: BattleState } = { ...result };
-      for (const key of ['active', 'round', 'turn_index', 'legal_actions']) delete slim[key];
-      const active = result.state.active;
-      // The DM plays everyone but the player's own character, and only a creature with something to do gets the nudge.
-      const canAct = result.state.legal_actions.some((a) => a.id !== 'incapacitated');
-      // A dying player character gets the death-save cue from turnReply instead.
-      const playerTurn =
-        active?.kind === 'pc' && result.state.legal_actions.some((a) => a.id !== 'incapacitated' && a.id !== 'death_save');
-      const lead =
-        active && active.kind !== 'pc' && canAct
-          ? `Act for ${active.name} now with attack or use_action, then call advance_turn once.`
-          : playerTurn
-            ? CUE.playerTurn
-            : undefined;
-      return turnReply(db, campaign_id, slim, lead);
-    },
+    ({ campaign_id, rolls }) =>
+      withCombatLock(campaign_id, async () => {
+        const result = await advanceTurn(db, campaign_id, rolls);
+        // The turn view carries these four already; the engine's copies would only double the reply.
+        const slim: Record<string, unknown> & { log: CombatLogEntry[]; state: BattleState } = { ...result };
+        for (const key of ['active', 'round', 'turn_index', 'legal_actions']) delete slim[key];
+        const active = result.state.active;
+        // The DM plays everyone but the player's own character, and only a creature with something to do gets the nudge.
+        const canAct = result.state.legal_actions.some((a) => a.id !== 'incapacitated');
+        // A dying player character gets the death-save cue from turnReply instead.
+        const playerTurn =
+          active?.kind === 'pc' && result.state.legal_actions.some((a) => a.id !== 'incapacitated' && a.id !== 'death_save');
+        const lead =
+          active && active.kind !== 'pc' && canAct
+            ? `Act for ${active.name} now with attack or use_action, then call advance_turn once.`
+            : playerTurn
+              ? CUE.playerTurn
+              : undefined;
+        return turnReply(db, campaign_id, slim, lead);
+      }),
   );
 
   server.registerTool(
@@ -671,23 +680,24 @@ export function registerCombatTools(server: McpServer, db: Db): void {
       inputSchema: z.object({ campaign_id: CAMPAIGN_ID }),
       annotations: { ...WRITES },
     },
-    ({ campaign_id }) => {
-      const result = undoLastCombatAction(db, campaign_id);
-      // Confirming the rewind is the point of the call, so the whole grid stays in the text.
-      const { state, ...rest } = result;
-      const range = result.reverted_log_ids;
-      const reverted = range
-        ? combatLog(db, result.encounter_id).filter((e) => e.id >= range.from && e.id <= range.to)
-        : [];
-      // The engine answers with the player's view for the window's undo button; the DM's text reads the true one.
-      const dm = getBattleState(db, campaign_id, false)!;
-      return reply(
-        db,
-        campaign_id,
-        { ...rest, turn: turnView(state, result.log) },
-        renderUndo(dm, result.undone, reverted),
-      );
-    },
+    ({ campaign_id }) =>
+      withCombatLock(campaign_id, () => {
+        const result = undoLastCombatAction(db, campaign_id);
+        // Confirming the rewind is the point of the call, so the whole grid stays in the text.
+        const { state, ...rest } = result;
+        const range = result.reverted_log_ids;
+        const reverted = range
+          ? combatLog(db, result.encounter_id).filter((e) => e.id >= range.from && e.id <= range.to)
+          : [];
+        // The engine answers with the player's view for the window's undo button; the DM's text reads the true one.
+        const dm = getBattleState(db, campaign_id, false)!;
+        return reply(
+          db,
+          campaign_id,
+          { ...rest, turn: turnView(state, result.log) },
+          renderUndo(dm, result.undone, reverted),
+        );
+      }),
   );
 
   server.registerTool(
@@ -703,18 +713,19 @@ export function registerCombatTools(server: McpServer, db: Db): void {
       }),
       annotations: { ...WRITES },
     },
-    (input) => {
-      const { state, log, reminder, ...result } = endEncounter(db, input);
-      void log;
-      void reminder;
-      const next_step =
-        result.xp_suggestion > 0
-          ? `Award the ${result.xp_suggestion} XP with xp {op: award} now; the engine only suggests it. Then checkpoint {op: save}.`
-          : 'Nothing was defeated, so no XP is due; checkpoint {op: save} when the scene is done.';
-      const party = state.combatants
-        .filter((c) => c.team === 'party')
-        .map((c) => ({ name: c.name, hp_current: c.hp_current, hp_max: c.hp_max, alive: c.alive }));
-      return reply(db, input.campaign_id, { ...result, party, next_step } as unknown as Record<string, unknown>);
-    },
+    (input) =>
+      withCombatLock(input.campaign_id, () => {
+        const { state, log, reminder, ...result } = endEncounter(db, input);
+        void log;
+        void reminder;
+        const next_step =
+          result.xp_suggestion > 0
+            ? `Award the ${result.xp_suggestion} XP with xp {op: award} now; the engine only suggests it. Then checkpoint {op: save}.`
+            : 'Nothing was defeated, so no XP is due; checkpoint {op: save} when the scene is done.';
+        const party = state.combatants
+          .filter((c) => c.team === 'party')
+          .map((c) => ({ name: c.name, hp_current: c.hp_current, hp_max: c.hp_max, alive: c.alive }));
+        return reply(db, input.campaign_id, { ...result, party, next_step } as unknown as Record<string, unknown>);
+      }),
   );
 }

@@ -13,10 +13,11 @@ import {
 import express from 'express';
 import { WebSocketServer } from 'ws';
 import { bus } from '../core/bus.js';
-import { logFor, scrubPurpose } from '../combat/log-view.js';
+import { logFor } from '../combat/log-view.js';
+import { playerRolls } from '../combat/roll-record.js';
+import { recoverInterruptedFights } from '../combat/recover.js';
 import { activeEncounter, combatLog } from '../combat/state.js';
 import { campaignSnapshot, DM_ONLY_KINDS, listCampaigns, setCampaignDeleted } from '../core/campaign.js';
-import { getSettings } from '../core/settings.js';
 import type { Db } from '../db/connection.js';
 import { portraitsDir } from '../core/portraits.js';
 import { createGameServer } from '../mcp/server.js';
@@ -186,6 +187,8 @@ export async function startHttpServer(
 ): Promise<{ server: Server; port: number; mcpPath: string; close: () => Promise<void> }> {
   const secret = options.secret ?? readOrCreateSecret();
   const port = options.port ?? Number(process.env.DND_AI_PORT ?? DEFAULT_PORT);
+  // A window-run fight the last process died in mid-roll goes back to before that call.
+  recoverInterruptedFights(db);
   const { app, mcpPath, mcpHandler } = await createApp(db, secret);
   const server = createServer(app);
   const wss = attachWebSocket(server, db);
@@ -208,19 +211,6 @@ export async function startHttpServer(
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
-}
-
-interface RollRow {
-  id: number;
-  event_id: number | null;
-  expr: string;
-  results_json: string;
-  total: number;
-  purpose: string | null;
-  dc: number | null;
-  outcome: string | null;
-  overridden: number;
-  ts: string;
 }
 
 /** JSON the companion UI needs beyond the WebSocket snapshot. */
@@ -256,25 +246,9 @@ function registerApi(app: express.Express, db: Db): void {
     }
     const requested = Number(req.query.limit);
     const limit = Number.isInteger(requested) && requested > 0 ? Math.min(requested, 200) : 50;
-    // A roll logged under a DM-only event kind is behind the DM's screen.
-    const rows = db
-      .prepare(
-        `SELECT id, event_id, expr, results_json, total, purpose, dc, outcome, overridden, ts FROM roll WHERE campaign_id = ?
-           AND NOT EXISTS (SELECT 1 FROM event WHERE event.id = roll.event_id AND event.kind IN (${DM_ONLY_KINDS.map(() => '?').join(', ')}))
-           ORDER BY id DESC LIMIT ?`,
-      )
-      .all(id, ...DM_ONLY_KINDS, limit) as RollRow[];
-    // Read against today's dc_disclosure, so turning it on later shows the DCs of past rolls too; a purpose
-    // written by the DM or while DCs were shown can name one as well.
-    const dcShown = rows.length > 0 && getSettings(db, id).dc_disclosure === 'shown';
-    res.json(
-      rows.map(({ results_json, ...roll }) => ({
-        ...roll,
-        purpose: dcShown || roll.purpose === null ? roll.purpose : scrubPurpose(roll.purpose),
-        dc: dcShown ? roll.dc : null,
-        groups: safeParse(results_json),
-      })),
-    );
+    // A roll logged under a DM-only event kind, or one the party could not perceive, is behind the DM's screen;
+    // an undone call's rolls come back only when asked for, marked undone.
+    res.json(playerRolls(db, id, { limit, include_undone: req.query.include_undone === '1', dm_only_kinds: DM_ONLY_KINDS }));
   });
 
   // The battle screen replays a whole fight, so this one runs oldest first over the active encounter by default.

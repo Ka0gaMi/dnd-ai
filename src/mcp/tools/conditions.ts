@@ -5,6 +5,7 @@ import { pcRow } from '../../core/campaign.js';
 import { deathSave, exhaustionPenalty, partyRest, setCondition, setExhaustion, stabilize } from '../../core/character.js';
 import { setCombatCondition } from '../../combat/engine.js';
 import { stabilizeCombatant } from '../../combat/hp.js';
+import { withCombatLock } from '../../combat/mutex.js';
 import { advanceTimeWithPlayerRolls, awaitPlayerRoll, playerRollsStep, restWithPlayerRolls } from '../../core/rolls.js';
 import { registerOpTool } from './op.js';
 import { reply } from './result.js';
@@ -81,90 +82,94 @@ export function registerConditionTools(server: McpServer, db: Db): void {
         summary: 'Add or remove a condition on a character or a combatant',
         requires: ['condition', 'active'],
         uses: ['combatant_id', 'duration_rounds'],
-        run: (args) => {
-          const { op, ...input } = args;
-          const isExhaustion = input.condition!.trim().toLowerCase() === 'exhaustion';
-          const resolvedCombatantId =
-            input.combatant_id ?? (isExhaustion ? undefined : activeCombatantId(db, input.campaign_id, input.character_id));
-          if (input.duration_rounds !== undefined && resolvedCombatantId === undefined) {
-            const refused: CallToolResult = {
-              isError: true,
-              content: [
-                {
-                  type: 'text',
-                  text: 'duration_rounds only applies to a combatant in a fight; pass combatant_id, or leave duration_rounds out.',
-                },
-              ],
-            };
-            return refused;
-          }
-          if (resolvedCombatantId !== undefined) {
-            const combatResult = setCombatCondition(db, {
-              campaign_id: input.campaign_id,
-              combatant_id: resolvedCombatantId,
-              condition: input.condition!,
-              active: input.active!,
-              duration_rounds: input.duration_rounds,
-            });
-            if (input.combatant_id !== undefined) return turnReply(db, input.campaign_id, combatResult);
-            const target = combatResult.state.combatants.find((c) => c.id === combatResult.combatant_id);
-            return reply(db, input.campaign_id, {
-              name: target?.name ?? null,
-              combatant_id: combatResult.combatant_id,
-              conditions: combatResult.conditions,
-            });
-          }
-          return reply(
-            db,
-            input.campaign_id,
-            setCondition(db, {
-              campaign_id: input.campaign_id,
-              character_id: input.character_id,
-              condition: input.condition!,
-              active: input.active!,
-            }),
-          );
-        },
+        run: (args) =>
+          withCombatLock(args.campaign_id, () => {
+            const { op, ...input } = args;
+            const isExhaustion = input.condition!.trim().toLowerCase() === 'exhaustion';
+            const resolvedCombatantId =
+              input.combatant_id ?? (isExhaustion ? undefined : activeCombatantId(db, input.campaign_id, input.character_id));
+            if (input.duration_rounds !== undefined && resolvedCombatantId === undefined) {
+              const refused: CallToolResult = {
+                isError: true,
+                content: [
+                  {
+                    type: 'text',
+                    text: 'duration_rounds only applies to a combatant in a fight; pass combatant_id, or leave duration_rounds out.',
+                  },
+                ],
+              };
+              return refused;
+            }
+            if (resolvedCombatantId !== undefined) {
+              const combatResult = setCombatCondition(db, {
+                campaign_id: input.campaign_id,
+                combatant_id: resolvedCombatantId,
+                condition: input.condition!,
+                active: input.active!,
+                duration_rounds: input.duration_rounds,
+              });
+              if (input.combatant_id !== undefined) return turnReply(db, input.campaign_id, combatResult);
+              const target = combatResult.state.combatants.find((c) => c.id === combatResult.combatant_id);
+              return reply(db, input.campaign_id, {
+                name: target?.name ?? null,
+                combatant_id: combatResult.combatant_id,
+                conditions: combatResult.conditions,
+              });
+            }
+            return reply(
+              db,
+              input.campaign_id,
+              setCondition(db, {
+                campaign_id: input.campaign_id,
+                character_id: input.character_id,
+                condition: input.condition!,
+                active: input.active!,
+              }),
+            );
+          }),
       },
       death_save: {
         summary: 'Roll the death save of a character at 0 HP outside a fight (advance_turn rolls it inside one)',
         requires: [],
-        run: async (args) => {
-          const { op, ...input } = args;
-          return reply(db, input.campaign_id, deathSave(db, { ...input, roll: await clickedDeathSave(db, input) }));
-        },
+        run: (args) =>
+          withCombatLock(args.campaign_id, async () => {
+            const { op, ...input } = args;
+            return reply(db, input.campaign_id, deathSave(db, { ...input, roll: await clickedDeathSave(db, input) }));
+          }),
       },
       stabilize: {
         summary: 'End the death saves of a character, or of a party ally by combatant_id, at 0 HP',
         requires: [],
         uses: ['source', 'combatant_id'],
-        run: (args) => {
-          const { op, ...input } = args;
-          if (input.combatant_id === undefined) return reply(db, input.campaign_id, stabilize(db, input));
-          if (input.character_id !== undefined) {
-            const refused: CallToolResult = {
-              isError: true,
-              content: [
-                {
-                  type: 'text',
-                  text: 'Pass character_id or combatant_id, not both: character_id for a character, combatant_id for a party ally with no sheet.',
-                },
-              ],
-            };
-            return refused;
-          }
-          const { campaign_id, combatant_id, source } = input;
-          return turnReply(db, campaign_id, stabilizeCombatant(db, { campaign_id, combatant_id, source }));
-        },
+        run: (args) =>
+          withCombatLock(args.campaign_id, () => {
+            const { op, ...input } = args;
+            if (input.combatant_id === undefined) return reply(db, input.campaign_id, stabilize(db, input));
+            if (input.character_id !== undefined) {
+              const refused: CallToolResult = {
+                isError: true,
+                content: [
+                  {
+                    type: 'text',
+                    text: 'Pass character_id or combatant_id, not both: character_id for a character, combatant_id for a party ally with no sheet.',
+                  },
+                ],
+              };
+              return refused;
+            }
+            const { campaign_id, combatant_id, source } = input;
+            return turnReply(db, campaign_id, stabilizeCombatant(db, { campaign_id, combatant_id, source }));
+          }),
       },
       exhaustion: {
         summary: "Move a character's exhaustion level by delta or set it to level",
         requires: [],
         uses: ['delta', 'level'],
-        run: (args) => {
-          const { op, ...input } = args;
-          return reply(db, input.campaign_id, setExhaustion(db, input));
-        },
+        run: (args) =>
+          withCombatLock(args.campaign_id, () => {
+            const { op, ...input } = args;
+            return reply(db, input.campaign_id, setExhaustion(db, input));
+          }),
       },
     },
     annotations: { ...WRITES },

@@ -1,4 +1,5 @@
 // The roll the DM is waiting for: one card at a time, from the ask to the result the ledger keeps.
+import type { DcDisclosure } from './settings';
 import type { PendingRoll, RollGroup, RollResult } from './types';
 
 /** waiting: nothing rolled yet · preview: cheat mode has seen the dice · editing: typing a result. */
@@ -51,7 +52,18 @@ export function rollLabel(roll: PendingRoll, context: RollContext | null): strin
 
 const TERM = /^([+-])?\s*(?:(\d*)d(\d+)|(\d+))$/i;
 
-const parts = (expr: string): string[] => expr.replace(/\s+/g, '').split(/(?=[+-])/);
+/** What an unidentified item adds, as the server writes it on the card: a number the player does not know. */
+const UNKNOWN = '+?';
+
+/** The terms of an expression, without the "+?" an unidentified item leaves in it. */
+const parts = (expr: string): string[] =>
+  expr
+    .replace(/\s+/g, '')
+    .split(/(?=[+-])/)
+    .filter((part) => part !== UNKNOWN);
+
+/** Whether a card's expression carries a bonus the player does not know: an unidentified item's "+?". */
+export const hasUnknownBonus = (expr: string): boolean => expr.replace(/\s+/g, '').includes(UNKNOWN);
 
 /** How many sides each die of an expression has, in written order; null when it is not a plain one. */
 export function expressionDice(expr: string): number[] | null {
@@ -64,7 +76,7 @@ export function expressionDice(expr: string): number[] | null {
   return sides.length > 0 ? sides : null;
 }
 
-/** The flat part of an expression, as the Change form shows it beside the dice boxes. */
+/** The flat part of an expression, as the Change form shows it beside the dice boxes; "+?" stays on it. */
 export function modifierText(expr: string): string {
   let flat = 0;
   for (const part of parts(expr)) {
@@ -72,7 +84,8 @@ export function modifierText(expr: string): string {
     if (!match || match[4] === undefined) continue;
     flat += (match[1] === '-' ? -1 : 1) * Number(match[4]);
   }
-  return flat === 0 ? '' : flat > 0 ? `+${flat}` : `-${Math.abs(flat)}`;
+  const known = flat === 0 ? '' : flat > 0 ? `+${flat}` : `-${Math.abs(flat)}`;
+  return hasUnknownBonus(expr) ? `${known} ${UNKNOWN}`.trim() : known;
 }
 
 /** Where a sheet-composed modifier came from, one "Label +N" a part; null when there is nothing to show. */
@@ -91,7 +104,20 @@ export function editedTotal(expr: string, dice: string[]): number | null {
     if (typed.trim() === '' || !Number.isInteger(value) || value < 1 || value > sides[index]!) return null;
     total += value;
   }
-  return total + Number(modifierText(expr) || 0);
+  let flat = 0;
+  for (const part of parts(expr)) {
+    const match = TERM.exec(part);
+    if (match && match[4] !== undefined) flat += (match[1] === '-' ? -1 : 1) * Number(match[4]);
+  }
+  return total + flat;
+}
+
+/**
+ * Whether the card may show how a rolled result went. A preview made only to decide on Heroic Inspiration,
+ * with cheat mode off and DCs hidden, shows the dice and the total but not success or failure.
+ */
+export function outcomeShown(phase: RollPhase, cheat: boolean, dcDisclosure: DcDisclosure): boolean {
+  return phase !== 'preview' || cheat || dcDisclosure === 'shown';
 }
 
 /** The dice a result kept, as the boxes start out: the dropped ones belong to the pool, not the player. */
@@ -114,6 +140,17 @@ export function secondsLeft(row: { created_at: string }, timeoutS: number, now: 
   const started = Date.parse(row.created_at);
   if (Number.isNaN(started)) return timeoutS;
   return Math.max(0, Math.ceil((started + timeoutS * 1000 - now) / 1000));
+}
+
+/** A card's own time limit: its `timeout_s`, null when it has none (every fight the window runs), or the setting from an older server. */
+export function rollLimit(row: { timeout_s?: number | null }, fallback: number): number | null {
+  return row.timeout_s === undefined ? fallback : row.timeout_s;
+}
+
+/** The seconds the card's head counts down, or null when the card has no time limit and shows no clock at all. */
+export function rollTimer(row: { created_at: string; timeout_s?: number | null }, fallback: number, now: number): number | null {
+  const limit = rollLimit(row, fallback);
+  return limit === null ? null : secondsLeft(row, limit, now);
 }
 
 /** The phases where the card holds the DM up: the ask, cheat mode's preview, a result being typed. */

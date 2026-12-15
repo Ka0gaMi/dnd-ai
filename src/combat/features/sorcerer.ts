@@ -93,6 +93,7 @@ export const SORCERER: FeatureHandler[] = [
         name: 'Font of Magic: a slot into points',
         hint: 'Burn a spell slot for Sorcery Points equal to its level.',
         targets: 'self',
+        takes: { slot: { label: 'Spell slot to burn', mode: 'spend' } },
       },
       {
         id: 'font_of_magic_to_slot',
@@ -103,6 +104,15 @@ export const SORCERER: FeatureHandler[] = [
           .map(([level, cost]) => `level ${level} costs ${cost.points}`)
           .join(', ')}. A created slot is spent before the ones the table gives you, and vanishes on a long rest.`,
         targets: 'self',
+        takes: {
+          slot: {
+            label: 'Spell slot to create',
+            mode: 'gain',
+            levels: Object.entries(SLOT_COSTS)
+              .filter(([, cost]) => cost.min_level <= sheet.level)
+              .map(([level]) => Number(level)),
+          },
+        },
       },
     ],
     resolve: (ask) => {

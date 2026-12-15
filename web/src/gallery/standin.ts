@@ -4,6 +4,9 @@ import { decisionTitle } from '../lib/decisions.svelte';
 import type { OptionDetail } from '../lib/progression';
 import type { RollResult } from '../lib/types';
 import { strings } from '../shell/strings';
+import { leavingReach, sixOptions } from './fixtures/cards';
+import { javelinAim, retreatPreview, stepPreview } from './fixtures/fight';
+import { bestiary, launched, ownCharacters, skirmishList } from './fixtures/skirmish';
 import type { FixtureWorld } from './fixtures/types';
 import { WORLDS } from './fixtures/stress';
 import { face, westmarch } from './fixtures/westmarch';
@@ -68,8 +71,10 @@ function campaignAnswer(world: FixtureWorld, method: string, rest: string[], que
       return ok(world.pendingRolls);
     case 'decisions':
       return ok(world.decisions);
+    case 'reactions':
+      return ok([]);
     case 'combat':
-      return ok({ undone: 'nothing', state: world.battle, log: world.combatLog });
+      return combatAnswer(world, entityId, tail, query);
     case 'rewind':
       return ok({ reverted_events: 0, cancelled_rolls: 0, checkpoint_at: '2026-12-12T18:00:00.000Z' });
     case 'rumours': {
@@ -98,6 +103,18 @@ function campaignAnswer(world: FixtureWorld, method: string, rest: string[], que
   }
 }
 
+/** The fight's routes: the previews answer from the fight fixtures, and the gallery never acts, so the act route refuses. */
+function combatAnswer(world: FixtureWorld, route: string | undefined, kind: string | undefined, query: URLSearchParams): StandInAnswer {
+  if (route === 'preview' && kind === 'move') {
+    const to = { x: Number(query.get('x')), y: Number(query.get('y')) };
+    const retreat = retreatPreview.path[retreatPreview.path.length - 1]!;
+    return ok(to.x === retreat.x && to.y === retreat.y ? retreatPreview : { ...stepPreview, path: [to] });
+  }
+  if (route === 'preview' && kind === 'attack') return ok(javelinAim);
+  if (route === 'act') return { status: 409, body: { error: strings.gallery.notInFixtures } };
+  return ok({ undone: 'nothing', state: world.battle, log: world.combatLog });
+}
+
 function entityAnswer(world: FixtureWorld, id: number, tail: string | undefined): StandInAnswer {
   const entity = world.entities.find((row) => row.id === id);
   if (!entity) return missing;
@@ -115,6 +132,22 @@ function entityAnswer(world: FixtureWorld, id: number, tail: string | undefined)
     default:
       return missing;
   }
+}
+
+/** The skirmish routes: the listing, the bestiary by name, the player's characters, a fixed difficulty word and a fixed launch. */
+function skirmishAnswer(verb: string, idText: string | undefined, action: string | undefined, query: URLSearchParams): StandInAnswer {
+  if (idText === undefined) return verb === 'POST' ? { status: 201, body: launched } : ok(skirmishList);
+  if (idText === 'bestiary') {
+    const wanted = (query.get('q') ?? '').trim().toLowerCase();
+    return ok({ creatures: bestiary.filter((creature) => creature.name.toLowerCase().includes(wanted)) });
+  }
+  if (idText === 'characters') return ok({ characters: ownCharacters });
+  if (idText === 'difficulty') return ok({ difficulty: 'Moderate' });
+  const found = skirmishList.skirmishes.find((item) => item.id === Number(idText));
+  if (!found) return missing;
+  if (action === 'rematch') return { status: 201, body: launched };
+  if (action === 'abandon') return ok({ skirmish: { ...found, state: 'ended' } });
+  return missing;
 }
 
 /** The fixture answer for one request; addresses outside /api/ are not the stand-in's and answer null. */
@@ -182,6 +215,13 @@ export function answer(method: string, address: string, worlds: Record<number, F
       return verb === 'POST' ? ok({ path: face('#7f9a52', '#5a3d22', '#d8cdb8') }) : missing;
     case 'presets':
       return ok(westmarch.presets);
+    case 'skirmishes':
+      return skirmishAnswer(verb, idText, action, query);
+    case 'reactions': {
+      // The gallery's cards are let go, whichever option was pressed: it shows the card leave, not what the engine would do.
+      const card = [leavingReach, sixOptions].find((row) => row.id === id);
+      return card ? ok({ ...card, answered_at: '2026-12-12T19:16:05.000Z', choice: 'pass', source: 'player' }) : missing;
+    }
     default:
       return missing;
   }

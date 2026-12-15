@@ -1,4 +1,5 @@
 /** Shapes the server sends. Every character field is optional: WP2 fills them in over time. */
+import type { ActionNeeds } from './needs';
 
 export interface Ability {
   score?: number;
@@ -610,6 +611,8 @@ export interface MapFeature {
   h: number;
   kind: string;
   label: string;
+  /** The cells that really are the feature; the bounds are for drawing. Absent on an older server. */
+  cells?: Array<{ x: number; y: number }>;
 }
 
 /** Rows of '.', '~' and '#': open, difficult and blocked cells, 5 ft each. */
@@ -662,7 +665,8 @@ export interface Combatant {
   hp_current: number;
   hp_max: number;
   temp_hp: number;
-  ac: number;
+  /** Null for a foe while the table hides numbers. */
+  ac: number | null;
   /** Unidentified gear adds AC that `ac` leaves out, so the card shows "+?" beside it. */
   ac_unknown?: boolean;
   speed: number;
@@ -697,6 +701,8 @@ export interface LegalAction {
   id: string;
   label: string;
   hint: string;
+  /** What it needs from the player, in a fight the window runs on a turn the player plays; absent otherwise. */
+  needs?: ActionNeeds;
 }
 
 export interface CombatEffect {
@@ -735,6 +741,10 @@ export interface BattleState {
     seed: number;
     visibility: Visibility;
     outcome: string | null;
+    /** Who runs the fight; absent on an older server, which only knew the chat. */
+    driver?: 'chat' | 'window';
+    /** The window watches: the engine plays the party's characters too. Absent on an older server. */
+    auto_party?: boolean;
   };
   map: BattleMap;
   round: number;

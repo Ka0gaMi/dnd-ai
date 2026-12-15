@@ -20,7 +20,7 @@ import { customSpellAction, findHomebrewSpell } from '../core/progression.js';
 import { SKILL_KEYS, type Ability } from '../core/rules.js';
 import { findSpell, HEALING_TIERS } from '../srd/lookup.js';
 import type { Db } from '../db/connection.js';
-import { actionsFor, isAttack, STANDARD_ACTIONS } from './actions.js';
+import { actionsFor, bonusSwing, isAttack, STANDARD_ACTIONS } from './actions.js';
 import { rulesOf } from './conditions.js';
 import {
   auraHalfCover,
@@ -60,6 +60,7 @@ import {
 import { combatSheet, sheetAbilityMod, type CombatSheet } from './sheet.js';
 import { boostsFor, type ClauseCtx } from './homebrew.js';
 import { underSnapshot } from './undo.js';
+import { noteRoll } from './roll-record.js';
 import {
   encounterMap,
   getCombatant,
@@ -119,6 +120,7 @@ import {
   mirrorCharacter,
   isDowned,
   damageCombatant,
+  damageInstance,
   refreshVitals,
   healCombatant,
   dropCondition,
@@ -329,7 +331,9 @@ async function runFeatureActionCall(
   }
   // The same row twice would let the stale actor overwrite the healing, so healing the self heals actor.
   const healed = target && target.id !== actor.id ? target : actor;
-  const heal = outcome.heal_amount ?? (outcome.heal_expr ? rollHealing(outcome.heal_expr, sheet).total : 0);
+  const healRoll = outcome.heal_amount === undefined && outcome.heal_expr ? rollHealing(outcome.heal_expr, sheet) : null;
+  if (healRoll) noteRoll(db, encounter, actor, 'healing', action.name, healRoll);
+  const heal = outcome.heal_amount ?? healRoll?.total ?? 0;
   if (heal > 0) {
     healCombatant(db, encounter, healed, Math.max(1, heal));
     const after = getCombatant(db, encounter.id, healed.id);
@@ -346,6 +350,7 @@ async function runFeatureActionCall(
   }
   if (outcome.temp_hp_expr && healed.character_id) {
     const rolled = rollDamage(outcome.temp_hp_expr, false);
+    noteRoll(db, encounter, actor, 'healing', `${action.name} (temporary hit points)`, rolled);
     setPcTempHp(db, {
       campaign_id: encounter.campaign_id,
       character_id: healed.character_id,
@@ -499,6 +504,7 @@ async function runFeatureActionCall(
   for (const pour of outcome.heals ?? []) {
     const who = getCombatant(db, encounter.id, pour.target_id);
     const rolled = pour.expr ? rollHealing(pour.expr, sheet) : null;
+    if (rolled) noteRoll(db, encounter, actor, 'healing', action.name, rolled);
     const amount = Math.max(0, pour.amount ?? rolled?.total ?? 0);
     if (amount <= 0) continue;
     healCombatant(db, encounter, who, amount);
@@ -538,13 +544,19 @@ async function runFeatureActionCall(
       }),
     );
     const row: Record<string, unknown> = { target_id: who.id, name: who.name, save };
+    // A creature already at 0 before this action has dropped already: its kill sets off no drop hook again.
+    let whoBefore: number | null = who.hp_current;
+    // The feature's damage and the extra a failed save adds land at once: one instance for a creature at 0 HP.
+    const instance = damageInstance();
     if (forced.damage_expr && (!save.success || forced.half_on_save)) {
       const rolled = rollDamage(forced.damage_expr, false);
+      noteRoll(db, encounter, actor, 'damage', action.name, rolled);
       const amount = save.success ? Math.floor(rolled.total / 2) : rolled.total;
       const result = damageCombatant(db, encounter, who, {
         amount,
         type: forced.damage_type ?? null,
         source: `${actor.name}'s ${action.name}`,
+        instance,
       });
       row.damage = result;
       log.push(
@@ -559,14 +571,19 @@ async function runFeatureActionCall(
         }),
       );
       log.push(...(await afterDamage(db, encounter, who, result.applied, 'use_action')));
-      if (result.dead) log.push(...afterKill(db, encounter, who, actor, `${actor.name}'s ${action.name}`));
+      if (result.dead) {
+        log.push(...afterKill(db, encounter, who, actor, `${actor.name}'s ${action.name}`, whoBefore));
+        whoBefore = null;
+      }
     }
     if (!save.success && forced.extra_expr) {
       const rolled = rollDamage(forced.extra_expr, false);
+      noteRoll(db, encounter, actor, 'damage', forced.extra_note ?? action.name, rolled);
       const result = damageCombatant(db, encounter, who, {
         amount: rolled.total,
         type: forced.extra_type ?? null,
         source: `${actor.name}'s ${forced.extra_note ?? action.name}`,
+        instance,
       });
       row.extra_damage = result;
       log.push(
@@ -580,7 +597,7 @@ async function runFeatureActionCall(
           })${partyHp(who, ` - ${result.hp_current}/${result.hp_max} HP`)}.`,
         }),
       );
-      if (result.dead) log.push(...afterKill(db, encounter, who, actor, `${actor.name}'s ${forced.extra_note ?? action.name}`));
+      if (result.dead) log.push(...afterKill(db, encounter, who, actor, `${actor.name}'s ${forced.extra_note ?? action.name}`, whoBefore));
     }
     if (!save.success) {
       const laid: number[] = [];
@@ -754,6 +771,7 @@ async function runDeflectRedirect(
   let damage: DamageResult | null = null;
   if (!save.success) {
     const rolled = rollDamage(expr, false);
+    noteRoll(db, encounter, actor, 'damage', 'Deflect Attacks', rolled);
     damage = damageCombatant(db, encounter, target, {
       amount: rolled.total,
       type: window.damage_type,
@@ -857,6 +875,8 @@ function drinkPotionInCombat(
   if (away > 5) throw new Error(`${target.name} is ${away} ft away and a potion is given within 5 ft; move_token next to them first.`);
 
   const rolled = rollDamage(potion.dice, false);
+  // An unidentified potion's dice would name its tier, so its roll is the DM's alone, as it is outside a fight.
+  noteRoll(db, encounter, actor, 'healing', displayItemName(item), rolled, { hidden: item.magic?.identified === false });
   const log: CombatLogEntry[] = [
     logCombat(db, encounter, {
       actor_id: actor.id,
@@ -1219,6 +1239,12 @@ async function runUseAction(
   if (potion) return drinkPotionInCombat(db, encounter, actor, sheet, potion, input);
   const reaction = requireReaction(actor, input.out_of_turn, input.reason);
   const known = actionsFor(actor, sheet).find((a) => a.name.toLowerCase() === input.action_name.trim().toLowerCase());
+  // Martial Arts' bonus Unarmed Strike rolls to hit like any attack, so it is never dealt here with no roll.
+  if (known && bonusSwing(known)) {
+    throw new Error(
+      `${known.name} is an attack roll: call attack {attacker_id, target_id, action_name: "${known.name}"} instead. Choose it as an attack against a creature within reach.`,
+    );
+  }
   // A monster's Multiattack is declared here; one on a sheet, or taken out of turn, keeps the generic path.
   if (!sheet && !input.out_of_turn && known?.name.toLowerCase() === 'multiattack') {
     return declareMultiattack(db, encounter, actor, known);
@@ -1311,7 +1337,7 @@ function declareMultiattack(
 }
 
 /** "Up to three creatures", plus "one additional creature for each spell slot level above N": what one casting may name. */
-function spellTargetCap(spell: SpellFill): { cap: number; upcasts: boolean } {
+export function spellTargetCap(spell: SpellFill): { cap: number; upcasts: boolean } {
   const entry = findSpell(spell.name);
   // Hold Person counts Humanoids and Animal Friendship Beasts, where the rest count creatures.
   const base = entry?.desc.match(/\bup to\s+(two|three|four|five|six|\d+)\s+(?:creature|humanoid|beast)s?\b/i);
@@ -1323,7 +1349,7 @@ function spellTargetCap(spell: SpellFill): { cap: number; upcasts: boolean } {
   };
 }
 
-const RESISTANCE_TYPES = ['acid', 'bludgeoning', 'cold', 'fire', 'lightning', 'necrotic', 'piercing', 'poison', 'radiant', 'slashing', 'thunder'];
+export const RESISTANCE_TYPES = ['acid', 'bludgeoning', 'cold', 'fire', 'lightning', 'necrotic', 'piercing', 'poison', 'radiant', 'slashing', 'thunder'];
 
 /** The effect Bless, Bane, Guidance or Resistance leaves on each target, with structured bonus_die metadata. */
 function bonusDieEffect(spell: string, choice: string | undefined): Omit<EffectInput, 'target_id'> | undefined {
@@ -1355,7 +1381,7 @@ function bonusDieEffect(spell: string, choice: string | undefined): Omit<EffectI
 }
 
 /** Whether a non-self, non-area SRD spell requires at least one creature target before spending a slot. */
-function spellRequiresTarget(
+export function spellRequiresTarget(
   spell: SpellFill,
   opts: { hasEffect: boolean; hasDamageOrHeal: boolean; hasShape: boolean },
 ): boolean {
@@ -1909,19 +1935,18 @@ async function runGenericUseAction(
       ...(spell?.notes ?? []).map(playerNote).filter((note): note is string => note !== null),
       ...(critical ? [`Doubled on a critical hit: ${expr} becomes ${askExpr}`] : []),
     ];
-    const rolled = overchannel
-      ? maximumDamage(expr, critical)
-      : rollDamage(
-          expr,
-          critical,
-          await askPlayer(db, encounter, actor, 'damage', {
-            tool: 'use_action',
-            expr: askExpr,
-            purpose: `Damage: ${askExpr}${damageType ? ` (${damageType})` : ''}`,
-            roll_type: 'damage',
-            ...(diceNotes.length ? { dice_notes: diceNotes } : {}),
-          }),
-        );
+    const clicked = overchannel
+      ? undefined
+      : await askPlayer(db, encounter, actor, 'damage', {
+          tool: 'use_action',
+          expr: askExpr,
+          purpose: `Damage: ${askExpr}${damageType ? ` (${damageType})` : ''}`,
+          roll_type: 'damage',
+          ...(diceNotes.length ? { dice_notes: diceNotes } : {}),
+        });
+    const rolled = overchannel ? maximumDamage(expr, critical) : rollDamage(expr, critical, clicked);
+    const castName = `${spell?.name ?? input.action_name}${damageType ? ` (${damageType})` : ''}`;
+    noteRoll(db, encounter, actor, 'damage', castName, { ...rolled, injected: clicked !== undefined });
     const empowered = plan?.reroll_damage ? rerollLowest(rolled.expr, rolled.dice, plan.reroll_damage) : null;
     if (empowered && !empoweredLogged) {
       empoweredLogged = true;
@@ -2065,6 +2090,8 @@ async function runGenericUseAction(
         },
         pre,
       );
+      const shownAc = hiddenAcOf(db, target, sheetOf(db, target)) === null ? ac : null;
+      noteRoll(db, encounter, actor, 'attack', spell?.name ?? input.action_name, first, { dc: shownAc });
       consumeBonusEffects(db, encounter, attackContext.once_bonus_effects);
       if (lucky) attackContext.notes.push(lucky);
       let rolled: RollOutcome = first;
@@ -2093,6 +2120,7 @@ async function runGenericUseAction(
           },
           again,
         );
+        noteRoll(db, encounter, actor, 'attack', `Seeking Spell: ${spell?.name ?? input.action_name} rerolled`, second, { dc: shownAc });
         if (luckyAgain) attackContext.notes.push(luckyAgain);
         rolled = second;
         landed = rolled.natural === 20 || (rolled.natural !== 1 && rolled.total >= ac);
@@ -2203,11 +2231,15 @@ async function runGenericUseAction(
         : evasion
           ? Math.floor(foldedTotal / 2)
           : foldedTotal;
+      const targetHpBefore = target.hp_current;
+      // The spell's damage and its riders are one instance: a creature at 0 HP owes its failures once for them.
+      const instance = damageInstance();
       damage = damageCombatant(db, encounter, target, {
         amount,
         type: damageType,
         source: `${actor.name}'s ${input.action_name}`,
         critical: criticalCast,
+        instance,
       });
       if (mitigation) {
         log.push(
@@ -2249,14 +2281,18 @@ async function runGenericUseAction(
           riderRolls,
           criticalCast,
           true,
+          instance,
         );
         log.push(...resolved.log);
         spellFeatures.push(...resolved.applied);
         instanceDamage += resolved.damage;
       }
       log.push(...(await afterDamage(db, encounter, target, instanceDamage, 'use_action')));
-      if (damage.dead) log.push(...afterKill(db, encounter, target, actor, `${actor.name}'s ${input.action_name}`));
-      else if (isDowned(db, encounter, target.id)) log.push(...droppedToZero(db, encounter, target, actor));
+      // A rider's kill leaves the hooks to the whole hit, so a creature that was up fires them here once.
+      if (damage.dead) log.push(...afterKill(db, encounter, target, actor, `${actor.name}'s ${input.action_name}`, targetHpBefore));
+      else if (isDowned(db, encounter, target.id) || !getCombatant(db, encounter.id, target.id).alive) {
+        log.push(...droppedToZero(db, encounter, target, actor, targetHpBefore));
+      }
 
       // A holder's damage-taken clause rides on this damage the way it rides on a weapon hit, once
       // per cast on the first hurt creature it fits.
@@ -2340,6 +2376,7 @@ async function runGenericUseAction(
 
     if (healExpr) {
       const healed = rollHealing(healExpr, sheet);
+      noteRoll(db, encounter, actor, 'healing', spell?.name ?? input.action_name, healed);
       // Disciple of Life and Blessed Healer: what the caster's features add to a spell's healing.
       const extra = (
         spell && sheet ? healRiders(sheet, { actor, spell: spellInfoOf(spell), target, amount: healed.total }) : []
@@ -2416,6 +2453,7 @@ async function runGenericUseAction(
   // Overchannel's price, paid by the Evoker the moment the spell is done.
   if (backlash > 0) {
     const rolled = rollDamage(`${backlash}d12`, false);
+    noteRoll(db, encounter, actor, 'damage', 'Overchannel', rolled);
     const hurt = damageCombatant(db, encounter, getCombatant(db, encounter.id, actor.id), {
       amount: rolled.total,
       type: 'necrotic',

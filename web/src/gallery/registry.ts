@@ -1,14 +1,17 @@
 // The gallery's registry: every component under src/components and src/shell, with a normal entry and its stress entries.
 // A component added without an entry here fails test/gallery.test.ts.
 import type { Component } from 'svelte';
+import ActionPicker from '../components/ActionPicker.svelte';
 import Battle from '../components/Battle.svelte';
 import BattleMap from '../components/BattleMap.svelte';
 import BuildingPlan from '../components/BuildingPlan.svelte';
 import CampaignPicker from '../components/CampaignPicker.svelte';
 import CharacterSheet from '../components/CharacterSheet.svelte';
+import ClosingCard from '../components/ClosingCard.svelte';
 import Codex from '../components/Codex.svelte';
 import CombatantCard from '../components/CombatantCard.svelte';
 import Companions from '../components/Companions.svelte';
+import DeathCard from '../components/DeathCard.svelte';
 import DecisionDialog from '../components/DecisionDialog.svelte';
 import DiceLog from '../components/DiceLog.svelte';
 import EncounterSummary from '../components/EncounterSummary.svelte';
@@ -28,20 +31,29 @@ import Objectives from '../components/Objectives.svelte';
 import PlayProfile from '../components/PlayProfile.svelte';
 import Portrait from '../components/Portrait.svelte';
 import PowerReport from '../components/PowerReport.svelte';
+import ReactionCard from '../components/ReactionCard.svelte';
 import RegionMap from '../components/RegionMap.svelte';
 import RegionMapPanel from '../components/RegionMapPanel.svelte';
 import RegionPanel from '../components/RegionPanel.svelte';
 import RollPrompt from '../components/RollPrompt.svelte';
 import Settings from '../components/Settings.svelte';
+import Skirmish from '../components/Skirmish.svelte';
+import SkirmishFoes from '../components/SkirmishFoes.svelte';
+import SkirmishParty from '../components/SkirmishParty.svelte';
+import SkirmishShelf from '../components/SkirmishShelf.svelte';
 import Story from '../components/Story.svelte';
 import Threads from '../components/Threads.svelte';
+import TipCard from '../components/TipCard.svelte';
 import TownMap from '../components/TownMap.svelte';
+import TurnBar from '../components/TurnBar.svelte';
 import WizardAbilities from '../components/WizardAbilities.svelte';
 import WizardCharacter from '../components/WizardCharacter.svelte';
 import WizardSetting from '../components/WizardSetting.svelte';
 import WizardTone from '../components/WizardTone.svelte';
 import WorldPanel from '../components/WorldPanel.svelte';
+import { closingChoices, closingWords } from '../lib/closing';
 import { conditionEffects, surprisedIds, totals } from '../lib/combat.svelte';
+import { TIP_IDS } from '../lib/tips';
 import { defaultDials } from '../lib/presets';
 import { standardScores } from '../lib/wizard';
 import Chronicle from '../shell/Chronicle.svelte';
@@ -52,10 +64,25 @@ import TopBar from '../shell/TopBar.svelte';
 import Trail from '../shell/Trail.svelte';
 import OverlayDemo from './demos/OverlayDemo.svelte';
 import ShellDemo from './demos/ShellDemo.svelte';
-import { empty, LONG_NAME, overBudget, stress } from './fixtures/stress';
+import { DEFEATS, leavingReach, sixOptions } from './fixtures/cards';
+import { bossUp, javelinAim, longRefusal, retreatPreview, windowAmbush, windowStress } from './fixtures/fight';
+import { casterTurn, longTurn } from './fixtures/pickers';
+import {
+  abandoned,
+  defeat,
+  ownCharacters,
+  ownCharactersLong,
+  skirmishEmpty,
+  skirmishList,
+  skirmishSaveCard,
+  skirmishStress,
+  twelveFoes,
+  victory,
+} from './fixtures/skirmish';
+import { empty, EMPTY_ID, LONG_NAME, overBudget, stress } from './fixtures/stress';
 import type { FixtureWorld } from './fixtures/types';
 import { face, PLACE, vigilReport, westmarch } from './fixtures/westmarch';
-import { decisionStore, noop, noopAsync, rollStore } from './stores';
+import { decisionStore, noop, noopAsync, reactionStore, rollStore, sweepStore, turnDemo } from './stores';
 
 export type GroupId = 'stage' | 'page' | 'card' | 'lens' | 'line' | 'part' | 'shell';
 export const GROUPS: readonly GroupId[] = ['stage', 'page', 'card', 'lens', 'line', 'part', 'shell'];
@@ -111,12 +138,17 @@ const portraitOf = (combatant: { portrait_path: string | null }): string | null 
 export function buildEntries(now: string = new Date().toISOString()): Entry[] {
   const longOnly: Array<[VariantId, FixtureWorld]> = [['long', stress]];
   const nameOf = (world: FixtureWorld) => (id: number): string => world.battle.combatants.find((c) => c.id === id)?.name ?? `#${id}`;
+  /** Bram's turn in a fight the window runs: a walk previewed out of the wolf's reach and a javelin aimed at the prone goblin. */
+  const bramsTurn = () =>
+    turnDemo(windowAmbush, westmarch.campaignId, { plan: { cell: { x: 2, y: 3 }, preview: retreatPreview }, armed: 'Javelin', targetId: 4, aim: { targetId: 4, action: 'Javelin', preview: javelinAim } });
+  const westmarchLog = westmarch.combatLog;
 
   return [
     // --- stages ---
     {
       file: 'components/Battle.svelte', group: 'stage', wide: true,
-      ...perWorld((w, v) => demo(v, Battle, { battle: w.battle, log: w.combatLog, totals: totals(w.combatLog), campaignId: w.campaignId, portraitOf })),
+      normal: demo('normal', Battle, { battle: windowAmbush, log: westmarchLog, totals: totals(westmarchLog), campaignId: westmarch.campaignId, portraitOf, turn: bramsTurn(), keyless: true }),
+      stress: STRESS.map(([v, w]) => demo(v, Battle, { battle: w.battle, log: w.combatLog, totals: totals(w.combatLog), campaignId: w.campaignId, portraitOf, keyless: true })),
     },
     {
       file: 'components/Story.svelte', group: 'stage', wide: true,
@@ -124,7 +156,28 @@ export function buildEntries(now: string = new Date().toISOString()): Entry[] {
     },
     {
       file: 'components/CampaignPicker.svelte', group: 'stage', wide: true,
-      ...perWorld((w, v) => demo(v, CampaignPicker, { campaigns: w.campaigns, onpick: noop, onrefresh: noopAsync, onnew: noop })),
+      normal: demo('normal', CampaignPicker, { campaigns: westmarch.campaigns, onpick: noop, onrefresh: noopAsync, onnew: noop, onskirmish: noop }),
+      stress: [
+        ...STRESS.map(([v, w]) => demo(v, CampaignPicker, { campaigns: w.campaigns, onpick: noop, onrefresh: noopAsync, onnew: noop, onskirmish: noop })),
+        // A skirmish save among the stories, as it shows until the server lists it apart.
+        demo('long', CampaignPicker, { campaigns: [...westmarch.campaigns, skirmishSaveCard], onpick: noop, onrefresh: noopAsync, onnew: noop, onskirmish: noop }),
+      ],
+    },
+    {
+      file: 'components/Skirmish.svelte', group: 'stage', wide: true,
+      normal: demo('normal', Skirmish, { onopen: noop, initial: skirmishList, characters: ownCharacters }),
+      stress: [
+        demo('long', Skirmish, { onopen: noop, initial: skirmishStress, characters: ownCharactersLong }),
+        demo('empty', Skirmish, { onopen: noop, initial: skirmishEmpty, characters: null }),
+      ],
+    },
+    {
+      file: 'components/SkirmishShelf.svelte', group: 'stage', wide: true,
+      normal: demo('normal', SkirmishShelf, { skirmishes: skirmishList.skirmishes, onopen: noop, onchanged: noop }),
+      stress: [
+        demo('long', SkirmishShelf, { skirmishes: skirmishStress.skirmishes, onopen: noop, onchanged: noop }),
+        demo('empty', SkirmishShelf, { skirmishes: [], onopen: noop, onchanged: noop }),
+      ],
     },
     {
       file: 'components/NewStory.svelte', group: 'stage', wide: true,
@@ -238,6 +291,38 @@ export function buildEntries(now: string = new Date().toISOString()): Entry[] {
       ...perWorld((w, v) => demo(v, DecisionDialog, { decisions: decisionStore(w, now), timeoutS: w.settings.roll_timeout_s, onresolved: noop })),
     },
     {
+      file: 'components/ReactionCard.svelte', group: 'card', wide: true,
+      normal: demo('normal', ReactionCard, { reactions: reactionStore(leavingReach) }),
+      stress: [
+        demo('long', ReactionCard, { reactions: reactionStore(sixOptions) }),
+        demo('long', ReactionCard, { reactions: reactionStore(sixOptions, longRefusal) }),
+      ],
+    },
+    {
+      file: 'components/ClosingCard.svelte', group: 'card', wide: true,
+      normal: demo('normal', ClosingCard, { said: closingWords({ outcome: 'victory', record: victory }), choices: closingChoices({ skirmishId: 1, hasCheckpoint: true }), onchoose: noopAsync }),
+      stress: [
+        ...DEFEATS.map((detail) =>
+          demo('long', ClosingCard, { said: closingWords({ outcome: 'defeat', detail, record: defeat }), choices: closingChoices({ skirmishId: 1, hasCheckpoint: true }), onchoose: noopAsync }),
+        ),
+        demo('long', ClosingCard, { said: closingWords({ outcome: 'other', record: abandoned }), choices: closingChoices({ skirmishId: 1, hasCheckpoint: false }), onchoose: noopAsync }),
+        demo('empty', ClosingCard, { said: closingWords({ outcome: 'victory', record: null }), choices: closingChoices({ skirmishId: null, hasCheckpoint: false }), onchoose: noopAsync }),
+      ],
+    },
+    {
+      file: 'components/DeathCard.svelte', group: 'card', wide: true,
+      normal: demo('normal', DeathCard, { name: 'Bram', fightOver: false, choices: ['fight-on', 'rewind', 'back'], onchoose: noopAsync, onkeep: noopAsync }),
+      stress: [
+        demo('long', DeathCard, { name: LONG_NAME, fightOver: true, choices: ['rewind', 'again', 'back'], onchoose: noopAsync, onkeep: noopAsync }),
+        demo('long', DeathCard, { name: LONG_NAME, fightOver: false, choices: ['fight-on', 'rewind', 'back'], onchoose: noopAsync, onkeep: noopAsync }),
+      ],
+    },
+    {
+      file: 'components/TipCard.svelte', group: 'card', wide: true,
+      normal: demo('normal', TipCard, { tip: TIP_IDS[0], ondismiss: noop, onoff: noop, keyless: true }),
+      stress: TIP_IDS.slice(1).map((tip) => demo('long', TipCard, { tip, ondismiss: noop, onoff: noop, keyless: true })),
+    },
+    {
       file: 'components/LevelUp.svelte', group: 'card',
       ...perWorld((w, v) => demo(v, OverlayDemo, { request: { kind: 'levelUp', characterId: w.levelUp.character_id } }), longOnly),
     },
@@ -248,7 +333,11 @@ export function buildEntries(now: string = new Date().toISOString()): Entry[] {
     },
 
     // --- maps and lenses ---
-    { file: 'components/BattleMap.svelte', group: 'lens', wide: true, ...perWorld((w, v) => demo(v, BattleMap, { battle: w.battle, log: w.combatLog, campaignId: w.campaignId })) },
+    {
+      file: 'components/BattleMap.svelte', group: 'lens', wide: true,
+      normal: demo('normal', BattleMap, { battle: windowAmbush, log: westmarchLog, campaignId: westmarch.campaignId, turn: bramsTurn() }),
+      stress: STRESS.map(([v, w]) => demo(v, BattleMap, { battle: w.battle, log: w.combatLog, campaignId: w.campaignId })),
+    },
     { file: 'components/RegionMap.svelte', group: 'lens', ...perWorld((w, v) => demo(v, RegionMap, { map: w.regionMap })) },
     { file: 'components/RegionMapPanel.svelte', group: 'lens', ...perWorld((w, v) => demo(v, RegionMapPanel, { campaignId: w.campaignId, version: 0 })) },
     {
@@ -271,6 +360,51 @@ export function buildEntries(now: string = new Date().toISOString()): Entry[] {
     {
       file: 'components/InitiativeBar.svelte', group: 'line', wide: true,
       ...perWorld((w, v) => demo(v, InitiativeBar, { combatants: w.battle.combatants, activeId: w.battle.active?.id ?? null, round: w.battle.round, surprised: surprisedIds(w.combatLog), portraitOf })),
+    },
+    {
+      file: 'components/TurnBar.svelte', group: 'line', wide: true,
+      normal: demo('normal', TurnBar, { turn: bramsTurn(), keyless: true }),
+      stress: [
+        demo('long', TurnBar, {
+          turn: turnDemo(windowStress, stress.campaignId, { armed: 'Heavy Crossbow of Saint Wendreth', nudge: { action: true, bonus: true }, note: longRefusal }),
+          keyless: true,
+        }),
+        demo('long', TurnBar, { turn: turnDemo(bossUp.state, westmarch.campaignId, { combat: sweepStore() }), keyless: true }),
+        // Watching: the engine plays the party's turn too, and only the switch and Skip are live.
+        demo('long', TurnBar, { turn: turnDemo({ ...windowAmbush, encounter: { ...windowAmbush.encounter, auto_party: true } }, westmarch.campaignId), keyless: true }),
+        demo('empty', TurnBar, { turn: turnDemo({ ...empty.battle, encounter: { ...empty.battle.encounter, driver: 'window' } }, EMPTY_ID), keyless: true }),
+      ],
+    },
+    {
+      file: 'components/ActionPicker.svelte', group: 'line', wide: true,
+      normal: demo('normal', ActionPicker, { turn: turnDemo(casterTurn, westmarch.campaignId, { picker: { id: 'help', picks: { target_id: { kind: 'creature', id: 1 } } } }) }),
+      stress: [
+        // A slot choice that reaches three creatures, all three picked.
+        demo('long', ActionPicker, {
+          turn: turnDemo(casterTurn, westmarch.campaignId, {
+            picker: { id: 'cast:Hold Person', picks: { slot_level: { kind: 'choice', options: [2] }, target_ids: { kind: 'creatures', ids: [3, 4, 6] } }, keyed: 7 },
+          }),
+        }),
+        // An area centred on a cell, picked on the Goblin Boss.
+        demo('long', ActionPicker, {
+          turn: turnDemo(casterTurn, westmarch.campaignId, { picker: { id: 'cast:Flame Strike', picks: { slot_level: { kind: 'choice', options: [0] }, point: { kind: 'point', at: { x: 9, y: 4 } } } } }),
+        }),
+        // Two picks of a multiple choice, the second showing the field that waits on it.
+        demo('long', ActionPicker, {
+          turn: turnDemo(casterTurn, westmarch.campaignId, { picker: { id: 'feature:rallying_cry', picks: { option: { kind: 'choice', options: [0, 1] } } } }),
+        }),
+        // The whole turn bar of a level 11 caster: unavailable actions disabled with their reasons, a picker open.
+        demo('long', TurnBar, {
+          turn: turnDemo(casterTurn, westmarch.campaignId, { picker: { id: 'cast:Hold Person', picks: { slot_level: { kind: 'choice', options: [0] } } } }),
+          keyless: true,
+        }),
+        demo('long', ActionPicker, {
+          turn: turnDemo(longTurn, westmarch.campaignId, { picker: { id: 'ready', picks: { trigger: { kind: 'text', value: stress.card.why } }, error: longRefusal } }),
+        }),
+        demo('narrow', ActionPicker, {
+          turn: turnDemo(casterTurn, westmarch.campaignId, { picker: { id: 'cast:Hold Person', picks: { slot_level: { kind: 'choice', options: [1] } } } }),
+        }),
+      ],
     },
     {
       file: 'components/LastScene.svelte', group: 'line',
@@ -300,6 +434,25 @@ export function buildEntries(now: string = new Date().toISOString()): Entry[] {
       file: 'components/Portrait.svelte', group: 'part',
       normal: demo('normal', Portrait, { path: westmarch.snapshot.pc?.portrait_path ?? null, monogram: 'B', size: 64, round: true, name: westmarch.snapshot.pc?.name ?? '' }),
       stress: [demo('long', Portrait, { path: null, monogram: LONG_NAME.slice(0, 1), size: 24, name: LONG_NAME })],
+    },
+    {
+      file: 'components/SkirmishFoes.svelte', group: 'part',
+      normal: demo('normal', SkirmishFoes, {
+        limits: skirmishList.limits.foes, sizes: skirmishList.limits.sizes, foes: [{ creature: 'Goblin Warrior', count: 4 }, { creature: 'Goblin Boss', count: 1 }],
+        size: null, query: 'gob', onfoes: noop, onsize: noop,
+      }),
+      stress: [
+        demo('long', SkirmishFoes, { limits: skirmishList.limits.foes, sizes: skirmishList.limits.sizes, foes: twelveFoes, size: 'large', query: 'snake', onfoes: noop, onsize: noop }),
+        demo('empty', SkirmishFoes, { limits: skirmishList.limits.foes, sizes: skirmishList.limits.sizes, foes: [], size: null, onfoes: noop, onsize: noop }),
+      ],
+    },
+    {
+      file: 'components/SkirmishParty.svelte', group: 'part',
+      normal: demo('normal', SkirmishParty, { characters: ownCharacters, partyFrom: { character_id: 501, companion_ids: [502] }, onchange: noop }),
+      stress: [
+        demo('long', SkirmishParty, { characters: ownCharactersLong, partyFrom: { character_id: 601, companion_ids: [602, 603, 604] }, onchange: noop }),
+        demo('empty', SkirmishParty, { characters: [], partyFrom: null, onchange: noop }),
+      ],
     },
     { file: 'components/Fold.svelte', group: 'part', ...perWorld((w, v) => demo(v, ShellDemo, { part: 'fold', world: w })) },
 

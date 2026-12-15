@@ -3,10 +3,12 @@
   import {
     awaitingPlayer,
     editedTotal,
+    hasUnknownBonus,
     modifierBreakdown,
     modifierText,
+    outcomeShown,
     rollLabel,
-    secondsLeft,
+    rollTimer,
     type RollPromptStore,
   } from '../lib/rollprompt.svelte';
   import { groupDice, isD20, rollChips } from '../lib/store.svelte';
@@ -30,6 +32,7 @@
     inspiration?: boolean;
     /** Whether the DC chip is shown; the server also drops the DC when it is hidden. */
     dcDisclosure?: DcDisclosure;
+    /** The campaign's setting, used only for a card from an older server that carries no `timeout_s` of its own. */
     timeoutS: number;
     onresolved: () => void;
   } = $props();
@@ -45,7 +48,8 @@
 
   const roll = $derived(prompt.current);
   const result = $derived(prompt.result);
-  const left = $derived(roll ? secondsLeft(roll, timeoutS, now) : 0);
+  /** Null when the card has no time limit: then there is no clock and no talk of time running out. */
+  const left = $derived(roll ? rollTimer(roll, timeoutS, now) : null);
   const chips = $derived(
     result
       ? rollChips({
@@ -75,6 +79,8 @@
   /** A d20 test the player may buy a second roll of; damage is never one. */
   const inspirable = $derived(Boolean(roll) && inspiration && isD20(roll!.expr) && roll!.roll_type !== 'damage');
   const typedTotal = $derived(roll ? editedTotal(roll.expr, prompt.edit) : null);
+  /** Whether this result may say how it went: not on a preview the player only holds to decide on a reroll. */
+  const tellsOutcome = $derived(outcomeShown(prompt.phase, cheat, dcDisclosure));
 
   function handle(problem: unknown): void {
     if (problem instanceof ApiError && problem.status === 409) {
@@ -153,12 +159,12 @@
 
   // The clock runs in every phase that still awaits the player, so the head never freezes mid-countdown.
   $effect(() => {
-    if (!roll || !awaitingPlayer(prompt.phase)) return;
+    if (!roll || !awaitingPlayer(prompt.phase) || rollTimer(roll, timeoutS, Date.now()) === null) return;
     const waiting = roll;
     const tick = (): void => {
       now = Date.now();
       // Out of time: the server rolled it itself, so the card says so and steps aside.
-      if (secondsLeft(waiting, timeoutS, now) === 0) prompt.resolvedElsewhere();
+      if (rollTimer(waiting, timeoutS, now) === 0) prompt.resolvedElsewhere();
     };
     const timer = setInterval(tick, 1000);
     now = Date.now();
@@ -212,7 +218,7 @@
             {words.natural(chips.natural)}
           </span>
         {/if}
-        {#if chips?.outcome}<span class="chip {chips.outcome.tone}">{chips.outcome.label}</span>{/if}
+        {#if chips?.outcome && tellsOutcome}<span class="chip {chips.outcome.tone}">{chips.outcome.label}</span>{/if}
         {#if prompt.phase === 'preview'}<span class="label">{words.notSent}</span>{/if}
       </div>
     {/if}
@@ -269,7 +275,7 @@
             {/if}
           </span>
         {/if}
-        <span class="num">{words.total(typedTotal)}</span>
+        <span class="num">{hasUnknownBonus(roll.expr) ? words.totalUnknown(typedTotal) : words.total(typedTotal)}</span>
       </form>
     {/if}
   {/snippet}
@@ -310,7 +316,7 @@
     <CardFrame
       kind={words.heading}
       enter
-      seconds={awaitingPlayer(prompt.phase) ? left : null}
+      seconds={awaitingPlayer(prompt.phase) && left !== null ? left : null}
       what={roll.purpose}
       {odds}
       body={result || prompt.note || prompt.error || prompt.phase === 'editing' || (prompt.phase === 'waiting' && boosts.length > 0) ? more : undefined}

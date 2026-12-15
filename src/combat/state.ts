@@ -20,7 +20,7 @@ import {
 } from './grid.js';
 import { maskItemKeys } from './homebrew.js';
 import { logFor, playerKeySalt } from './log-view.js';
-import type { BattleMap } from './map.js';
+import { featureCells, withFeatureCells, type BattleMap } from './map.js';
 import { anchorMechanics, combatSheet, type CombatSheet, type SheetFeature } from './sheet.js';
 
 /** What the 2024 actions leave on a combatant until its next turn, plus the grapples it is part of. */
@@ -181,7 +181,21 @@ export interface EncounterRow {
   started_at: string;
   ended_at: string | null;
   outcome: string | null;
+  /** Who runs the fight: the chat's DM through the tools, or the player's window. */
+  driver: EncounterDriver;
+  /** JSON of an OutcomeDetail: what the foes did with a beaten party; null for any other ending. */
+  outcome_detail: string | null;
+  /** 1 while the window watches and the engine plays the party's characters too. */
+  auto_party: number;
 }
+
+/** What the foes did with a beaten party, kept for a closing card and later waves; nothing is applied to the characters. */
+export interface OutcomeDetail {
+  defeat: string;
+  by: string;
+}
+
+export type EncounterDriver = 'chat' | 'window';
 
 export interface Combatant extends Token {
   encounter_id: number;
@@ -265,7 +279,9 @@ export interface KnownStats {
   condition_immunities: string;
 }
 
-export interface CombatantView extends Omit<Combatant, 'stat_block'> {
+export interface CombatantView extends Omit<Combatant, 'stat_block' | 'ac'> {
+  /** Null in the player's copy for a foe while the table hides AC and DC numbers. */
+  ac: number | null;
   /** The player's copy only: unidentified gear adds AC that `ac` leaves out, shown as "+?". */
   ac_unknown?: true;
   footprint: number;
@@ -282,7 +298,10 @@ export interface CombatantView extends Omit<Combatant, 'stat_block'> {
 }
 
 export interface BattleState {
-  encounter: Omit<EncounterRow, 'map_json'>;
+  encounter: Omit<EncounterRow, 'map_json' | 'outcome_detail' | 'auto_party'> & {
+    outcome_detail: OutcomeDetail | null;
+    auto_party: boolean;
+  };
   map: BattleMap;
   round: number;
   turn_index: number;
@@ -321,7 +340,8 @@ export function requireEncounter(db: Db, campaignId: number): EncounterRow {
   return encounter;
 }
 
-export const encounterMap = (encounter: EncounterRow): BattleMap => JSON.parse(encounter.map_json) as BattleMap;
+export const encounterMap = (encounter: EncounterRow): BattleMap =>
+  withFeatureCells(JSON.parse(encounter.map_json) as BattleMap);
 
 function toCombatant(row: Record<string, unknown>): Combatant {
   return {
@@ -759,6 +779,8 @@ export function battleState(db: Db, encounter: EncounterRow, forPlayer = true): 
   const active = activeCombatant(combatants, encounter.turn_index);
   const marker = markers(combatants);
   const salt = forPlayer ? playerKeySalt(db, encounter.campaign_id) : '';
+  // While the table hides DCs, the player's copy names no DC an effect's save is made against, nor a foe's AC.
+  const dcHidden = forPlayer && getSettings(db, encounter.campaign_id).dc_disclosure !== 'shown';
   const views: CombatantView[] = combatants.map((c) => {
     const { stat_block, ...rest } = c;
     void stat_block;
@@ -766,7 +788,7 @@ export function battleState(db: Db, encounter: EncounterRow, forPlayer = true): 
     const sheet = c.kind !== 'monster' && c.character_id ? combatSheet(db, c.character_id) : null;
     return {
       ...rest,
-      ...(forPlayer ? playerAc(db, c, sheet) : {}),
+      ...(forPlayer ? (dcHidden && c.team === 'enemy' ? { ac: null } : playerAc(db, c, sheet)) : {}),
       flags: forPlayer ? playerFlags(c.flags, salt) : c.flags,
       footprint: footprintOf(c.size),
       armor_penalty: sheet?.armor_penalty.penalty ?? false,
@@ -779,8 +801,6 @@ export function battleState(db: Db, encounter: EncounterRow, forPlayer = true): 
       class_features: sheet ? classFeatures(sheet, c) : [],
     };
   });
-  // While the table hides DCs, the player's copy names no DC an effect's save is made against.
-  const dcHidden = forPlayer && getSettings(db, encounter.campaign_id).dc_disclosure !== 'shown';
   return {
     encounter: {
       id: encounter.id,
@@ -795,14 +815,26 @@ export function battleState(db: Db, encounter: EncounterRow, forPlayer = true): 
       started_at: encounter.started_at,
       ended_at: encounter.ended_at,
       outcome: encounter.outcome,
+      driver: encounter.driver,
+      outcome_detail: parse(encounter.outcome_detail ?? null, null as OutcomeDetail | null),
+      auto_party: encounter.auto_party === 1,
     },
     map: encounterMap(encounter),
     round: encounter.round,
     turn_index: encounter.turn_index,
     combatants: views,
     active: active ? { id: active.id, name: active.name, team: active.team, kind: active.kind } : null,
-    legal_actions: active
-      ? legalActions(active, active.character_id ? combatSheet(db, active.character_id) : null, forPlayer)
+    // The player's copy lists actions only for a combatant the player plays; a foe's to-hit and damage stay the DM's.
+    legal_actions: active && (!forPlayer || (active.team === 'party' && active.kind !== 'monster'))
+      ? legalActions(
+          active,
+          active.character_id ? combatSheet(db, active.character_id) : null,
+          forPlayer,
+          // The window builds its pickers from what each action needs: only a fight it runs, on a turn the player plays, pays for that.
+          forPlayer && encounter.driver === 'window' && active.team === 'party' && active.kind !== 'monster'
+            ? { db, encounter, combatants }
+            : undefined,
+        )
       : [],
     effects: listEffects(db, encounter.id).map((effect) => (dcHidden ? { ...effect, save_dc: null } : effect)),
     log_tail: logFor(db, encounter.campaign_id, combatLog(db, encounter.id, { omitReverted: true }).slice(-LOG_TAIL), forPlayer),
@@ -832,9 +864,16 @@ const CLOSE_FT = 30;
 function nearestFeature(state: BattleState, c: CombatantView): string | null {
   let best: { ft: number; text: string } | null = null;
   state.map.features.forEach((feature, index) => {
-    const nx = Math.min(Math.max(c.x, feature.x), feature.x + feature.w - 1);
-    const ny = Math.min(Math.max(c.y, feature.y), feature.y + feature.h - 1);
-    const ft = Math.max(Math.abs(c.x - nx), Math.abs(c.y - ny)) * 5;
+    // The feature's nearest own cell: fewest steps, then the straightest line, as the old box clamp chose.
+    let near: { x: number; y: number; steps: number; line: number } | null = null;
+    for (const cell of featureCells(state.map, feature)) {
+      const steps = Math.max(Math.abs(c.x - cell.x), Math.abs(c.y - cell.y));
+      const line = (c.x - cell.x) ** 2 + (c.y - cell.y) ** 2;
+      if (!near || steps < near.steps || (steps === near.steps && line < near.line)) near = { ...cell, steps, line };
+    }
+    if (!near) return;
+    const { x: nx, y: ny } = near;
+    const ft = near.steps * 5;
     if (ft > CLOSE_FT || (best && ft >= best.ft)) return;
     const name = feature.label.split(' (')[0]!;
     const mark = featureMark(index);
@@ -1023,7 +1062,7 @@ export interface CombatantVitals {
   hp_current: number;
   hp_max: number;
   temp_hp: number;
-  ac: number;
+  ac: number | null;
   conditions: string[];
   flags: CombatFlags;
   x: number;

@@ -3,7 +3,7 @@ import type { Advantage } from '../../core/dice.js';
 import type { Ability } from '../../core/rules.js';
 import type { SpellEffect } from '../../core/mechanics.js';
 import type { EquipmentData, StatBlockAction } from '../../srd/data.js';
-import type { Point } from '../grid.js';
+import type { AoeShape, Point } from '../grid.js';
 import type { CombatSheet, SheetFeature } from '../sheet.js';
 import type { Combatant, CombatFlags, Effect } from '../state.js';
 
@@ -75,6 +75,24 @@ export interface FeatureAction {
   fallback?: { label: string; affordable: boolean };
   /** Taken only with no fight running (Magical Cunning's rite), so a fight's legal actions leave it out. */
   outside_combat?: boolean;
+  /** What one use asks of the player beyond `targets`, for the window to offer before it is sent. */
+  takes?: FeatureTakes;
+}
+
+/** The inputs a feature action reads from the act body; the engine still judges every value sent. */
+export interface FeatureTakes {
+  /** A choice the engine reads from `option`; an optional one has a default of its own. */
+  option?: { label: string; required: boolean; options: Array<{ value: string; label: string }> };
+  /** A spell slot level in `slot_level`: one to spend, or one the action creates. */
+  slot?: { label: string; mode: 'spend' | 'gain'; levels?: number[] };
+  /** A count from 1 to max in `amount`: Lay On Hands' points, Nature Magician's uses. */
+  amount?: { label: string; max: number };
+  /** A point within range_ft in `point`, and the area centred on it. */
+  point?: { label: string; range_ft: number; area?: AoeShape };
+  /** The creature may be left out: the action then falls on its taker or on whoever it reaches. */
+  target_optional?: boolean;
+  /** Up to this many creatures, named together in `target_ids`. */
+  many?: number;
 }
 
 /** The flags the player sets on one attack; everything unconditional applies itself. */
@@ -360,6 +378,8 @@ export interface ReactionOffer {
   action: string;
   name: string;
   hint: string;
+  /** The combatant who may take it: the one hit, or a bard watching (Cutting Words). */
+  holder_id: number;
 }
 
 /** A save a feature's own action forces on the creatures it names, resolved by the engine. */
@@ -506,7 +526,7 @@ export interface FeatureHandler {
   againstMe?: (ask: DefenceAsk) => RollSource[];
   onHit?: (ask: HitAsk) => HitRider[];
   onMiss?: (ask: HitAsk) => HitRider[];
-  onDamageTaken?: (ask: DamageTakenAsk) => ReactionOffer | null;
+  onDamageTaken?: (ask: DamageTakenAsk) => Omit<ReactionOffer, 'holder_id'> | null;
   /** What applies to the holder after damage, alongside (never instead of) reaction offers. */
   onDamageTakenOutcome?: (ask: DamageTakenAsk) => FeatureOutcome | null;
   /** The lowest natural d20 that is a critical hit for this holder. */

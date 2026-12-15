@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
-import { openDb } from '../../src/db/connection.js';
+import { openPendingReactions } from '../../src/combat/reactions.js';
+import { openDb, type Db } from '../../src/db/connection.js';
 import { startHttpServer } from '../../src/transport/http.js';
 import { channelsFor, launchBrowser } from '../playtest/window.mjs';
 import {
@@ -30,7 +31,8 @@ import {
   type Rect,
   type TextBoxes,
 } from './checks.mjs';
-import { seedScreens, type Seeded } from './seed.mjs';
+import { endByDrive, seedScreens, seedSkirmishes, type Seeded } from './seed.mjs';
+import { runSmoke } from './smoke.mjs';
 
 // The gate's server must never reach a paid image service, whatever the developer's shell holds.
 for (const key of Object.keys(process.env)) if (key.startsWith('CLOUDFLARE_')) delete process.env[key];
@@ -53,7 +55,7 @@ const SWEEP = { from: 640, to: 2560, step: 64 };
 
 interface Screen {
   name: string;
-  hash(seeded: Seeded): string;
+  hash(seeded: Seeded, theme: Theme): string;
   /** Window preferences written before the page loads, beyond the theme. */
   prefs(seeded: Seeded): Record<string, string>;
   /** Shown once the screen has what it should show. */
@@ -61,9 +63,14 @@ interface Screen {
   /** A desk screen: its stage, rail and drawer must each hold something. */
   desk: boolean;
   fullPage: boolean;
+  /** Done through the server once the page is open and live, such as ending its fight; then `after` must show. */
+  act?(db: Db, seeded: Seeded, theme: Theme): Promise<void>;
+  after?: string[];
 }
 
 const DESK_READY = ['header.top .dot.live', 'header.top .place', 'aside.rail .member'];
+/** A skirmish save's top bar names no place: it says what the save is instead. */
+const SKIRMISH_READY = ['header.top .dot.live', 'aside.rail .member', 'main.stage .content'];
 
 const SCREENS: Screen[] = [
   { name: 'gallery', hash: () => '#/gallery', prefs: () => ({}), ready: ['.gallery article.entry'], desk: false, fullPage: true },
@@ -76,6 +83,50 @@ const SCREENS: Screen[] = [
     ready: [...DESK_READY, 'main.stage .fight', 'section.dock section.prompt'],
     desk: true,
     fullPage: false,
+  },
+  {
+    name: 'skirmish',
+    hash: () => '#/skirmish',
+    prefs: () => ({}),
+    ready: ['main.skirmish .cards .card', 'main.skirmish section.shelf li.saved'],
+    desk: false,
+    fullPage: false,
+  },
+  {
+    name: 'skirmish-turn',
+    hash: (s) => `#/c/${s.turn}/scene`,
+    prefs: () => ({}),
+    ready: [...SKIRMISH_READY, 'section.turnbar .economy', 'section.dock section.tip'],
+    desk: true,
+    fullPage: false,
+  },
+  {
+    name: 'skirmish-reaction',
+    hash: (s) => `#/c/${s.reaction}/scene`,
+    prefs: () => ({}),
+    ready: [...SKIRMISH_READY, 'section.turnbar .status .line', 'section.dock section.reaction'],
+    desk: true,
+    fullPage: false,
+  },
+  {
+    name: 'skirmish-victory',
+    hash: (s, theme) => `#/c/${s.victory[theme]}/scene`,
+    prefs: () => ({}),
+    ready: [...SKIRMISH_READY, 'section.turnbar'],
+    desk: true,
+    fullPage: false,
+    act: (db, s, theme) => endByDrive(db, s.victory[theme]),
+    after: ['section.closing:not([data-reading])'],
+  },
+  {
+    name: 'skirmish-defeat',
+    hash: (s, theme) => `#/c/${s.defeat[theme]}/scene`,
+    prefs: () => ({}),
+    ready: [...SKIRMISH_READY, 'section.turnbar'],
+    desk: true,
+    fullPage: false,
+    act: (db, s, theme) => endByDrive(db, s.defeat[theme]),
+    after: ['section.closing:not([data-reading])'],
   },
   {
     name: 'drawer-sheet',
@@ -240,6 +291,7 @@ function line(g: Grouped): string {
 async function themePass(
   browser: Browser,
   base: string,
+  db: Db,
   seeded: Seeded,
   theme: Theme,
   dir: string,
@@ -259,13 +311,20 @@ async function themePass(
     });
     page.on('pageerror', (error) => findings.push({ where: screen.name, check: 'console', what: `uncaught: ${stable(error.message)}`, seen }));
     try {
-      await page.goto(base + screen.hash(seeded), { waitUntil: 'load' });
-      for (const selector of screen.ready) {
-        try {
-          await page.locator(selector).first().waitFor({ state: 'attached', timeout: 15_000 });
-        } catch {
-          findings.push({ where: screen.name, check: 'runner', what: `never showed ${selector}`, seen });
+      await page.goto(base + screen.hash(seeded, theme), { waitUntil: 'load' });
+      const waitFor = async (selectors: string[]): Promise<void> => {
+        for (const selector of selectors) {
+          try {
+            await page.locator(selector).first().waitFor({ state: 'attached', timeout: 15_000 });
+          } catch {
+            findings.push({ where: screen.name, check: 'runner', what: `never showed ${selector}`, seen });
+          }
         }
+      };
+      await waitFor(screen.ready);
+      if (screen.act) {
+        await screen.act(db, seeded, theme);
+        await waitFor(screen.after ?? []);
       }
       await page.evaluate('document.fonts.ready.then(() => true)');
       await settle(page, 800);
@@ -288,7 +347,7 @@ async function themePass(
   const context = await openContext(browser, theme, { width: SWEEP.to, height: 720 }, {});
   try {
     const page = await context.newPage();
-    await page.goto(base + sweep.hash(seeded), { waitUntil: 'load' });
+    await page.goto(base + sweep.hash(seeded, theme), { waitUntil: 'load' });
     await page.locator('header.top .place').first().waitFor({ state: 'attached', timeout: 15_000 });
     await page.evaluate('document.fonts.ready.then(() => true)');
     await settle(page, 500);
@@ -326,16 +385,25 @@ async function main(): Promise<number> {
   const findings: Finding[] = [];
   const pictures: string[] = [];
   try {
-    const seeded = await seedScreens(db);
+    const stories = await seedScreens(db);
     server = await startHttpServer(db, { port: 0, secret: 'screens0123456789abcdef0123456789' });
+    const seeded: Seeded = { ...stories, ...(await seedSkirmishes(db)) };
     const base = `http://127.0.0.1:${server.port}/`;
     browser = await launchBrowser(chromium, false, channelsFor(process.platform));
     const open = browser;
 
+    // The smoke plays a real turn before any picture: a break here fails the gate as a finding.
+    const smoke = await runSmoke(open, base, seeded.smoke).catch((error: unknown) => ({
+      findings: [{ where: 'smoke', check: 'smoke', what: stable(error instanceof Error ? error.message : String(error), 200), seen: 'run' }] as Finding[],
+      summary: 'did not finish',
+    }));
+    findings.push(...smoke.findings);
+    say(`screens: smoke ${smoke.findings.length === 0 ? 'pass' : 'FAIL'}: ${smoke.summary}`);
+
     // Each theme keeps its own lists, joined in theme order after, so the report does not depend on how the passes interleave.
     const passes = THEMES.map(() => ({ findings: [] as Finding[], pictures: [] as string[], restless: 0 }));
     const run = (i: number): Promise<void> =>
-      themePass(open, base, seeded, THEMES[i], out.dir, passes[i]).catch((error: unknown) => {
+      themePass(open, base, db, seeded, THEMES[i], out.dir, passes[i]).catch((error: unknown) => {
         passes[i].findings.push({ where: 'gate', check: 'runner', what: stable(error instanceof Error ? error.message : String(error), 200), seen: 'run' });
       });
     if (process.argv.includes('--serial')) {
@@ -353,6 +421,10 @@ async function main(): Promise<number> {
     // The fight's waiting roll is only looked at; a pass that answered it would have changed what the other photographed.
     const waiting = db.prepare('SELECT COUNT(*) AS n FROM pending_roll WHERE campaign_id = ? AND resolved_at IS NULL').get(seeded.fight) as { n: number };
     if (waiting.n !== 1) findings.push({ where: 'fight', check: 'runner', what: 'the waiting roll was answered during the run', seen: 'run' });
+    // The reaction card is only looked at too.
+    if (openPendingReactions(db, seeded.reaction).length !== 1) {
+      findings.push({ where: 'skirmish-reaction', check: 'runner', what: 'the open reaction card was answered during the run', seen: 'run' });
+    }
   } catch (error) {
     findings.push({ where: 'gate', check: 'runner', what: stable(error instanceof Error ? error.message : String(error), 200), seen: 'run' });
   } finally {

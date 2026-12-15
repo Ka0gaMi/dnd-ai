@@ -7,6 +7,7 @@ import type { LevelUpAnswer, LibraryAnswer, OptionDetail, PlayProfile } from '..
 import type { PlayerRegionSummary } from '../../lib/region';
 import type { PlayerRegionMap } from '../../lib/regionmap';
 import type { CampaignSettings } from '../../lib/settings';
+import type { DiceEntry } from '../../lib/dicelog';
 import type { Tactics } from '../../lib/tactics';
 import type { TimelineEntry } from '../../lib/timeline';
 import type { CharacterOptions } from '../../lib/wizard';
@@ -20,7 +21,6 @@ import type {
   GlossaryEntry,
   Pc,
   PendingRoll,
-  RollEntry,
   Rumour,
   Snapshot,
   TreeNode,
@@ -53,7 +53,7 @@ export interface FixtureWorld {
   combatLog: CombatLogEntry[];
   encounterEnd: EncounterEnd;
   /** The dice ledger, newest first. */
-  rolls: RollEntry[];
+  rolls: DiceEntry[];
   pendingRolls: PendingRoll[];
   decisions: PendingDecision[];
   glossary: GlossaryEntry[];

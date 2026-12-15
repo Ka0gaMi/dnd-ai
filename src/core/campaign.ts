@@ -1,8 +1,9 @@
 import type { Db } from '../db/connection.js';
 import { maskItemKeys } from '../combat/homebrew.js';
-import { playerKeySalt } from '../combat/log-view.js';
+import { playerKeySalt, scrubPurpose } from '../combat/log-view.js';
 import { wornWildShape } from '../combat/spells.js';
 import { getBattleState, type BattleState } from '../combat/state.js';
+import type { FightColumns } from '../combat/roll-record.js';
 import { bus } from './bus.js';
 import { factContradiction } from './canon-guards.js';
 import {
@@ -387,11 +388,12 @@ function campaignItem(db: Db, c: CampaignListRow) {
   };
 }
 
+/** The story shelf: a skirmish's throwaway save is listed only among the skirmishes, deleted or not. */
 export function listCampaigns(db: Db, includeDeleted = false) {
   const campaigns = db
     .prepare(
-      `SELECT ${CAMPAIGN_LIST_COLUMNS} FROM campaign ${
-        includeDeleted ? '' : 'WHERE deleted_at IS NULL '
+      `SELECT ${CAMPAIGN_LIST_COLUMNS} FROM campaign WHERE id NOT IN (SELECT campaign_id FROM skirmish) ${
+        includeDeleted ? '' : 'AND deleted_at IS NULL '
       }ORDER BY id`,
     )
     .all() as CampaignListRow[];
@@ -1370,6 +1372,8 @@ export function rollAndRecord(
     luck_bias?: number;
     /** Logged as a DM-only secret_roll: off the bus and out of the player's dice route. */
     hidden?: boolean;
+    /** The fight, combatant and kind of roll, when the combat engine rolls it through here. */
+    fight?: FightColumns;
   },
 ): RollRecord {
   const detail = rollDice(input.expr, {
@@ -1385,13 +1389,14 @@ export function rollAndRecord(
   // The luck dial is the player's own: the event and the returned roll read as the roll that was asked
   // for, while the row keeps the whole pool for their ledger.
   const shown = withoutLuckPool(detail);
-  // The event is the player's dice log too, so it names the DC only when the table shows it.
+  // The event is the player's dice log too, so it names the DC, after the purpose or in it, only when the table shows it.
   const dcShown = getSettings(db, campaign.id).dc_disclosure === 'shown';
+  const told = dcShown ? input.purpose : scrubPurpose(input.purpose);
   const id = db.transaction(() => {
     const event = logEvent(db, {
       campaign_id: campaign.id,
       kind: input.hidden ? 'secret_roll' : 'roll',
-      text: `${input.purpose}: ${shown.output}${input.dc !== undefined && dcShown ? ` vs DC ${input.dc}` : ''}${
+      text: `${told}: ${shown.output}${input.dc !== undefined && dcShown ? ` vs DC ${input.dc}` : ''}${
         detail.outcome ? ` -> ${detail.outcome}` : ''
       }${detail.natural ? ` (natural ${detail.natural})` : ''}`,
       payload: {
@@ -1406,7 +1411,8 @@ export function rollAndRecord(
     return Number(
       db
         .prepare(
-          'INSERT INTO roll (campaign_id, event_id, expr, results_json, total, purpose, dc, outcome, luck_bias_applied, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          `INSERT INTO roll (campaign_id, event_id, expr, results_json, total, purpose, dc, outcome, luck_bias_applied, ts,
+             encounter_id, combatant_id, roller, team, roll_type, hidden, call_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           campaign.id,
@@ -1419,6 +1425,13 @@ export function rollAndRecord(
           detail.outcome,
           input.luck_bias ?? campaign.luck_bias,
           event.ts,
+          input.fight?.encounter_id ?? null,
+          input.fight?.combatant_id ?? null,
+          input.fight?.roller ?? null,
+          input.fight?.team ?? null,
+          input.fight?.roll_type ?? detail.roll_type,
+          input.hidden || input.fight?.hidden ? 1 : 0,
+          input.fight?.call_id ?? null,
         ).lastInsertRowid,
     );
   })();

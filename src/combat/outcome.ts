@@ -20,15 +20,24 @@ import {
 } from './state.js';
 import { grantSurgedAction, spendFeatureCost } from './resources.js';
 import { rollHealing, rollDamage } from './damage-math.js';
+import { noteRoll } from './roll-record.js';
 import { mirrorCharacter, refreshVitals, healCombatant, dropCondition } from './hp.js';
 import { killEntry, attachEffect } from './effects.js';
 
 /**
- * A creature reaching 0 hit points is something features key off: Dark One's Blessing pays whoever
- * struck the blow, and whoever was standing within 10 ft of it. Asked of every character on the field.
+ * A creature reaching 0 hit points is something features key off (Dark One's Blessing), asked of every
+ * character on the field. hpBefore is the victim's before the blow: at 0 it dropped already and sets nothing
+ * off again, and null leaves the hooks to a caller that fires them once the whole hit has landed.
  */
-export function droppedToZero(db: Db, encounter: EncounterRow, victim: Combatant, killer: Combatant | null): CombatLogEntry[] {
+export function droppedToZero(
+  db: Db,
+  encounter: EncounterRow,
+  victim: Combatant,
+  killer: Combatant | null,
+  hpBefore: number | null,
+): CombatLogEntry[] {
   const entries: CombatLogEntry[] = [];
+  if (hpBefore === null || hpBefore <= 0) return entries;
   for (const combatant of listCombatants(db, encounter.id)) {
     if (!combatant.character_id || !combatant.alive || combatant.hp_current === 0 || combatant.id === victim.id) continue;
     const sheet = combatSheet(db, combatant.character_id);
@@ -48,15 +57,16 @@ export function droppedToZero(db: Db, encounter: EncounterRow, victim: Combatant
   return entries;
 }
 
-/** The kill entry and everything a creature dropping to 0 hit points sets off. */
+/** The kill entry and everything a creature dropping to 0 hit points sets off; hpBefore as droppedToZero reads it. */
 export function afterKill(
   db: Db,
   encounter: EncounterRow,
   victim: Combatant,
   killer: Combatant | null,
   source: string,
+  hpBefore: number | null,
 ): CombatLogEntry[] {
-  return [killEntry(db, encounter, victim, source), ...droppedToZero(db, encounter, victim, killer)];
+  return [killEntry(db, encounter, victim, source), ...droppedToZero(db, encounter, victim, killer, hpBefore)];
 }
 
 /** The why at the end of a reminder line: "Feature: what it says - why it is yours". */
@@ -120,13 +130,16 @@ export function applyOutcome(
     saveCombatant(db, on);
     who.movement_left = on.movement_left;
   }
-  const healed = outcome.heal_amount ?? (outcome.heal_expr ? rollHealing(outcome.heal_expr, sheet).total : 0);
+  const healRoll = outcome.heal_amount === undefined && outcome.heal_expr ? rollHealing(outcome.heal_expr, sheet) : null;
+  if (healRoll) noteRoll(db, encounter, on, 'healing', what, healRoll);
+  const healed = outcome.heal_amount ?? healRoll?.total ?? 0;
   if (healed > 0) {
     healCombatant(db, encounter, on, healed);
     on = getCombatant(db, encounter.id, on.id);
   }
   const tempRoll =
     outcome.temp_hp_amount === undefined && outcome.temp_hp_expr ? rollDamage(outcome.temp_hp_expr, false) : null;
+  if (tempRoll) noteRoll(db, encounter, on, 'healing', `${what} (temporary hit points)`, tempRoll);
   const temp = outcome.temp_hp_amount ?? tempRoll?.total ?? null;
   if (temp !== null && on.character_id) {
     setPcTempHp(db, {

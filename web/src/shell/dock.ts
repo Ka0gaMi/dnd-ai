@@ -12,22 +12,40 @@ export interface DockCard {
   enter: boolean;
   /** The player is working in it (a decision's Edit form, a roll's dice editor), so it keeps the front until they finish or cancel. */
   working?: boolean;
+  /** When the engine raised it, in milliseconds: kinds of equal urgency go in the order their moments came. */
+  at?: number;
+  /** The front card leaves the fight's keys alone, as a tip does; every other card holds them while it leads. */
+  quiet?: boolean;
 }
 
-/** How urgent each kind is, lowest first: a roll holds the engine up and runs a timer, so it leads. */
+/**
+ * How urgent each kind is, lowest first: a roll and a reaction hold the engine up, so they lead, in the order their
+ * moments came; a death card outranks a decision, and a tip waits behind everything.
+ */
 export const CARD_PRIORITY: Readonly<Record<string, number>> = {
   roll: 10,
+  reaction: 10,
+  death: 15,
   decision: 20,
+  tip: 90,
 };
 
+/** Between kinds of equal urgency raised at the same moment, the lower goes first: an open roll keeps the front. */
+const SAME_MOMENT: Readonly<Record<string, number>> = { roll: 0, reaction: 1 };
+
 /** The dock's queue, most urgent kind first and oldest first within a kind; an unknown kind goes last, and the `held` card leads whatever arrives. */
-export function orderCards<T extends Pick<DockCard, 'kind' | 'seq'> & { key?: string }>(
+export function orderCards<T extends Pick<DockCard, 'kind' | 'seq'> & { key?: string; at?: number }>(
   cards: readonly T[],
   priority: Readonly<Record<string, number>> = CARD_PRIORITY,
   held: string | null = null,
 ): T[] {
   const rank = (card: T): number => priority[card.kind] ?? Number.POSITIVE_INFINITY;
-  const ordered = [...cards].sort((a, b) => rank(a) - rank(b) || a.seq - b.seq);
+  const moment = (a: T, b: T): number => {
+    if (a.kind === b.kind) return 0;
+    const when = a.at !== undefined && b.at !== undefined ? a.at - b.at : 0;
+    return when || (SAME_MOMENT[a.kind] ?? 0) - (SAME_MOMENT[b.kind] ?? 0);
+  };
+  const ordered = [...cards].sort((a, b) => rank(a) - rank(b) || moment(a, b) || a.seq - b.seq);
   const index = held === null ? -1 : ordered.findIndex((card) => card.key === held);
   if (index > 0) ordered.unshift(...ordered.splice(index, 1));
   return ordered;
@@ -58,6 +76,9 @@ export function revealFocus<E>(cardTakesEnter: boolean, action: E | null, card: 
 
 /** The front card's actions, where a focused button would take Enter natively. */
 export const FRONT_ACTIONS = '[data-dock-first] [data-slot="actions"]';
+
+/** A front card that holds the fight's keys: any but a quiet one, such as a tip. */
+export const DOCK_HOLDS_KEYS = '[data-dock-first]:not([data-dock-quiet])';
 
 /** The parts of an element the dock's focus moves read, so they can be weighed without a page. */
 export interface FocusTarget {

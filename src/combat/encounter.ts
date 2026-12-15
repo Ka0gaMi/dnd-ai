@@ -5,17 +5,18 @@ import {
   type CombatantPortraitTarget,
 } from '../core/auto-portraits.js';
 import { party, pcRow } from '../core/campaign.js';
-import { expressionDice, randomSeed, rollDice } from '../core/dice.js';
+import { expressionDice, mixSeed, randomSeed, rollDice } from '../core/dice.js';
 import { getSettings } from '../core/settings.js';
 import type { CreatureStatBlock, StatBlockAction } from '../srd/data.js';
 import * as srd from '../srd/data.js';
 import type { Db } from '../db/connection.js';
 import { initiativeBonus } from './actions.js';
 import { initiativeOutcomes, persistentRageOffer } from './features.js';
-import { canStand, sizeCode, type Point, type SizeCode } from './grid.js';
-import { generateBattleMap, type MapSize, type Terrain } from './map.js';
+import { canStand, sidesCanMeet, sizeCode, type Point, type SizeCode, type Token } from './grid.js';
+import { generateBattleMap, openGround, type BattleMap, type MapOptions, type MapSize, type Terrain } from './map.js';
 import { combatSheet, type CombatSheet } from './sheet.js';
 import { underSnapshot } from './undo.js';
+import { noteRoll } from './roll-record.js';
 import {
   activeCombatant,
   encounterMap,
@@ -60,6 +61,10 @@ export interface StartEncounterInput {
   extra_party?: number[];
   /** Character ids of the party members the ambush caught: they roll initiative with disadvantage. */
   surprised_ids?: number[];
+  /** Who runs the fight; the chat's start_encounter never sets it, so its fights stay 'chat'. */
+  driver?: 'chat' | 'window';
+  /** Off only for a field divided on purpose: by default a layout whose two sides cannot meet on foot is replaced. */
+  ensure_sides_meet?: boolean;
 }
 
 /** The SRD stat block for a creature name, as start_encounter and add_combatant place it. */
@@ -125,13 +130,11 @@ function applyActionOverrides(block: CreatureStatBlock, overrides: StatBlockActi
   return { ...block, ...lists };
 }
 
-function freeCell(
-  encounter: EncounterRow,
-  size: SizeCode,
-  preferX: number,
-  placed: Combatant[],
-): Point {
-  const map = encounterMap(encounter);
+function freeCell(encounter: EncounterRow, size: SizeCode, preferX: number, placed: Combatant[]): Point {
+  return freeCellOn(encounterMap(encounter), size, preferX, placed);
+}
+
+function freeCellOn(map: BattleMap, size: SizeCode, preferX: number, placed: Token[]): Point {
   const token = { id: -1, x: 0, y: 0, size, alive: true };
   const centre = Math.floor(map.h / 2);
   for (let dx = 0; dx < map.w; dx += 1) {
@@ -147,6 +150,84 @@ function freeCell(
   }
   throw new Error('The map has no free cell left to place a combatant.');
 }
+
+/** How many further layouts, each from the fight's seed mixed with its attempt number, a start tries before opening the ground. */
+export const MAP_RETRIES = 8;
+
+/** Who a start places, in order, so the layout can be judged before anything is written. */
+export interface Roster {
+  party: Array<{ size: SizeCode; alive: boolean }>;
+  foes: Array<{ size: SizeCode; alive: boolean }>;
+}
+
+export interface SettledLayout {
+  map: BattleMap;
+  /** 0 is the seed's own layout; n is the one built from mixSeed(seed, n). */
+  attempt: number;
+  /** Every tried layout was split, so the first one's blocked ground was opened instead. */
+  fallback: boolean;
+  party: Point[];
+  foes: Point[];
+}
+
+/** Where startEncounter would place everyone on this map, party first from the west, foes from the east. */
+function placeRoster(map: BattleMap, roster: Roster): { party: Token[]; foes: Token[] } {
+  const placed: Token[] = [];
+  const put = (who: { size: SizeCode; alive: boolean }, preferX: number): Token => {
+    const at = freeCellOn(map, who.size, preferX, placed);
+    const token = { id: placed.length + 1, x: at.x, y: at.y, size: who.size, alive: who.alive };
+    placed.push(token);
+    return token;
+  };
+  const party = roster.party.map((who) => put(who, 1));
+  const foes = roster.foes.map((who) => put(who, map.w - 2));
+  return { party, foes };
+}
+
+/**
+ * The seed's layout when both sides can walk to each other, else the first of MAP_RETRIES seeded layouts
+ * that can, else the first layout with its blocked ground opened; the same seed and roster always settle alike.
+ */
+export function settleLayout(
+  seed: number,
+  options: MapOptions,
+  roster: Roster,
+  settings: { ensure_sides_meet?: boolean; retries?: number } = {},
+): SettledLayout {
+  const done = (map: BattleMap, attempt: number, fallback: boolean, at: { party: Token[]; foes: Token[] }): SettledLayout => ({
+    map,
+    attempt,
+    fallback,
+    party: at.party.map(({ x, y }) => ({ x, y })),
+    foes: at.foes.map(({ x, y }) => ({ x, y })),
+  });
+  const first = generateBattleMap(seed, options);
+  // A roster that does not fit the seed's own layout is refused, as it always was.
+  const placed = placeRoster(first, roster);
+  if (settings.ensure_sides_meet === false || sidesCanMeet(first, placed.party, placed.foes)) {
+    return done(first, 0, false, placed);
+  }
+  const retries = settings.retries ?? MAP_RETRIES;
+  for (let attempt = 1; attempt <= retries; attempt += 1) {
+    const map = generateBattleMap(mixSeed(seed, attempt), options);
+    let at: { party: Token[]; foes: Token[] };
+    try {
+      at = placeRoster(map, roster);
+    } catch {
+      continue;
+    }
+    if (sidesCanMeet(map, at.party, at.foes)) return done(map, attempt, false, at);
+  }
+  const open = openGround(first);
+  const at = placeRoster(open, roster);
+  if (!sidesCanMeet(open, at.party, at.foes)) {
+    throw new Error('No layout of this map lets both sides reach each other on foot; pick a larger map or fewer foes.');
+  }
+  return done(open, retries + 1, true, at);
+}
+
+const startsAlive = (kind: Combatant['kind'], sheet: CombatSheet | null, hpMax: number): boolean =>
+  (sheet ? sheet.hp_current : hpMax) > 0 || (kind !== 'monster' && sheet?.status !== 'dead');
 
 export function addToEncounter(
   db: Db,
@@ -191,7 +272,7 @@ export function addToEncounter(
     conditions: input.sheet?.conditions ?? [],
     death_saves: input.sheet?.death_saves,
     // Above 0 HP everyone is alive; at 0 a PC or companion is alive until their sheet says dead.
-    alive: (input.sheet ? input.sheet.hp_current : hpMax) > 0 || (input.kind !== 'monster' && input.sheet?.status !== 'dead'),
+    alive: startsAlive(input.kind, input.sheet ?? null, hpMax),
   });
   return getCombatant(db, encounter.id, id);
 }
@@ -229,6 +310,7 @@ export async function rollOwnInitiative(
     { advantage, kind: 'check', luck_bias: pcLuck(db, encounter, combatant), reroll_ones: context.reroll_ones },
     pre,
   );
+  noteRoll(db, encounter, combatant, 'initiative', surprised ? 'Initiative (surprised)' : 'Initiative', roll);
   const output = pre ? pre.output : roll.output;
   return { total: roll.total, output: lucky ? `${output}; ${lucky}` : output };
 }
@@ -292,6 +374,7 @@ async function rollInitiative(
     // A wider die than the d20: on a tie the stable sort falls back to row id, and the party is
     // seated first, so a narrow die would hand the party every doubly-tied slot.
     const tiebreak = rollDice('1d100', { roll_type: 'other' });
+    noteRoll(db, encounter, c, 'other', 'Initiative tie-break', tiebreak);
     rolled.push({
       combatant: c,
       total: roll.total,
@@ -348,7 +431,26 @@ export async function startEncounter(db: Db, input: StartEncounterInput) {
     return block;
   });
   const seed = input.seed ?? randomSeed();
-  const map = generateBattleMap(seed, { terrain: input.terrain, size: input.size, features: input.features });
+  // Everyone who will stand on the field is known before the map is chosen, so a split layout is replaced unwritten.
+  const pcSheet = combatSheet(db, pc.id as number);
+  const joining = new Set(party(db, input.campaign_id).companions.map((c) => c.id));
+  for (const characterId of input.extra_party ?? []) if (characterId !== pc.id) joining.add(characterId);
+  const companionSheets = [...joining].map((characterId) => combatSheet(db, characterId));
+  const layout = settleLayout(
+    seed,
+    { terrain: input.terrain, size: input.size, features: input.features },
+    {
+      party: [pcSheet, ...companionSheets].map((sheet) => ({
+        size: sheet.size,
+        alive: startsAlive(sheet.id === pcSheet.id ? 'pc' : 'companion', sheet, sheet.hp_max),
+      })),
+      foes: input.enemies.flatMap((spec, index) =>
+        Array.from({ length: spec.count ?? 1 }, () => ({ size: sizeCode(enemyBlocks[index]!.size), alive: true })),
+      ),
+    },
+    { ensure_sides_meet: input.ensure_sides_meet },
+  );
+  const map = layout.map;
   const scene = db.prepare('SELECT current_scene_id AS id FROM campaign WHERE id = ?').get(input.campaign_id) as
     | { id: number | null }
     | undefined;
@@ -356,7 +458,7 @@ export async function startEncounter(db: Db, input: StartEncounterInput) {
   const encounterId = Number(
     db
       .prepare(
-        'INSERT INTO encounter (campaign_id, scene_id, status, round, turn_index, seed, map_json, visibility, started_at) VALUES (?, ?, ?, 1, 0, ?, ?, ?, ?)',
+        'INSERT INTO encounter (campaign_id, scene_id, status, round, turn_index, seed, map_json, visibility, started_at, driver) VALUES (?, ?, ?, 1, 0, ?, ?, ?, ?, ?)',
       )
       .run(
         input.campaign_id,
@@ -367,23 +469,36 @@ export async function startEncounter(db: Db, input: StartEncounterInput) {
         // The player owns the fog of war: the encounter opens on whatever the campaign setting says now.
         getSettings(db, input.campaign_id).visibility,
         nowIso(),
+        input.driver ?? 'chat',
       ).lastInsertRowid,
   );
   const encounter = refresh(db, encounterId);
 
   const surprised = new Set<number>();
   const caught = new Set(input.surprised_ids ?? []);
-  const pcSheet = combatSheet(db, pc.id as number);
-  const pcToken = addToEncounter(db, encounter, { kind: 'pc', name: pcSheet.name, team: 'party', sheet: pcSheet, preferX: 1 });
+  const partyAt = [...layout.party];
+  const foesAt = [...layout.foes];
+  const pcToken = addToEncounter(db, encounter, {
+    kind: 'pc',
+    name: pcSheet.name,
+    team: 'party',
+    sheet: pcSheet,
+    ...partyAt.shift()!,
+    preferX: 1,
+  });
   if (caught.has(pcSheet.id)) surprised.add(pcToken.id);
   const partyTokens = [pcToken];
   // Every active companion fights beside the PC; extra_party is for anyone else the DM brings in.
-  const joining = new Set(party(db, input.campaign_id).companions.map((c) => c.id));
-  for (const characterId of input.extra_party ?? []) if (characterId !== pc.id) joining.add(characterId);
-  for (const characterId of joining) {
-    const sheet = combatSheet(db, characterId);
-    const token = addToEncounter(db, encounter, { kind: 'companion', name: sheet.name, team: 'party', sheet, preferX: 1 });
-    if (caught.has(characterId)) surprised.add(token.id);
+  for (const sheet of companionSheets) {
+    const token = addToEncounter(db, encounter, {
+      kind: 'companion',
+      name: sheet.name,
+      team: 'party',
+      sheet,
+      ...partyAt.shift()!,
+      preferX: 1,
+    });
+    if (caught.has(sheet.id)) surprised.add(token.id);
     partyTokens.push(token);
   }
   const enemies: CombatantPortraitTarget[] = [];
@@ -397,6 +512,7 @@ export async function startEncounter(db: Db, input: StartEncounterInput) {
         name: count > 1 ? `${base} ${i + 1}` : base,
         team: 'enemy',
         statBlock: block,
+        ...foesAt.shift()!,
         preferX: map.w - 2,
       });
       if (spec.surprised) surprised.add(placed.id);
@@ -415,8 +531,17 @@ export async function startEncounter(db: Db, input: StartEncounterInput) {
   const log = [
     logCombat(db, encounter, {
       kind: 'encounter_start',
-      payload: { seed, terrain: input.terrain, size: input.size ?? 'medium', map: { w: map.w, h: map.h } },
-      text: `Combat begins on a ${input.terrain} map (${map.w}x${map.h} cells, seed ${seed}).`,
+      payload: {
+        seed,
+        terrain: input.terrain,
+        size: input.size ?? 'medium',
+        map: { w: map.w, h: map.h },
+        // Only a replaced layout is recorded: the seed's own needs nothing more to rebuild.
+        ...(layout.attempt > 0 ? { layout: { attempt: layout.attempt, fallback: layout.fallback } } : {}),
+      },
+      text: `Combat begins on a ${input.terrain} map (${map.w}x${map.h} cells, seed ${seed})${
+        layout.fallback ? ', its blocking ground cleared so both sides can reach each other' : ''
+      }.`,
     }),
     // A Druid still in a Wild Shape form walks in wearing it, before Initiative reads the Beast's Dexterity.
     ...partyTokens.flatMap((token) => resumeWildShape(db, encounter, token)),

@@ -51,6 +51,55 @@ export const scrubPurpose = (text: string): string => {
   return cut === text ? text : TIDY.reduce((out, [pattern, tidy]) => out.replace(pattern, tidy), cut);
 };
 
+/** A "+N" standing alone in a dice expression or printout: never a die count, nor a total after "=". */
+const FLAT_TERM = /(?<=[\d\]])[+-]\d+(?![\dd])/g;
+
+const signedFlat = (n: number): string => (n >= 0 ? `+${n}` : `${n}`);
+
+/**
+ * A dice expression or printout with an unidentified item's +N cut from the first flat term of each part
+ * (so "1d8+4: [4]+4 = 8" reads "1d8+3 +?: [4]+3 +? = 8"); null when there is no flat term to cut.
+ */
+export function maskFlat(text: string, hidden: number): string | null {
+  let cut = false;
+  const out = text
+    .split(/(?<=[:;] )/)
+    .map((part) => {
+      let done = false;
+      return part.replace(FLAT_TERM, (flat) => {
+        if (done) return flat;
+        done = cut = true;
+        const left = Number(flat) - hidden;
+        return `${left === 0 ? '' : signedFlat(left)} +?`;
+      });
+    })
+    .join('')
+    .replace(/\+\?(?=[+-])/g, '+? ');
+  return cut ? out : null;
+}
+
+/** An expression in the player's words; with no flat term the hidden +N was all of it. */
+export const maskedExpr = (expr: string, hidden: number): string =>
+  maskFlat(expr, hidden) ?? `${expr} ${signedFlat(-hidden)} +?`;
+
+/** A roll's groups with the hidden +N taken off its first flat number and a "+ ?" after them. */
+export function maskedGroups<T>(groups: T[], hidden: number): Array<T | string | number> {
+  const out: Array<T | string | number> = [...groups];
+  const at = out.findIndex((group) => typeof group === 'number');
+  if (at >= 0) {
+    const negative = out[at - 1] === '-';
+    const left = (negative ? -1 : 1) * (out[at] as number) - hidden;
+    const from = at > 0 && (out[at - 1] === '+' || negative) ? at - 1 : at;
+    const sign = from < at ? [left < 0 ? '-' : '+'] : [];
+    out.splice(from, at - from + 1, ...(left === 0 ? [] : [...sign, from < at ? Math.abs(left) : left]));
+  }
+  return [...out, '+', '?'];
+}
+
+/** Notes in the player's words: the ones an unidentified item's clause wrote say "+?" for their number. */
+export const playerNotes = (notes: string[], hidden: string[]): string[] =>
+  hidden.length === 0 ? notes : notes.map((note) => (hidden.includes(note) ? note.replace(/[+-]\d+/, '+?') : note));
+
 /** Whether a roll purpose still names the number it must reach, by the phrases scrubPurpose cuts. */
 export const namesTarget = (text: string): boolean => PURPOSE_TEXT.some((pattern) => text.search(pattern) !== -1);
 
@@ -90,6 +139,35 @@ function withPlayerCopy(entry: CombatLogEntry): CombatLogEntry {
   return { ...entry, text: copy.text ?? entry.text, payload: { ...rest, ...copy.payload } };
 }
 
+/**
+ * A payload with every roll that carries an unidentified item's +N in the player's words: its bonus without
+ * that +N and marked unknown, and its notes as the player reads them. Rolls without one pass as they are.
+ */
+function withHiddenBonus(value: unknown): unknown {
+  return carriesHiddenBonus(value) ? maskHiddenBonus(value) : value;
+}
+
+const carriesHiddenBonus = (value: unknown): boolean =>
+  Array.isArray(value)
+    ? value.some(carriesHiddenBonus)
+    : !!value &&
+      typeof value === 'object' &&
+      ('hidden_bonus' in value || Object.values(value as Record<string, unknown>).some(carriesHiddenBonus));
+
+function maskHiddenBonus(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(maskHiddenBonus);
+  if (!value || typeof value !== 'object') return value;
+  const object = value as Record<string, unknown>;
+  const out = Object.fromEntries(Object.entries(object).map(([key, inner]) => [key, maskHiddenBonus(inner)]));
+  if (typeof object.hidden_bonus !== 'number') return out;
+  const { hidden_bonus: hidden, player_notes: notes, ...rest } = out;
+  return {
+    ...rest,
+    ...(typeof rest.bonus === 'number' ? { bonus: rest.bonus - (hidden as number), bonus_unknown: true } : {}),
+    ...(Array.isArray(notes) ? { notes } : {}),
+  };
+}
+
 /** An attack on someone whose unidentified gear adds AC the player's window leaves out. */
 const targetAcUnknown = (payload: unknown): boolean =>
   !!payload && typeof payload === 'object' && (payload as { target_ac_unknown?: unknown }).target_ac_unknown === true;
@@ -100,7 +178,7 @@ const targetAcUnknown = (payload: unknown): boolean =>
  */
 export function playerLogEntry(entry: CombatLogEntry, dcShown: boolean): CombatLogEntry {
   const own = withPlayerCopy(entry);
-  const payload = withoutDmNote(own.payload);
+  const payload = withHiddenBonus(withoutDmNote(own.payload));
   if (dcShown && !targetAcUnknown(payload)) return payload === own.payload ? own : { ...own, payload };
   return { ...own, payload: strip(payload), text: scrub(own.text) };
 }

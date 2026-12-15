@@ -29,9 +29,10 @@ import {
 } from './state.js';
 import { partyHp, sheetOf, immuneTo, signed } from './engine-core.js';
 import { spendFeatureCost } from './resources.js';
+import { noteRoll } from './roll-record.js';
 import { criticalExpr, rollDamage } from './damage-math.js';
 import { askPlayer, rollSave } from './d20.js';
-import { mirrorCharacter, isDowned, damageCombatant, healCombatant } from './hp.js';
+import { mirrorCharacter, isDowned, damageCombatant, healCombatant, type DamageInstance } from './hp.js';
 import { afterDamage, type EffectInput, endEffect, attachEffect } from './effects.js';
 import { droppedToZero, afterKill } from './outcome.js';
 import { pushToken } from './movement.js';
@@ -157,7 +158,9 @@ export async function rollRiderDamage(
       roll_type: 'damage',
       target_id: target.id,
     });
-    rolled.set(rider, rollDamage(rider.dice, critical, pre));
+    const rolledRider = rollDamage(rider.dice, critical, pre);
+    noteRoll(db, encounter, attacker, 'damage', rider.feature, { ...rolledRider, injected: pre !== undefined });
+    rolled.set(rider, rolledRider);
   }
   return rolled;
 }
@@ -302,6 +305,8 @@ export async function applyHitRiders(
   critical: boolean,
   /** True when the caller sums this rider damage with the rest of the hit and makes one concentration save. */
   deferAfterDamage = false,
+  /** The hit's own instance of damage, which the riders' damage is part of. */
+  instance?: DamageInstance,
 ): Promise<{ log: CombatLogEntry[]; applied: Array<Record<string, unknown>>; damage: number }> {
   const log: CombatLogEntry[] = [];
   const applied: Array<Record<string, unknown>> = [];
@@ -392,13 +397,17 @@ export async function applyHitRiders(
     }
     if (rider.kind === 'damage') {
       const rolled = rolls.get(rider) ?? rollDamage(rider.dice, critical);
+      if (!rolls.has(rider)) noteRoll(db, encounter, attacker, 'damage', rider.feature, rolled);
       const boon = irresistibleOffense(sheet);
       const physical = ['bludgeoning', 'piercing', 'slashing'].includes((rider.damage_type ?? '').toLowerCase());
+      // A deferring caller fires the drop-to-0 hooks once for the whole hit; otherwise this blow's own start counts.
+      const hpBefore = deferAfterDamage ? null : target.hp_current;
       const result = damageCombatant(db, encounter, target, {
         amount: rolled.total,
         type: rider.damage_type,
         source: `${attacker.name}'s ${rider.feature}`,
         critical,
+        ...(instance ? { instance } : {}),
         ...(boon && physical ? { ignore_resistance: true } : {}),
       });
       applied.push({
@@ -421,8 +430,8 @@ export async function applyHitRiders(
         }),
       );
       if (!deferAfterDamage) log.push(...(await afterDamage(db, encounter, target, result.applied, 'attack')));
-      if (result.dead) log.push(...afterKill(db, encounter, target, attacker, `${attacker.name}'s ${rider.feature}`));
-      else if (!deferAfterDamage && isDowned(db, encounter, target.id)) log.push(...droppedToZero(db, encounter, target, attacker));
+      if (result.dead) log.push(...afterKill(db, encounter, target, attacker, `${attacker.name}'s ${rider.feature}`, hpBefore));
+      else if (!deferAfterDamage && isDowned(db, encounter, target.id)) log.push(...droppedToZero(db, encounter, target, attacker, hpBefore));
       continue;
     }
     if (rider.kind === 'save') {
@@ -474,10 +483,13 @@ export async function applyHitRiders(
           );
         } else {
           const rolled = rollDamage(rider.damage.expr, false);
+          noteRoll(db, encounter, attacker, 'damage', rider.feature, rolled);
+          const hpBefore = deferAfterDamage ? null : target.hp_current;
           const result = damageCombatant(db, encounter, target, {
             amount: rolled.total,
             type: rider.damage.type,
             source: `${attacker.name}'s ${rider.feature}`,
+            ...(instance ? { instance } : {}),
           });
           applied.push({ feature: rider.feature, damage: result.applied, expr: rolled.expr, type: rider.damage.type });
           damageDealt += result.applied;
@@ -493,8 +505,8 @@ export async function applyHitRiders(
             }),
           );
           if (!deferAfterDamage) log.push(...(await afterDamage(db, encounter, target, result.applied, 'attack')));
-          if (result.dead) log.push(...afterKill(db, encounter, target, attacker, `${attacker.name}'s ${rider.feature}`));
-          else if (!deferAfterDamage && isDowned(db, encounter, target.id)) log.push(...droppedToZero(db, encounter, target, attacker));
+          if (result.dead) log.push(...afterKill(db, encounter, target, attacker, `${attacker.name}'s ${rider.feature}`, hpBefore));
+          else if (!deferAfterDamage && isDowned(db, encounter, target.id)) log.push(...droppedToZero(db, encounter, target, attacker, hpBefore));
         }
       }
       const created = attachEffect(db, encounter, { ...riderEnds(rider, attacker), target_id: target.id });
@@ -597,6 +609,7 @@ export async function applyHitRiders(
       if (!attacker.character_id) continue;
       const spent = spendHitPointDie(db, { campaign_id: encounter.campaign_id, character_id: attacker.character_id });
       const rolled = rollDamage(`1${spent.die}`, false);
+      noteRoll(db, encounter, attacker, 'healing', `${rider.feature} (Hit Point Die)`, rolled);
       const con = sheetAbilityMod(sheet, 'con');
       const healed = Math.max(1, rolled.total + con);
       healCombatant(db, encounter, attacker, healed);
@@ -692,6 +705,7 @@ export function mitigateHit(
   let reduce = 0;
   if (deflects) {
     const rolled = rollDamage(`1d10+${sheetAbilityMod(sheet, 'dex') + sheet.level}`, false);
+    noteRoll(db, encounter, target, 'other', 'Deflect Attacks', rolled);
     reduce = rolled.total;
     log.push(
       logCombat(db, encounter, {
@@ -729,6 +743,7 @@ export function mitigateHit(
     log.push(spendFeatureCost(db, encounter, target, sheet, { resource: GIANT_ANCESTRY.resource, amount: 1 }, "Stone's Endurance"));
     const con = sheetAbilityMod(sheet, 'con');
     const rolled = rollDamage(`1d12${con < 0 ? con : `+${con}`}`, false);
+    noteRoll(db, encounter, target, 'other', "Stone's Endurance", rolled);
     const off = Math.max(0, rolled.total);
     reduce += off;
     log.push(
@@ -777,6 +792,8 @@ export async function stormsThunder(
   saveCombatant(db, holder);
   target.flags = holder.flags;
   const rolled = rollDamage('1d8', false);
+  noteRoll(db, encounter, holder, 'damage', "Storm's Thunder", rolled);
+  const struckHpBefore = struck.hp_current;
   const result = damageCombatant(db, encounter, struck, {
     amount: rolled.total,
     type: 'thunder',
@@ -794,8 +811,8 @@ export async function stormsThunder(
     }),
   );
   log.push(...(await afterDamage(db, encounter, struck, result.applied, 'attack')));
-  if (result.dead) log.push(...afterKill(db, encounter, struck, holder, `${holder.name}'s Storm's Thunder`));
-  else if (isDowned(db, encounter, struck.id)) log.push(...droppedToZero(db, encounter, struck, holder));
+  if (result.dead) log.push(...afterKill(db, encounter, struck, holder, `${holder.name}'s Storm's Thunder`, struckHpBefore));
+  else if (isDowned(db, encounter, struck.id)) log.push(...droppedToZero(db, encounter, struck, holder, struckHpBefore));
   return log;
 }
 
@@ -821,6 +838,7 @@ export function cuttingWords(
   );
   if (!bard) return null;
   const rolled = rollDamage(`1d${bard.flags.cutting_words_ready!.die}`, false);
+  noteRoll(db, encounter, bard, 'other', 'Cutting Words', rolled);
   const fresh = getCombatant(db, encounter.id, bard.id);
   fresh.flags = { ...fresh.flags, cutting_words_ready: undefined };
   saveCombatant(db, fresh);
@@ -857,6 +875,7 @@ export function cuttingWordsOffers(db: Db, encounter: EncounterRow, attacker: Co
       hint: `${combatant.name} may spend their reaction and a use of Bardic Inspiration to take a d${bardicDie(
         sheet,
       )} off ${attacker.name}'s next attack roll: use_action {actor_id: ${combatant.id}, action_name: "cutting_words", out_of_turn: true, reason: "Cutting Words"}.`,
+      holder_id: combatant.id,
     });
   }
   return out;

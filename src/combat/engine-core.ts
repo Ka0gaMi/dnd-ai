@@ -1,5 +1,5 @@
 // Combat engine core: shared hooks, roll/finish plumbing and small sheet helpers.
-import { logEvent } from '../core/campaign.js';
+import { DM_ONLY_KINDS, logEvent } from '../core/campaign.js';
 import { luckBiasFor } from '../core/settings.js';
 import type { Db } from '../db/connection.js';
 import { conditionImmunitiesFrom } from './conditions.js';
@@ -12,6 +12,7 @@ import {
   type AuraSource,
 } from './features.js';
 import { logFor } from './log-view.js';
+import { flushRolls, playerRolls } from './roll-record.js';
 import { combatSheet, type CombatSheet } from './sheet.js';
 import { ROLL_HOOK } from './homebrew.js';
 import { RIDER_HOOKS, type ClauseWhen } from '../core/mechanics.js';
@@ -91,11 +92,19 @@ export function finish<T extends object>(
 ): T & Finished {
   const row = refresh(db, encounter.id);
   const shown = battleState(db, row);
+  // The call's dice become roll rows here, and the player's copy of the open ones rides on its combat event.
+  const rolls = playerRolls(db, encounter.campaign_id, { ids: flushRolls(db, encounter), dm_only_kinds: DM_ONLY_KINDS }).reverse();
   logEvent(db, {
     campaign_id: encounter.campaign_id,
     kind: 'combat',
     text,
-    payload: { tool, encounter_id: encounter.id, log: logFor(db, encounter.campaign_id, log), state: shown },
+    payload: {
+      tool,
+      encounter_id: encounter.id,
+      log: logFor(db, encounter.campaign_id, log),
+      state: shown,
+      ...(rolls.length ? { rolls } : {}),
+    },
   });
   const state = forPlayer ? shown : battleState(db, row, false);
   // A reminder is a fight-log line; every one this call wrote comes back with the reply as well, so a

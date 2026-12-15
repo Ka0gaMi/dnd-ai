@@ -769,6 +769,7 @@ interface RollProfileRow {
   luck_bias_applied: number;
   event_kind: string | null;
   event_payload_json: string | null;
+  combatant_id: number | null;
 }
 
 interface RollEventPayload {
@@ -809,6 +810,8 @@ function rollOwner(
     // Player-clicked pending rolls without explicit context belong to the campaign PC.
     return pcId ?? 'other';
   }
+  // A fight's row names its roller: that combatant's character, or nobody's when a monster rolled it.
+  if (typeof row.combatant_id === 'number') return combatantCharacter.get(row.combatant_id) ?? 'other';
   if (row.event_kind === 'secret_roll') return 'other';
   const lower = (row.purpose ?? '').toLowerCase();
   if (lower) {
@@ -882,7 +885,7 @@ export function playProfile(db: Db, campaignId: number, characterId?: number): P
   const rollRows = db
     .prepare(
       `SELECT r.purpose AS purpose, r.overridden AS overridden, r.luck_bias_applied AS luck_bias_applied,
-              e.kind AS event_kind, e.payload_json AS event_payload_json
+              e.kind AS event_kind, e.payload_json AS event_payload_json, r.combatant_id AS combatant_id
        FROM roll r LEFT JOIN event e ON e.id = r.event_id
        WHERE r.campaign_id = ?`,
     )

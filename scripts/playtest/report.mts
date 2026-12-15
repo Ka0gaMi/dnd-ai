@@ -235,7 +235,36 @@ const EXTRACTORS: Partial<Record<DmOnlyFieldId, (db: Db, id: number) => Extract>
     values: strings(pluck(db, 'SELECT snapshot_json FROM checkpoint WHERE campaign_id = ?', id)),
     note: 'whole JSON value only',
   }),
+  pending_roll_dc: (db, id) =>
+    whileDcsHidden(db, id, () => strings(pluck(db, 'SELECT dc FROM pending_roll WHERE campaign_id = ? AND dc IS NOT NULL', id))),
+  roll_dc: (db, id) => whileDcsHidden(db, id, () => strings(pluck(db, 'SELECT dc FROM roll WHERE campaign_id = ? AND dc IS NOT NULL', id))),
+  effect_save_dc: (db, id) =>
+    whileDcsHidden(db, id, () =>
+      strings(
+        pluck(
+          db,
+          'SELECT f.save_dc FROM effect f JOIN encounter e ON e.id = f.encounter_id WHERE e.campaign_id = ? AND f.save_dc IS NOT NULL',
+          id,
+        ),
+      ),
+    ),
+  dm_note: (db, id) => ({
+    values: prose(
+      pluck(
+        db,
+        `SELECT json_extract(c.payload_json, '$.dm_note') FROM combat_log c JOIN encounter e ON e.id = c.encounter_id
+         WHERE e.campaign_id = ? AND json_extract(c.payload_json, '$.dm_note') IS NOT NULL`,
+        id,
+      ),
+    ),
+  }),
 };
+
+/** A DC or AC the player must not read while the table hides them; once shown there is nothing to check. */
+function whileDcsHidden(db: Db, id: number, read: () => string[]): Extract {
+  if (getSettings(db, id).dc_disclosure === 'shown') return { values: [], note: 'dc_disclosure is shown: the player may see it' };
+  return { values: read(), note: 'small integers, never long enough; test/secret-fields.test.ts checks it with a planted marker' };
+}
 
 /** A writable in-memory copy of the run's database, so routes that cache as they read never touch the file. */
 export function openCopy(file: string): Db {

@@ -1,18 +1,11 @@
 import { CombatStore } from './combat.svelte';
+import { applyCombatRolls, entryFromRow, rollKey, shownRows, type CombatEventWithRolls, type DiceEntry, type FightRollRow } from './dicelog';
 import { DecisionStore, type PendingDecision } from './decisions.svelte';
 import { forgetCreaturePortraits } from './portraits.svelte';
+import { getReactions, ReactionStore, type ReactionCard } from './reactions.svelte';
 import { RollPromptStore } from './rollprompt.svelte';
 import { DEFAULT_SETTINGS, mergeSettings, type CampaignSettings } from './settings';
-import type {
-  CombatEventPayload,
-  Die,
-  GameEvent,
-  PendingRoll,
-  RollEntry,
-  RollGroup,
-  RollRow,
-  Snapshot,
-} from './types';
+import type { Die, GameEvent, PendingRoll, RollEntry, RollGroup, Snapshot } from './types';
 
 export type ConnectionStatus = 'connecting' | 'live' | 'offline';
 
@@ -33,20 +26,20 @@ export const RECENT_ROLLS = 5;
 const EVENT_FEED_LIMIT = 8;
 const D20_EXPR = /^\s*\d*d20/i;
 /** Not story beats: showing them in the feed reads as noise and can linger until the next resubscribe. */
-const NON_STORY_KINDS = new Set(['pending_roll', 'pending_decision', 'level_up_ready', 'portrait', 'settings']);
+const NON_STORY_KINDS = new Set(['pending_roll', 'pending_decision', 'pending_reaction', 'reaction_answered', 'level_up_ready', 'portrait', 'settings']);
 
 /**
  * Codex writes are logged as `entity`, `relationship` or `voice` and portraits as `portrait`; every
  * other kind is let through too, in case it touched an entry.
  */
-const QUIET_FOR_CODEX = new Set(['roll', 'pending_roll', 'combat', 'settings']);
+const QUIET_FOR_CODEX = new Set(['roll', 'pending_roll', 'pending_reaction', 'reaction_answered', 'combat', 'settings']);
 
 /**
  * Progression is written by `xp`, `level_up`, `feature`, `homebrew_feature` and `homebrew_decision`,
  * but preparing a level-up window or noting how the player played logs no event at all: anything
  * that is not one of these therefore refetches too, as the codex panel does.
  */
-const QUIET_FOR_PROGRESSION = new Set(['roll', 'pending_roll', 'combat', 'settings', 'portrait', 'time']);
+const QUIET_FOR_PROGRESSION = new Set(['roll', 'pending_roll', 'pending_reaction', 'reaction_answered', 'combat', 'settings', 'portrait', 'time']);
 
 /**
  * Their own version bump above already asked the right panel to refetch on its own - the codex list
@@ -74,13 +67,14 @@ export function isProgressionEvent(kind: string): boolean {
 
 export class GameStore {
   snapshot = $state<Snapshot | null>(null);
-  rolls = $state<RollEntry[]>([]);
+  rolls = $state<DiceEntry[]>([]);
   status = $state<ConnectionStatus>('offline');
   error = $state<string | null>(null);
   settings = $state<CampaignSettings>(DEFAULT_SETTINGS);
   combat = new CombatStore();
   prompts = new RollPromptStore();
   decisions = new DecisionStore();
+  reactions = new ReactionStore();
   /** Bumped by anything that could have changed the codex, so the panel knows to refetch. */
   codexVersion = $state(0);
   /** The same, for the level-up window, the library and the play profile. */
@@ -109,8 +103,16 @@ export class GameStore {
     this.settings = mergeSettings(this.settings, settings);
   }
 
-  setRolls(rows: RollRow[]): void {
-    this.rolls = rows.map(rollFromRow).slice(0, ROLL_LIMIT);
+  /** The open reaction cards, on every connect; one already held keeps its place, one answered meanwhile stays gone. */
+  loadReactions(campaignId: number, load: (id: number) => Promise<ReactionCard[]> = getReactions): Promise<void> {
+    return load(campaignId).then(
+      (rows) => this.reactions.setOpen(rows),
+      () => undefined,
+    );
+  }
+
+  setRolls(rows: FightRollRow[]): void {
+    this.rolls = shownRows(rows).map(entryFromRow).slice(0, ROLL_LIMIT);
   }
 
   private applyEvent(event: GameEvent): StoreAction {
@@ -122,9 +124,11 @@ export class GameStore {
         { id: event.event_id ?? 0, ts: event.ts, kind: event.kind, text: event.text },
       ].slice(-EVENT_FEED_LIMIT);
     }
-    // A combat event carries the whole battle state, so the screen updates without a refetch.
+    // A combat event carries the whole battle state and the call's open rolls, so neither needs a refetch.
     if (event.kind === 'combat') {
-      this.combat.applyEvent(event.payload as CombatEventPayload);
+      const payload = event.payload as CombatEventWithRolls;
+      this.combat.applyEvent(payload);
+      this.rolls = applyCombatRolls(this.rolls, payload, ROLL_LIMIT);
       return 'none';
     }
     // The roll the DM is waiting on arrives whole: it goes straight onto the prompt card.
@@ -135,6 +139,15 @@ export class GameStore {
     // The question the DM is waiting on arrives whole too, and becomes the dialog.
     if (event.kind === 'pending_decision') {
       this.decisions.add(event.payload as PendingDecision);
+      return 'none';
+    }
+    // A reaction card arrives whole and leaves when anyone answers it, the engine letting it go included.
+    if (event.kind === 'pending_reaction') {
+      this.reactions.add(event.payload as ReactionCard);
+      return 'none';
+    }
+    if (event.kind === 'reaction_answered') {
+      this.reactions.answered(event.payload as ReactionCard);
       return 'none';
     }
     // A resolved decision drops its open card right away, then resubscribes so the sheet updates.
@@ -172,7 +185,7 @@ export function isD20(expr: string): boolean {
   return D20_EXPR.test(expr);
 }
 
-export function visibleRolls(rolls: RollEntry[], expanded: boolean): RollEntry[] {
+export function visibleRolls<T extends RollEntry>(rolls: T[], expanded: boolean): T[] {
   return expanded ? rolls : rolls.slice(0, RECENT_ROLLS);
 }
 
@@ -219,22 +232,6 @@ export function groupDice(group: RollGroup | undefined): Die[] {
   return typeof group === 'object' && group !== null && 'dice' in group ? group.dice : [];
 }
 
-function rollFromRow(row: RollRow): RollEntry {
-  return {
-    key: rollKey(row.event_id, row.id),
-    purpose: row.purpose ?? 'Roll',
-    expr: row.expr,
-    groups: row.groups ?? [],
-    total: row.total,
-    dc: row.dc,
-    outcome: row.outcome,
-    natural: row.natural ?? null,
-    overridden: row.overridden === 1,
-    ...(row.rules_applied?.length ? { rules_applied: row.rules_applied } : {}),
-    ts: row.ts,
-  };
-}
-
 function rollFromEvent(event: GameEvent): RollEntry {
   const payload = (event.payload ?? {}) as {
     expr?: string;
@@ -257,11 +254,6 @@ function rollFromEvent(event: GameEvent): RollEntry {
     ...(payload.rules_applied?.length ? { rules_applied: payload.rules_applied } : {}),
     ts: event.ts,
   };
-}
-
-/** Same key for the optimistic entry and the refetched row, so the list does not re-animate. */
-function rollKey(eventId: number | null, rollId: number | null): string {
-  return eventId !== null ? `e${eventId}` : `r${rollId ?? Math.random()}`;
 }
 
 /** Event text is "<purpose>: <dice output> [vs DC n] [-> outcome]". */

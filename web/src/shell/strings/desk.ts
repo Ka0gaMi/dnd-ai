@@ -34,6 +34,8 @@ export const desk = {
     hp: 'HP',
     open: (name: string) => fill('Open the sheet of {name}', { name }),
     noName: 'Your character',
+    down: 'Down',
+    dead: 'Dead',
   },
   drawer: {
     label: 'Reference',
@@ -51,6 +53,7 @@ export const desk = {
   dock: {
     label: 'Waiting for your answer',
     behind: 'Also waiting',
+    arrived: (kind: string, what: string) => fill('{kind}: {what}', { kind, what }),
   },
   chronicle: {
     title: 'Chronicle',

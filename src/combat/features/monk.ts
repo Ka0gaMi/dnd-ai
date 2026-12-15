@@ -49,6 +49,7 @@ export const MONK: FeatureHandler[] = [
         name: 'Patient Defense',
         hint: 'Disengage as a Bonus Action for nothing, or option "focus" (1 Focus Point) for Disengage and Dodge both.',
         targets: 'self',
+        takes: { option: { label: 'Focus', required: false, options: [{ value: 'focus', label: '1 Focus Point: Disengage and Dodge' }] } },
       },
       {
         id: 'step_of_the_wind',
@@ -56,6 +57,7 @@ export const MONK: FeatureHandler[] = [
         name: 'Step of the Wind',
         hint: 'Dash as a Bonus Action for nothing, or option "focus" (1 Focus Point) for Disengage and Dash both, with your jump distance doubled for the turn.',
         targets: 'self',
+        takes: { option: { label: 'Focus', required: false, options: [{ value: 'focus', label: '1 Focus Point: Disengage and Dash' }] } },
       },
     ],
     resolve: (ask) => {
@@ -341,6 +343,7 @@ export const MONK: FeatureHandler[] = [
       name: 'Fleet Step',
       hint: 'Right after any Bonus Action other than Step of the Wind, take Step of the Wind as well: the Dash action, free of your Bonus Action, or option "focus" (1 Focus Point) for Disengage and Dash both, with your jump distance doubled for the turn.',
       targets: 'self',
+      takes: { option: { label: 'Focus', required: false, options: [{ value: 'focus', label: '1 Focus Point: Disengage and Dash' }] } },
     }),
     resolve: (ask) => {
       if (!ask.actor.bonus_used) {

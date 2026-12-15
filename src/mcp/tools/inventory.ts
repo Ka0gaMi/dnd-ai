@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Db } from '../../db/connection.js';
 import { addItem, adjustGold, equipItem, listInventory, removeItem, sellItem, useItem } from '../../core/character.js';
+import { withCombatLock } from '../../combat/mutex.js';
 import { clausesSchema } from '../../core/mechanics.js';
 import { registerOpTool } from './op.js';
 import { parseHomebrew } from './progression.js';
@@ -92,38 +93,41 @@ export function registerInventoryTools(server: McpServer, db: Db): void {
         summary: 'Put an item on the sheet',
         requires: ['name'],
         uses: ['qty', 'notes', 'equipped', 'cost_gp', 'weight_lb', 'allow_debt', 'magic', 'unidentified', 'into', 'container'],
-        run: (args) => {
-          const { op, ...input } = args;
-          const clauses = input.magic?.mechanics?.clauses;
-          const magic =
-            clauses === undefined
-              ? (input.magic as z.infer<typeof ITEM_MAGIC> | undefined)
-              : {
-                  ...input.magic,
-                  mechanics: {
-                    ...input.magic!.mechanics,
-                    clauses: parseHomebrew(clausesSchema, clauses, 'magic.mechanics.clauses'),
-                  },
-                };
-          return reply(db, input.campaign_id, addItem(db, { ...input, name: input.name!, magic }));
-        },
+        run: (args) =>
+          withCombatLock(args.campaign_id, () => {
+            const { op, ...input } = args;
+            const clauses = input.magic?.mechanics?.clauses;
+            const magic =
+              clauses === undefined
+                ? (input.magic as z.infer<typeof ITEM_MAGIC> | undefined)
+                : {
+                    ...input.magic,
+                    mechanics: {
+                      ...input.magic!.mechanics,
+                      clauses: parseHomebrew(clausesSchema, clauses, 'magic.mechanics.clauses'),
+                    },
+                  };
+            return reply(db, input.campaign_id, addItem(db, { ...input, name: input.name!, magic }));
+          }),
       },
       remove: {
         summary: 'Take an item off the sheet',
         requires: ['name'],
         uses: ['qty', 'force'],
-        run: (args) => {
-          const { op, ...input } = args;
-          return reply(db, input.campaign_id, removeItem(db, { ...input, name: input.name! }));
-        },
+        run: (args) =>
+          withCombatLock(args.campaign_id, () => {
+            const { op, ...input } = args;
+            return reply(db, input.campaign_id, removeItem(db, { ...input, name: input.name! }));
+          }),
       },
       equip: {
         summary: 'Wear, wield or put away armour and shields',
         requires: ['name', 'equipped'],
-        run: (args) => {
-          const { op, ...input } = args;
-          return reply(db, input.campaign_id, equipItem(db, { ...input, name: input.name!, equipped: input.equipped! }));
-        },
+        run: (args) =>
+          withCombatLock(args.campaign_id, () => {
+            const { op, ...input } = args;
+            return reply(db, input.campaign_id, equipItem(db, { ...input, name: input.name!, equipped: input.equipped! }));
+          }),
       },
       list: {
         summary: 'List the inventory, purse and equipment',
@@ -138,19 +142,21 @@ export function registerInventoryTools(server: McpServer, db: Db): void {
         summary: 'Spend the charges of a magic item',
         requires: ['item'],
         uses: ['charges', 'restore'],
-        run: (args) => {
-          const { op, ...input } = args;
-          return reply(db, input.campaign_id, useItem(db, { ...input, item: input.item! }));
-        },
+        run: (args) =>
+          withCombatLock(args.campaign_id, () => {
+            const { op, ...input } = args;
+            return reply(db, input.campaign_id, useItem(db, { ...input, item: input.item! }));
+          }),
       },
       sell: {
         summary: 'Sell an item and put the coins in the purse',
         requires: ['item'],
         uses: ['qty', 'price_gp', 'force'],
-        run: (args) => {
-          const { op, ...input } = args;
-          return reply(db, input.campaign_id, sellItem(db, { ...input, item: input.item! }));
-        },
+        run: (args) =>
+          withCombatLock(args.campaign_id, () => {
+            const { op, ...input } = args;
+            return reply(db, input.campaign_id, sellItem(db, { ...input, item: input.item! }));
+          }),
       },
     },
     annotations: { ...WRITES },

@@ -61,6 +61,25 @@ export const PREFS = {
     parse: oneOf('sheet', 'journal', 'codex', 'rules', 'dice', 'world'),
     serialize: String,
   }),
+  /** The fight whose end-turn nudge the player turned off; a new fight asks again. */
+  nudgeOffFor: pref<number | null>({
+    name: `${PREFIX}nudge-off-for`,
+    fallback: null,
+    parse: (raw) => {
+      const id = Number(raw);
+      return Number.isInteger(id) && id > 0 ? id : undefined;
+    },
+    serialize: (id) => (id === null ? null : String(id)),
+  }),
+  /** The tutorial tips this player has already been shown, so each arrives once. */
+  tipsSeen: pref<string[]>({
+    name: `${PREFIX}tips-seen`,
+    fallback: [],
+    parse: (raw) => raw.split(',').filter((id) => /^[a-z]+$/.test(id)),
+    serialize: (ids) => (ids.length === 0 ? null : ids.join(',')),
+  }),
+  /** "No more tips": every tutorial tip is off. */
+  tipsOff: flag(`${PREFIX}tips-off`, false),
   rhythmDismissed: flag('dndai.picker.rhythm_dismissed', false),
   diceExpanded: flag('dndai.dice.expanded', false),
   fightExpanded: flag('dndai.fight.expanded', false),

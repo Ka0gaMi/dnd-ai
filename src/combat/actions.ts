@@ -1,5 +1,5 @@
 // What a combatant can do: attacks from the stat block or the sheet's weapons, and the standard actions.
-import { findEquipment } from '../srd/lookup.js';
+import { findEquipment, findSpell } from '../srd/lookup.js';
 import type { EquipmentData, StatBlockAction } from '../srd/data.js';
 import { abilityMod, type Ability } from '../core/rules.js';
 import { activeItemBonus, displayItemName, itemEquipment, slotsLeft } from '../core/character.js';
@@ -17,12 +17,16 @@ import {
 } from './features.js';
 import { sheetAbilityMod, type CombatSheet } from './sheet.js';
 import { attacksAllowed, turnLimits } from './resources.js';
+import { withNeeds, type ActionNeeds, type NeedsFight } from './action-needs.js';
+import { castingEconomy, freeCastOf } from './spells.js';
 import type { Combatant } from './state.js';
 
 export interface LegalAction {
   id: string;
   label: string;
   hint: string;
+  /** What the window sends for it, read off the engine; present when the list was built against a fight. */
+  needs?: ActionNeeds;
 }
 
 interface WeaponRange {
@@ -130,6 +134,15 @@ export function findAction(combatant: Combatant, sheet: CombatSheet | null, name
 
 export const isAttack = (action: StatBlockAction): boolean =>
   action.kind === 'melee_weapon_attack' || action.kind === 'ranged_weapon_attack';
+
+/**
+ * A Bonus Action that is itself one melee attack roll, as the swing it makes. SRD 5.2.1, Martial Arts: "You can
+ * make an Unarmed Strike as a Bonus Action", and an Unarmed Strike is a melee attack roll.
+ */
+export const bonusSwing = (action: StatBlockAction): StatBlockAction | null =>
+  action.kind === 'bonus_action' && action.attack_bonus !== undefined && action.reach_ft !== undefined
+    ? { ...action, kind: 'melee_weapon_attack' }
+    : null;
 
 /**
  * 2024: the proficiency bonus rides on a weapon attack only when the sheet covers that weapon, by its
@@ -351,8 +364,16 @@ export const STANDARD_ACTIONS: Record<string, { label: string; hint: string }> =
   },
 };
 
-/** The "what can I do this turn" list for the active combatant, data-driven from its sheet or stat block. */
-export function legalActions(combatant: Combatant, sheet: CombatSheet | null, forPlayer = true): LegalAction[] {
+/**
+ * The "what can I do this turn" list for the active combatant, data-driven from its sheet or stat block.
+ * Given the fight it stands in, each action also carries what the window needs to send it.
+ */
+export function legalActions(combatant: Combatant, sheet: CombatSheet | null, forPlayer = true, fight?: NeedsFight): LegalAction[] {
+  const list = listedActions(combatant, sheet, forPlayer);
+  return fight ? withNeeds(list, combatant, sheet, fight) : list;
+}
+
+function listedActions(combatant: Combatant, sheet: CombatSheet | null, forPlayer: boolean): LegalAction[] {
   if (!combatant.alive) return [];
   if (combatant.hp_current === 0) {
     // A party ally with no sheet rolls death saves at 0 HP as a character does.
@@ -453,6 +474,7 @@ export function legalActions(combatant: Combatant, sheet: CombatSheet | null, fo
       });
     }
   }
+  let spellsListed = false;
   if ((!combatant.action_used || combatant.flags.surge_action_banked) && open('action') && !secondBarred) {
     for (const action of actions.filter((a) => a.kind === 'action' && !isAttack(a))) {
       list.push({ id: `action:${action.name}`, label: action.name, hint: action.text.slice(0, 160) });
@@ -466,7 +488,8 @@ export function legalActions(combatant: Combatant, sheet: CombatSheet | null, fo
         hint: `${combatant.name} is ${sheet.armor_penalty.reason}.`,
       });
     } else if (!surgedNext) {
-      for (const spell of castableSpells(sheet)) list.push(spell);
+      for (const spell of castableSpells(sheet, combatant)) list.push(spell);
+      spellsListed = true;
     }
     for (const [id, standard] of Object.entries(STANDARD_ACTIONS)) {
       if (id === 'stand' || id === 'escape_grapple') continue;
@@ -484,6 +507,8 @@ export function legalActions(combatant: Combatant, sheet: CombatSheet | null, fo
       list.push({ id: `bonus:${action.name}`, label: `Bonus action: ${action.name}`, hint: action.text.slice(0, 160) });
     }
     list.push(...classFeatureActions(sheet, ['bonus_action']));
+    // A spell with a Bonus Action casting time needs no Action, so it stays on offer once the Action is spent.
+    if (!spellsListed && !sheet?.armor_penalty.penalty) list.push(...castableSpells(sheet, combatant, 'bonus_action'));
   }
   if (!combatant.reaction_used) {
     for (const action of actions.filter((a) => a.kind === 'reaction')) {
@@ -531,9 +556,14 @@ function classFeatureActions(sheet: CombatSheet | null, kinds: FeatureActionKind
   return out;
 }
 
-/** Cantrips are always castable; a levelled spell needs a slot of any level with a use left. */
-function castableSpells(sheet: CombatSheet | null): LegalAction[] {
+/**
+ * Cantrips are always castable; a levelled spell needs a slot of any level with a use left. SRD 5.2.1, One Spell
+ * with a Spell Slot per Turn: "you can expend only one spell slot to cast a spell", so after one only a free casting is listed.
+ */
+function castableSpells(sheet: CombatSheet | null, combatant: Combatant, only?: 'bonus_action'): LegalAction[] {
   if (!sheet) return [];
+  const fits = (name: string): boolean => !only || castingEconomy(findSpell(name)?.casting_time ?? '') === only;
+  const slotSpent = combatant.flags.spent_slot_this_turn === true;
   // A slot Font of Magic or Wild Resurgence wove out of nothing counts too, which is what slotsLeft adds.
   const open = Object.entries(sheet.spell_slots)
     .filter(([, slot]) => slotsLeft(slot) > 0)
@@ -542,7 +572,7 @@ function castableSpells(sheet: CombatSheet | null): LegalAction[] {
   const seen = new Set<string>();
   for (const name of sheet.spells.cantrips) {
     const id = `cast:${name}`;
-    if (seen.has(id)) continue;
+    if (seen.has(id) || !fits(name)) continue;
     seen.add(id);
     spells.push({
       id,
@@ -554,7 +584,7 @@ function castableSpells(sheet: CombatSheet | null): LegalAction[] {
     const prepared = sheet.spells.prepared.length ? sheet.spells.prepared : sheet.spells.known;
     for (const name of prepared) {
       const id = `cast:${name}`;
-      if (seen.has(id)) continue;
+      if (seen.has(id) || !fits(name) || (slotSpent && !freeCastOf(sheet, name))) continue;
       seen.add(id);
       spells.push({
         id,
