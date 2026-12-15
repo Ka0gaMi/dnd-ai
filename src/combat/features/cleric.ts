@@ -51,6 +51,17 @@ export const CLERIC: FeatureHandler[] = [
         )} and either heal it (option "heal") or force a CON save for Radiant (option "radiant") or Necrotic (option "necrotic") damage, half on a success.`,
         cost: { resource: 'channel_divinity', amount: 1 },
         targets: 'creature',
+        takes: {
+          option: {
+            label: 'Divine Spark',
+            required: true,
+            options: [
+              { value: 'heal', label: 'Heal the creature' },
+              { value: 'radiant', label: 'Radiant damage, CON save for half' },
+              { value: 'necrotic', label: 'Necrotic damage, CON save for half' },
+            ],
+          },
+        },
       },
       {
         id: 'turn_undead',
@@ -255,6 +266,7 @@ export const CLERIC: FeatureHandler[] = [
       hint: `Spend a Channel Divinity for ${sheet.level * 5} hit points, divided among the Bloodied creatures within ${CHANNEL_FT} ft (yourself and any other creature included) and never above half their hit point maximum. Name one to pour it all into them.`,
       cost: { resource: 'channel_divinity', amount: 1 },
       targets: 'creature',
+      takes: { target_optional: true },
     }),
     resolve: (ask) => {
       const pool = ask.sheet.level * 5;

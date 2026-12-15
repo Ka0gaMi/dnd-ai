@@ -80,6 +80,7 @@ export const BARD: FeatureHandler[] = [
       name: 'Font of Inspiration',
       hint: 'Burn a spell slot to get one use of Bardic Inspiration back. Every use also comes back on a short rest from here on.',
       targets: 'self',
+      takes: { slot: { label: 'Spell slot to burn', mode: 'spend' } },
     }),
     resolve: (ask) => {
       const row = resourceRow(ask.sheet, 'bardic_inspiration');

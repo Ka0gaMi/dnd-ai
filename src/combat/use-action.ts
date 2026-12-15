@@ -1326,7 +1326,7 @@ function declareMultiattack(
 }
 
 /** "Up to three creatures", plus "one additional creature for each spell slot level above N": what one casting may name. */
-function spellTargetCap(spell: SpellFill): { cap: number; upcasts: boolean } {
+export function spellTargetCap(spell: SpellFill): { cap: number; upcasts: boolean } {
   const entry = findSpell(spell.name);
   // Hold Person counts Humanoids and Animal Friendship Beasts, where the rest count creatures.
   const base = entry?.desc.match(/\bup to\s+(two|three|four|five|six|\d+)\s+(?:creature|humanoid|beast)s?\b/i);
@@ -1338,7 +1338,7 @@ function spellTargetCap(spell: SpellFill): { cap: number; upcasts: boolean } {
   };
 }
 
-const RESISTANCE_TYPES = ['acid', 'bludgeoning', 'cold', 'fire', 'lightning', 'necrotic', 'piercing', 'poison', 'radiant', 'slashing', 'thunder'];
+export const RESISTANCE_TYPES = ['acid', 'bludgeoning', 'cold', 'fire', 'lightning', 'necrotic', 'piercing', 'poison', 'radiant', 'slashing', 'thunder'];
 
 /** The effect Bless, Bane, Guidance or Resistance leaves on each target, with structured bonus_die metadata. */
 function bonusDieEffect(spell: string, choice: string | undefined): Omit<EffectInput, 'target_id'> | undefined {
@@ -1370,7 +1370,7 @@ function bonusDieEffect(spell: string, choice: string | undefined): Omit<EffectI
 }
 
 /** Whether a non-self, non-area SRD spell requires at least one creature target before spending a slot. */
-function spellRequiresTarget(
+export function spellRequiresTarget(
   spell: SpellFill,
   opts: { hasEffect: boolean; hasDamageOrHeal: boolean; hasShape: boolean },
 ): boolean {

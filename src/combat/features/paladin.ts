@@ -28,6 +28,18 @@ export const PALADIN: FeatureHandler[] = [
       name: 'Lay On Hands',
       hint: `A pool of ${sheet.level * 5} hit points a long rest: pass amount to pour that many into a creature you touch, or option "poison" to spend 5 and end the Poisoned condition.`,
       targets: 'creature',
+      takes: {
+        amount: { label: 'Hit points to pour out', max: leftOf(sheet, 'lay_on_hands') },
+        option: {
+          label: 'Or lift a condition, for 5 points',
+          required: false,
+          options: ['poison', ...(hasFeature(sheet, 'paladin-restoring-touch') ? RESTORING_TOUCH : [])].map((value) => ({
+            value,
+            label: `End ${value === 'poison' ? 'poisoned' : value}`,
+          })),
+        },
+        target_optional: true,
+      },
     }),
     resolve: (ask) => {
       const who = (ask.target ?? ask.actor).name;
@@ -183,6 +195,7 @@ export const PALADIN: FeatureHandler[] = [
       )} or is Frightened for 1 minute or until it takes damage, and can only move, take an action or take a Bonus Action on its turns.`,
       cost: { resource: 'channel_divinity', amount: 1 },
       targets: 'creature',
+      takes: { many: abjureCount(sheet) },
     }),
     resolve: (ask) => {
       const most = abjureCount(ask.sheet);
