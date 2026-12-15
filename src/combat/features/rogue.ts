@@ -37,6 +37,17 @@ export const ROGUE: FeatureHandler[] = [
       name: 'Cunning Action',
       hint: 'Dash, Disengage or Hide as a Bonus Action.',
       targets: 'self',
+      takes: {
+        option: {
+          label: 'Cunning Action',
+          required: true,
+          options: [
+            { value: 'dash', label: 'Dash' },
+            { value: 'disengage', label: 'Disengage' },
+            { value: 'hide', label: 'Hide' },
+          ],
+        },
+      },
     }),
     resolve: (ask) => {
       const option = (ask.option ?? 'dash').toLowerCase();

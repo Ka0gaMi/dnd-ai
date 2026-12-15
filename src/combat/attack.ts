@@ -1056,7 +1056,7 @@ async function runAttack(
 }
 
 /** The Hit Point Dice a character has left to spend, read before anything is written. */
-function hitDiceLeft(db: Db, campaignId: number, characterId: number): number {
+export function hitDiceLeft(db: Db, campaignId: number, characterId: number): number {
   const dice = getCharacterSheet(db, campaignId, characterId)?.hit_dice as { max: number; used: number } | undefined;
   return dice ? dice.max - dice.used : 0;
 }

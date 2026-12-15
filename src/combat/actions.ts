@@ -17,12 +17,15 @@ import {
 } from './features.js';
 import { sheetAbilityMod, type CombatSheet } from './sheet.js';
 import { attacksAllowed, turnLimits } from './resources.js';
+import { withNeeds, type ActionNeeds, type NeedsFight } from './action-needs.js';
 import type { Combatant } from './state.js';
 
 export interface LegalAction {
   id: string;
   label: string;
   hint: string;
+  /** What the window sends for it, read off the engine; present when the list was built against a fight. */
+  needs?: ActionNeeds;
 }
 
 interface WeaponRange {
@@ -351,8 +354,16 @@ export const STANDARD_ACTIONS: Record<string, { label: string; hint: string }> =
   },
 };
 
-/** The "what can I do this turn" list for the active combatant, data-driven from its sheet or stat block. */
-export function legalActions(combatant: Combatant, sheet: CombatSheet | null, forPlayer = true): LegalAction[] {
+/**
+ * The "what can I do this turn" list for the active combatant, data-driven from its sheet or stat block.
+ * Given the fight it stands in, each action also carries what the window needs to send it.
+ */
+export function legalActions(combatant: Combatant, sheet: CombatSheet | null, forPlayer = true, fight?: NeedsFight): LegalAction[] {
+  const list = listedActions(combatant, sheet, forPlayer);
+  return fight ? withNeeds(list, combatant, sheet, fight) : list;
+}
+
+function listedActions(combatant: Combatant, sheet: CombatSheet | null, forPlayer: boolean): LegalAction[] {
   if (!combatant.alive) return [];
   if (combatant.hp_current === 0) {
     // A party ally with no sheet rolls death saves at 0 HP as a character does.

@@ -1,4 +1,5 @@
 // The Warlock features as engine mechanics; registry.ts files this array in FEATURES.
+import { displayItemName, itemEquipment } from '../../core/character.js';
 import type { CombatSheet } from '../sheet.js';
 import type { AttackAsk, HitRider, SpellInfo, FeatureHandler } from './types.js';
 import { mod, chosenOptions, hasInvocation, spellDc, onClassList, epicBoon } from './shared.js';
@@ -15,6 +16,18 @@ export function pactSlotLevel(sheet: CombatSheet): number {
     .filter(([, slot]) => slot.max > 0)
     .map(([level]) => Number(level));
   return levels.length ? Math.max(...levels) : 0;
+}
+
+/** The Simple and Martial Melee weapons this Warlock carries, by the name the sheet shows: the ones a pact may bond. */
+function meleeWeapons(sheet: CombatSheet): Array<{ value: string; label: string }> {
+  const out: Array<{ value: string; label: string }> = [];
+  for (const item of sheet.inventory) {
+    const categories = itemEquipment(item)?.equipment_categories.map((c) => c.index) ?? [];
+    if (categories.includes('ranged-weapons') || !categories.some((c) => c === 'simple-weapons' || c === 'martial-weapons')) continue;
+    const name = displayItemName(item);
+    if (!out.some((one) => one.value === name)) out.push({ value: name, label: name });
+  }
+  return out;
 }
 
 /** A pact weapon swing: Pact of the Blade bonds a Simple or Martial Melee weapon, and this is one. */
@@ -51,6 +64,7 @@ export const WARLOCK: FeatureHandler[] = [
             name: 'Pact of the Blade',
             hint: 'Conjure or bond a Simple or Martial Melee weapon: you are proficient with it, swing it with Charisma, and may have it deal Necrotic, Psychic or Radiant damage. Pass option with the weapon.',
             targets: 'self',
+            takes: { option: { label: 'Weapon to bond', required: false, options: meleeWeapons(sheet) } },
           }
         : null,
     resolve: (ask) => {
