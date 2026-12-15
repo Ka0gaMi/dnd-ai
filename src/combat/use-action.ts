@@ -61,6 +61,7 @@ import { combatSheet, sheetAbilityMod, type CombatSheet } from './sheet.js';
 import { boostsFor, type ClauseCtx } from './homebrew.js';
 import { underSnapshot } from './undo.js';
 import { noteRoll } from './roll-record.js';
+import { partySight } from './player-view.js';
 import {
   encounterMap,
   getCombatant,
@@ -1407,6 +1408,7 @@ async function runGenericUseAction(
 ) {
   const wantedFeature = input.action_name.trim().toLowerCase().replace(/[\s-]+/g, '_');
   const combatants = listCombatants(db, encounter.id);
+  const unseenIds = partySight(combatants).unseen;
   const map = encounterMap(encounter);
 
   // A spell the DM wrote is executed from its own schema; anything the caller passed still wins.
@@ -2060,6 +2062,7 @@ async function runGenericUseAction(
       // Smite of Protection's Half Cover lends to a spell attack's AC as it does to a weapon swing.
       const auraCover = auraHalfCover(target, auraSources(db, encounter));
       const ac = target.ac + (auraCover ? Math.max(cover.ac_bonus, 2) : cover.ac_bonus);
+      const targetUnseen = unseenIds.has(target.id);
       const spellBoostCtx: Omit<ClauseCtx, 'sheet'> = { ...castBoostCtx, kind: 'attack', target };
       const spellBoosts = sheet ? boostsFor(sheet, sheet.features, spellBoostCtx, ATTACK_HOOKS) : [];
       const pre =
@@ -2069,7 +2072,7 @@ async function runGenericUseAction(
           expr: `1d20${signed(attackBonus)}${attackContext.dice}`,
           purpose: `Spell attack: ${spell?.name ?? input.action_name}`,
           roll_type: 'attack',
-          dc: ac,
+          ...(targetUnseen ? {} : { dc: ac }),
           advantage: attackContext.advantage,
           advantage_sources: attackContext.advantage_sources,
           target_id: target.id,
@@ -2090,7 +2093,7 @@ async function runGenericUseAction(
         },
         pre,
       );
-      const shownAc = hiddenAcOf(db, target, sheetOf(db, target)) === null ? ac : null;
+      const shownAc = !targetUnseen && hiddenAcOf(db, target, sheetOf(db, target)) === null ? ac : null;
       noteRoll(db, encounter, actor, 'attack', spell?.name ?? input.action_name, first, { dc: shownAc });
       consumeBonusEffects(db, encounter, attackContext.once_bonus_effects);
       if (lucky) attackContext.notes.push(lucky);
@@ -2103,7 +2106,7 @@ async function runGenericUseAction(
           expr: `1d20${signed(attackBonus)}${attackContext.dice}`,
           purpose: `Seeking Spell: ${spell?.name ?? input.action_name} rerolled`,
           roll_type: 'attack',
-          dc: ac,
+          ...(targetUnseen ? {} : { dc: ac }),
           advantage: attackContext.advantage,
           advantage_sources: attackContext.advantage_sources,
           target_id: target.id,
@@ -2151,7 +2154,7 @@ async function runGenericUseAction(
             hit: landed,
             critical: spellAttack.critical,
             notes: attackContext.notes,
-            ...(hiddenAcOf(db, target, sheetOf(db, target)) !== null ? { target_ac_unknown: true } : {}),
+            ...(targetUnseen || hiddenAcOf(db, target, sheetOf(db, target)) !== null ? { target_ac_unknown: true } : {}),
           },
           text: `${actor.name} uses ${spell?.name ?? input.action_name} at ${target.name}: spell attack ${rolled.total} vs AC ${ac} - ${
             spellAttack.critical ? 'critical hit' : landed ? 'hit' : 'miss'

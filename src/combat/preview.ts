@@ -12,7 +12,7 @@ import { canStand, distanceToPoint, planMove, type Point } from './grid.js';
 import { playerNotes, scrub } from './log-view.js';
 import { crowdedShot, opportunityPauses, tacticsBetween, walkBudget } from './movement.js';
 import { attackTargetSight, perceives } from './perception.js';
-import { absentFrom, partySight } from './player-view.js';
+import { absentFrom, partySight, sightNow, UNSEEN_NAME, unseenNames, unseenWords } from './player-view.js';
 import { attacksAllowed, requireEconomy, turnLimits, requireTurnLimit } from './resources.js';
 import { standardId } from './standard-actions.js';
 import {
@@ -56,12 +56,18 @@ export interface AttackPreview {
 
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
+/** A preview refusal with every unseen creature's name put in plain words. */
+function previewRefusal(db: Db, campaignId: number, message: string, status: 404 | 409): PreviewRefusal {
+  const { sight, combatants } = sightNow(db, campaignId);
+  return new PreviewRefusal(unseenWords(message, unseenNames(sight, combatants)), status);
+}
+
 /** The window's own turn in a fight it runs, refused by act.ts's own test with its texts and statuses. */
 function windowTurn(db: Db, campaignId: number, actorId: number): { encounter: EncounterRow; combatants: Combatant[]; actor: Combatant } {
   try {
     return requireWindowTurn(db, campaignId, actorId);
   } catch (err) {
-    if (err instanceof ActRefusal) throw new PreviewRefusal(err.message, err.status);
+    if (err instanceof ActRefusal) throw previewRefusal(db, campaignId, err.message, err.status);
     throw err;
   }
 }
@@ -145,11 +151,11 @@ export function previewAttack(db: Db, campaignId: number, actorId: number, targe
   const sight = partySight(combatants);
   // A creature the party cannot perceive is not on the player's board, so it is not there to aim at either; an unseen marker is.
   if (!target || absentFrom(sight, target.id) || (!sight.marked.has(target.id) && !perceives(attacker, target))) {
-    throw new PreviewRefusal('There is nobody you can see there to aim at. Pick a target on the board.', 409);
+    throw previewRefusal(db, campaignId, 'There is nobody you can see there to aim at. Pick a target on the board.', 409);
   }
   const marked = sight.marked.has(target.id);
   // An unseen marker is named nowhere in the preview.
-  const targetName = marked ? 'the unseen creature' : target.name;
+  const targetName = marked ? UNSEEN_NAME : target.name;
   const unnamed = (text: string): string => (marked ? text.split(target.name).join('the target') : text);
   const tactics = tacticsBetween(db, campaignId, attacker.id, target.id);
   const distance = tactics.distance_ft;
@@ -190,7 +196,7 @@ export function previewAttack(db: Db, campaignId: number, actorId: number, targe
       if (crowded) extra.push({ advantage: 'disadvantage', note: `${crowded}, so the shot is rushed` });
       if (range === 'long') extra.push({ advantage: 'disadvantage', note: `${distance} ft is long range for ${action.name}` });
     }
-    if (sheet) {
+    if (!marked && sheet) {
       extra.push(
         ...attackSources(sheet, {
           actor: attacker,
@@ -206,12 +212,21 @@ export function previewAttack(db: Db, campaignId: number, actorId: number, targe
         }),
       );
     }
-    const targetSheet = sheetOf(db, target);
-    if (targetSheet) extra.push(...defenceSources(targetSheet, target, { attacker }));
+    if (!marked) {
+      const targetSheet = sheetOf(db, target);
+      if (targetSheet) extra.push(...defenceSources(targetSheet, target, { attacker }));
+    }
     // The same sight the attack reads: a target the attacker cannot see is attacked at Disadvantage.
-    const seen = attackTargetSight(attacker, target);
-    if (seen.unseen) extra.push(seen.unseen);
-    const context = d20Context(db, encounter, attacker, { kind: 'attack', target: seen.target, distance_ft: distance, extra, dry: true });
+    const seen = marked ? null : attackTargetSight(attacker, target);
+    if (marked) extra.push({ advantage: 'disadvantage', note: 'the target cannot be seen' });
+    else if (seen?.unseen) extra.push(seen.unseen);
+    const context = d20Context(db, encounter, attacker, {
+      kind: 'attack',
+      ...(seen ? { target: seen.target } : {}),
+      distance_ft: distance,
+      extra,
+      dry: true,
+    });
     advantage = context.advantage;
     const hideDc = getSettings(db, campaignId).dc_disclosure !== 'shown';
     reasons = playerNotes(

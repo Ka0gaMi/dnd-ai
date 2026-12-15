@@ -786,9 +786,12 @@ export class TurnController {
     if (!actor) return;
     const reply = await this.run(moveBody(actor.id, to));
     const paused = reply?.move?.paused;
-    if (paused) this.note = strings.battle.move.paused(nameList(paused.reactors.map((r) => r.name)));
-    const blocked = reply && reply.move?.reached_target === false ? blockedLine(reply.log) : null;
-    if (blocked !== null) this.note = blocked;
+    if (paused) {
+      this.note = strings.battle.move.paused(nameList(paused.reactors.map((r) => r.name)));
+    } else {
+      const blocked = reply && reply.move?.reached_target === false ? blockedLine(reply.log) : null;
+      if (blocked !== null) this.note = blocked;
+    }
   }
 
   private async attack(targetId: number, action: string): Promise<void> {
