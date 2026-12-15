@@ -825,7 +825,15 @@ export function battleState(db: Db, encounter: EncounterRow, forPlayer = true): 
     combatants: views,
     active: active ? { id: active.id, name: active.name, team: active.team, kind: active.kind } : null,
     legal_actions: active
-      ? legalActions(active, active.character_id ? combatSheet(db, active.character_id) : null, forPlayer)
+      ? legalActions(
+          active,
+          active.character_id ? combatSheet(db, active.character_id) : null,
+          forPlayer,
+          // The window builds its pickers from what each action needs: only a fight it runs, on a turn the player plays, pays for that.
+          forPlayer && encounter.driver === 'window' && active.team === 'party' && active.kind !== 'monster'
+            ? { db, encounter, combatants }
+            : undefined,
+        )
       : [],
     effects: listEffects(db, encounter.id).map((effect) => (dcHidden ? { ...effect, save_dc: null } : effect)),
     log_tail: logFor(db, encounter.campaign_id, combatLog(db, encounter.id, { omitReverted: true }).slice(-LOG_TAIL), forPlayer),
