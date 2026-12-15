@@ -12,6 +12,8 @@ export const roll = {
   dice: 'Dice',
   die: (sides: number) => fill('d{sides}', { sides }),
   total: (total: number | null) => fill('= {total}', { total: total ?? '?' }),
+  /** The total when an unidentified item adds a bonus the player does not know. */
+  totalUnknown: (total: number | null) => fill('= {total} +?', { total: total ?? '?' }),
   setEveryDie: (sides: number[]) => fill('Set every die: {ranges}.', { ranges: sides.map((n) => `1 to ${n}`).join(', ') }),
   roll: 'Roll',
   setResult: 'Set result…',

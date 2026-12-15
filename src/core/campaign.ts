@@ -1,6 +1,6 @@
 import type { Db } from '../db/connection.js';
 import { maskItemKeys } from '../combat/homebrew.js';
-import { playerKeySalt } from '../combat/log-view.js';
+import { playerKeySalt, scrubPurpose } from '../combat/log-view.js';
 import { wornWildShape } from '../combat/spells.js';
 import { getBattleState, type BattleState } from '../combat/state.js';
 import { bus } from './bus.js';
@@ -1385,13 +1385,14 @@ export function rollAndRecord(
   // The luck dial is the player's own: the event and the returned roll read as the roll that was asked
   // for, while the row keeps the whole pool for their ledger.
   const shown = withoutLuckPool(detail);
-  // The event is the player's dice log too, so it names the DC only when the table shows it.
+  // The event is the player's dice log too, so it names the DC, after the purpose or in it, only when the table shows it.
   const dcShown = getSettings(db, campaign.id).dc_disclosure === 'shown';
+  const told = dcShown ? input.purpose : scrubPurpose(input.purpose);
   const id = db.transaction(() => {
     const event = logEvent(db, {
       campaign_id: campaign.id,
       kind: input.hidden ? 'secret_roll' : 'roll',
-      text: `${input.purpose}: ${shown.output}${input.dc !== undefined && dcShown ? ` vs DC ${input.dc}` : ''}${
+      text: `${told}: ${shown.output}${input.dc !== undefined && dcShown ? ` vs DC ${input.dc}` : ''}${
         detail.outcome ? ` -> ${detail.outcome}` : ''
       }${detail.natural ? ` (natural ${detail.natural})` : ''}`,
       payload: {

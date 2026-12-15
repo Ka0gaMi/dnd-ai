@@ -117,28 +117,9 @@ import {
   stormsThunder,
 } from './riders.js';
 import { swappedMastery, requireAttackOptions } from './feature-helpers.js';
+import { maskFlat, maskedExpr, playerNotes } from './log-view.js';
 
 // --- attacks ----------------------------------------------------------------
-
-/** A "+N" standing alone in a dice expression or printout: never a die count, nor a total after "=". */
-const FLAT_TERM = /(?<=[\d\]])[+-]\d+(?![\dd])/g;
-
-/**
- * A dice expression or printout with an unidentified item's +N cut from its flat term and "+?" after it,
- * so "1d8+4: [4]+4 = 8" reads "1d8+3 +?: [4]+3 +? = 8"; null when there is no flat term to cut.
- */
-function maskFlat(text: string, hidden: number): string | null {
-  let cut = false;
-  const out = text.replace(FLAT_TERM, (flat) => {
-    cut = true;
-    const left = Number(flat) - hidden;
-    return `${left === 0 ? '' : signed(left)} +?`;
-  });
-  return cut ? out : null;
-}
-
-/** An expression in the player's words; with no flat term the hidden +N was all of it. */
-const maskedExpr = (expr: string, hidden: number): string => maskFlat(expr, hidden) ?? `${expr} ${signed(-hidden)} +?`;
 
 /**
  * The +N an unidentified weapon folds into this sheet attack, which the player's copy of the log leaves
@@ -469,6 +450,8 @@ async function runAttack(
     forgone.push(...context.named_sources.filter((one) => one.advantage === 'advantage').map((one) => one.note));
   }
   const rollSources = brutal ? context.advantage_sources.filter((one) => one !== 'advantage') : context.advantage_sources;
+  // The +N on the attack roll the player's window shows as "+?": the blade's own and any unidentified item clause's.
+  const hiddenOnRoll = hidden + context.hidden_bonus;
   let advantage = brutal ? netAdvantage(rollSources) : context.advantage;
 
   const cover = coverBetween(map, combatants, attacker, target);
@@ -497,6 +480,7 @@ async function runAttack(
       advantage_sources: rollSources,
       target_id: target.id,
       ...(attackBoosts.length ? { boosts_available: attackBoosts } : {}),
+      ...(hiddenOnRoll ? { hidden_bonus: hiddenOnRoll } : {}),
     }));
   // The player took a boost on their own card: it is spent here, inside this call's own snapshot.
   const cardBoosts = pre?.boosts_chosen?.length
@@ -563,6 +547,7 @@ async function runAttack(
       tool: 'attack',
       purpose: action.name,
       dice: context.dice,
+      ...(hiddenOnRoll ? { hidden_bonus: hiddenOnRoll } : {}),
     });
     if (stance) {
       total = stance.total;
@@ -609,6 +594,15 @@ async function runAttack(
     ...stanceNotes,
     ...(peerlessAim ? ['Boon of Combat Prowess: the miss is turned into a hit (Peerless Aim)'] : []),
   ];
+  // The same notes in the player's words: an unidentified item's clause names no number.
+  const playerSwingNotes = playerNotes(swingNotes, context.hidden_notes);
+  const swingText = (notes: string[]): string =>
+    reactionText(
+      reaction,
+      `${attacker.name} attacks ${target.name} with ${action.name}: ${total} vs AC ${effectiveAc}${
+        cover.cover === 'none' ? '' : ` (${cover.cover.replace('_', '-')} cover)`
+      } - ${critical ? 'critical hit' : hit ? 'hit' : 'miss'}.${notes.length ? ` (${notes.join('; ')})` : ''}`,
+    );
   // Supreme Sneak: a hit that may carry a Stealth Attack keeps the Hide until its riders say whether it did.
   const stealthy = hit && attacker.flags.hidden === true && (options.cunning_strike ?? []).includes('stealth_attack');
   const log: CombatLogEntry[] = [
@@ -638,28 +632,25 @@ async function runAttack(
         ...(reaction ? { out_of_turn: true, reason: reaction } : {}),
         ...(opportunity ? { opportunity_attack: true } : {}),
         ...(targetAcHidden ? { target_ac_unknown: true } : {}),
-        ...(hidden
+        ...(hiddenOnRoll
           ? {
               player_copy: {
+                ...(context.hidden_notes.length ? { text: swingText(playerSwingNotes) } : {}),
                 payload: {
                   roll: {
                     ...rolled,
                     total,
                     natural,
-                    expr: maskedExpr(rolled.expr, hidden),
-                    output: maskFlat(rolled.output, hidden) ?? rolled.output,
+                    expr: maskedExpr(rolled.expr, hiddenOnRoll),
+                    output: maskFlat(rolled.output, hiddenOnRoll) ?? rolled.output,
                   },
+                  ...(context.hidden_notes.length ? { notes: playerSwingNotes } : {}),
                 },
               },
             }
           : {}),
       },
-      text: reactionText(
-        reaction,
-        `${attacker.name} attacks ${target.name} with ${action.name}: ${total} vs AC ${effectiveAc}${
-          cover.cover === 'none' ? '' : ` (${cover.cover.replace('_', '-')} cover)`
-        } - ${critical ? 'critical hit' : hit ? 'hit' : 'miss'}.${swingNotes.length ? ` (${swingNotes.join('; ')})` : ''}`,
-      ),
+      text: swingText(swingNotes),
     }),
   ];
 
@@ -694,6 +685,7 @@ async function runAttack(
               roll_type: 'damage',
               target_id: target.id,
               ...(critical ? { dice_notes: [`Doubled on a critical hit: ${part.dice} becomes ${damageExpr}`] } : {}),
+              ...(hidden ? { hidden_bonus: hidden } : {}),
             }),
       );
       dealt.push({
@@ -812,6 +804,8 @@ async function runAttack(
   // Every part of one hit and every rider it carries are one instance of damage, so they owe one
   // concentration save between them, against the damage they add up to.
   let instanceDamage = 0;
+  // Whether a part of this blow already fired the drop-to-0 hooks, so the end of the swing does not again.
+  let dropHooked = false;
   for (const part of dealt) {
     // The dead are not killed twice: a blow with more than one part logs one kill, not one per part.
     const wasAlive = target.alive;
@@ -844,7 +838,10 @@ async function runAttack(
         text: said(part.output),
       }),
     );
-    if (wasAlive && result.dead) log.push(...afterKill(db, encounter, target, attacker, `${attacker.name}'s ${action.name}`));
+    if (wasAlive && result.dead) {
+      log.push(...afterKill(db, encounter, target, attacker, `${attacker.name}'s ${action.name}`, targetHpBefore));
+      dropHooked = true;
+    }
   }
 
   let featureEffects: Array<Record<string, unknown>> = [];
@@ -870,8 +867,11 @@ async function runAttack(
         payload: { name: target.name },
         text: `${target.name} drops to 0 HP and falls unconscious.`,
       }),
-      ...droppedToZero(db, encounter, target, attacker),
+      ...droppedToZero(db, encounter, target, attacker, targetHpBefore),
     );
+  } else if (!dropHooked && !getCombatant(db, encounter.id, target.id).alive) {
+    // A rider's kill leaves the hooks to the whole hit, which fires them once, and only for a creature that was up.
+    log.push(...droppedToZero(db, encounter, target, attacker, targetHpBefore));
   }
 
   // Superior Hunter's Prey: once a turn, the Hunter's Mark damage also lands on a creature beside the marked one.
@@ -885,6 +885,7 @@ async function runAttack(
         );
       }
       const rolled = rollDamage(marked.dice, false);
+      const secondHpBefore = second.hp_current;
       const result = damageCombatant(db, encounter, second, {
         amount: rolled.total,
         type: 'force',
@@ -904,8 +905,8 @@ async function runAttack(
         }),
       );
       log.push(...(await afterDamage(db, encounter, second, result.applied, 'attack')));
-      if (result.dead) log.push(...afterKill(db, encounter, second, attacker, `${attacker.name}'s Superior Hunter's Prey`));
-      else if (isDowned(db, encounter, second.id)) log.push(...droppedToZero(db, encounter, second, attacker));
+      if (result.dead) log.push(...afterKill(db, encounter, second, attacker, `${attacker.name}'s Superior Hunter's Prey`, secondHpBefore));
+      else if (isDowned(db, encounter, second.id)) log.push(...droppedToZero(db, encounter, second, attacker, secondHpBefore));
     } else if (!second) {
       log.push(
         logCombat(db, encounter, {

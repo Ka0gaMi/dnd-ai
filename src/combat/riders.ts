@@ -394,6 +394,8 @@ export async function applyHitRiders(
       const rolled = rolls.get(rider) ?? rollDamage(rider.dice, critical);
       const boon = irresistibleOffense(sheet);
       const physical = ['bludgeoning', 'piercing', 'slashing'].includes((rider.damage_type ?? '').toLowerCase());
+      // A deferring caller fires the drop-to-0 hooks once for the whole hit; otherwise this blow's own start counts.
+      const hpBefore = deferAfterDamage ? null : target.hp_current;
       const result = damageCombatant(db, encounter, target, {
         amount: rolled.total,
         type: rider.damage_type,
@@ -421,8 +423,8 @@ export async function applyHitRiders(
         }),
       );
       if (!deferAfterDamage) log.push(...(await afterDamage(db, encounter, target, result.applied, 'attack')));
-      if (result.dead) log.push(...afterKill(db, encounter, target, attacker, `${attacker.name}'s ${rider.feature}`));
-      else if (!deferAfterDamage && isDowned(db, encounter, target.id)) log.push(...droppedToZero(db, encounter, target, attacker));
+      if (result.dead) log.push(...afterKill(db, encounter, target, attacker, `${attacker.name}'s ${rider.feature}`, hpBefore));
+      else if (!deferAfterDamage && isDowned(db, encounter, target.id)) log.push(...droppedToZero(db, encounter, target, attacker, hpBefore));
       continue;
     }
     if (rider.kind === 'save') {
@@ -474,6 +476,7 @@ export async function applyHitRiders(
           );
         } else {
           const rolled = rollDamage(rider.damage.expr, false);
+          const hpBefore = deferAfterDamage ? null : target.hp_current;
           const result = damageCombatant(db, encounter, target, {
             amount: rolled.total,
             type: rider.damage.type,
@@ -493,8 +496,8 @@ export async function applyHitRiders(
             }),
           );
           if (!deferAfterDamage) log.push(...(await afterDamage(db, encounter, target, result.applied, 'attack')));
-          if (result.dead) log.push(...afterKill(db, encounter, target, attacker, `${attacker.name}'s ${rider.feature}`));
-          else if (!deferAfterDamage && isDowned(db, encounter, target.id)) log.push(...droppedToZero(db, encounter, target, attacker));
+          if (result.dead) log.push(...afterKill(db, encounter, target, attacker, `${attacker.name}'s ${rider.feature}`, hpBefore));
+          else if (!deferAfterDamage && isDowned(db, encounter, target.id)) log.push(...droppedToZero(db, encounter, target, attacker, hpBefore));
         }
       }
       const created = attachEffect(db, encounter, { ...riderEnds(rider, attacker), target_id: target.id });
@@ -777,6 +780,7 @@ export async function stormsThunder(
   saveCombatant(db, holder);
   target.flags = holder.flags;
   const rolled = rollDamage('1d8', false);
+  const struckHpBefore = struck.hp_current;
   const result = damageCombatant(db, encounter, struck, {
     amount: rolled.total,
     type: 'thunder',
@@ -794,8 +798,8 @@ export async function stormsThunder(
     }),
   );
   log.push(...(await afterDamage(db, encounter, struck, result.applied, 'attack')));
-  if (result.dead) log.push(...afterKill(db, encounter, struck, holder, `${holder.name}'s Storm's Thunder`));
-  else if (isDowned(db, encounter, struck.id)) log.push(...droppedToZero(db, encounter, struck, holder));
+  if (result.dead) log.push(...afterKill(db, encounter, struck, holder, `${holder.name}'s Storm's Thunder`, struckHpBefore));
+  else if (isDowned(db, encounter, struck.id)) log.push(...droppedToZero(db, encounter, struck, holder, struckHpBefore));
   return log;
 }
 

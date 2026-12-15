@@ -24,6 +24,7 @@ import {
 import { hasLineOfSight } from './grid.js';
 import { sheetAbilityMod, sheetSaveBonus, sheetSkillBonus, type CombatSheet } from './sheet.js';
 import { boostsFor, type ClauseCtx, type RollBoost } from './homebrew.js';
+import { playerNotes } from './log-view.js';
 import {
   encounterMap,
   getCombatant,
@@ -53,6 +54,10 @@ export interface D20Context {
   penalty: number;
   /** What the roller's own features add to the roll: a homebrew clause's flat points. */
   bonus: number;
+  /** The part of `bonus` an unidentified item's clauses add, which the player's card shows as "+?". */
+  hidden_bonus: number;
+  /** The notes those clauses wrote, which the player's copy shows without their number. */
+  hidden_notes: string[];
   /** Bless, Bane and Guidance: dice rolled with the d20 and written after its modifier, e.g. "+1d4-1d4". */
   dice: string;
   /** Why the roll came out the way it did, for the fight log. */
@@ -228,9 +233,11 @@ export function d20Context(db: Db, encounter: EncounterRow, roller: Combatant, a
   // the roller's own features carry a spend; nothing in the registry charges a use to somebody else.
   const paid: RollSource[] = [];
   let bonus = 0;
+  const bonusSources: RollSource[] = [];
   for (const extra of ask.extra ?? []) {
     add(extra.advantage, extra.note);
     bonus += extra.bonus ?? 0;
+    if (extra.bonus) bonusSources.push(extra);
     if (extra.spend) paid.push(extra);
   }
 
@@ -324,9 +331,13 @@ export function d20Context(db: Db, encounter: EncounterRow, roller: Combatant, a
     for (const source of fromFeatures) {
       add(source.advantage, source.note);
       bonus += source.bonus ?? 0;
+      if (source.bonus) bonusSources.push(source);
       if (source.spend) paid.push(source);
     }
   }
+  const hiddenSources = sheet ? unknownItemSources(sheet, bonusSources) : [];
+  const hiddenBonus = hiddenSources.reduce((sum, source) => sum + (source.bonus ?? 0), 0);
+  const hiddenNotes = hiddenSources.map((source) => source.note);
   for (const source of paid) {
     if (!sheet || !roller.character_id || ask.dry) continue;
     spendFeatureCost(db, encounter, roller, sheet, source.spend!, source.feature ?? source.note);
@@ -346,6 +357,8 @@ export function d20Context(db: Db, encounter: EncounterRow, roller: Combatant, a
       named_sources: named.filter((source) => source.advantage !== 'advantage'),
       penalty,
       bonus,
+      hidden_bonus: hiddenBonus,
+      hidden_notes: hiddenNotes,
       dice,
       notes,
       auto_fail: autoFail,
@@ -359,12 +372,20 @@ export function d20Context(db: Db, encounter: EncounterRow, roller: Combatant, a
     named_sources: named,
     penalty,
     bonus,
+    hidden_bonus: hiddenBonus,
+    hidden_notes: hiddenNotes,
     dice,
     notes,
     auto_fail: autoFail,
     reroll_ones: rerollOnes,
     ...onceField,
   };
+}
+
+/** The sources among these that unidentified items' clauses add: the sheet names such an item by its kind and keeps an opaque key. */
+function unknownItemSources(sheet: CombatSheet, sources: RollSource[]): RollSource[] {
+  const unknown = new Set(sheet.features.filter((f) => f.source === 'item' && f.shown !== undefined).map((f) => f.name));
+  return sources.filter((source) => source.feature !== undefined && unknown.has(source.feature));
 }
 
 /** A d20 roll whose natural 1 a trait may have rerolled; the note says so, for the fight log. */
@@ -457,6 +478,8 @@ export async function askPlayer(
     boosts_available?: RollBoost[];
     /** Why the dice are what they are, shown beside the expression on the player's card. */
     dice_notes?: string[];
+    /** The +N unidentified gear puts in expr, which the card shows as "+?". */
+    hidden_bonus?: number;
   },
 ): Promise<(PooledPreRoll & { output: string }) | undefined> {
   if (!playerRollsStep(db, encounter.campaign_id, combatant.kind === 'pc', step)) return undefined;
@@ -471,6 +494,7 @@ export async function askPlayer(
     campaign_id: encounter.campaign_id,
     ...(combatant.character_id === null ? {} : { character_id: combatant.character_id }),
     ...(ask.boosts_available?.length ? { boosts_available: ask.boosts_available } : {}),
+    ...(ask.hidden_bonus ? { hidden_bonus: ask.hidden_bonus } : {}),
     context: {
       encounter_id: encounter.id,
       tool: ask.tool,
@@ -536,6 +560,9 @@ export interface SaveResult {
   /** A save a condition fails outright: no die is rolled. */
   auto_fail: string | null;
   notes: string[];
+  /** The part of bonus unidentified gear adds, and the notes as the player reads them; the player's log copy uses both. */
+  hidden_bonus?: number;
+  player_notes?: string[];
 }
 
 /**
@@ -578,6 +605,8 @@ export async function applyD20Stance(
     purpose: string;
     /** D20Context.dice, rolled again with a reroll and kept on a d20 turned into a 20. */
     dice?: string;
+    /** The part of bonus unidentified gear adds, kept off the reroll's card. */
+    hidden_bonus?: number;
   },
 ): Promise<{ total: number; natural: number | null; notes: string[] } | null> {
   const sheet = sheetOf(db, roller);
@@ -609,6 +638,7 @@ export async function applyD20Stance(
       dc: ask.dc,
       advantage: ask.advantage,
       ...(ask.advantage_sources?.length ? { advantage_sources: ask.advantage_sources } : {}),
+      ...(ask.hidden_bonus ? { hidden_bonus: ask.hidden_bonus } : {}),
     });
     const again = rollD20(
       bonus,
@@ -709,6 +739,7 @@ export async function rollSave(
       advantage: ctx.advantage,
       advantage_sources: ctx.advantage_sources,
       ...(saveBoosts.length ? { boosts_available: saveBoosts } : {}),
+      ...(ctx.hidden_bonus ? { hidden_bonus: ctx.hidden_bonus } : {}),
     }));
   // Taken on the card, spent here: the fight log carries the line, and the snapshot can undo it.
   for (const entry of pre?.boosts_chosen?.length
@@ -756,6 +787,7 @@ export async function rollSave(
       tool: options.tool ?? 'use_action',
       purpose: `${ability.toUpperCase()} save`,
       dice: ctx.dice,
+      ...(ctx.hidden_bonus ? { hidden_bonus: ctx.hidden_bonus } : {}),
     });
     if (stance) {
       total = stance.total;
@@ -773,6 +805,7 @@ export async function rollSave(
     advantage: ctx.advantage,
     auto_fail: null,
     notes: after,
+    ...(ctx.hidden_bonus ? { hidden_bonus: ctx.hidden_bonus, player_notes: playerNotes(after, ctx.hidden_notes) } : {}),
   };
 }
 
