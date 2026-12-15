@@ -449,9 +449,9 @@ describe('each way of being unseen, alone, and its opposite', () => {
   }
 });
 
-// --- fix round 2: a known gap, recorded, not fixed ----------------------------------------
+// --- a hidden striker stays unnamed in the move's reply ---
 
-describe("known gap: the window move's reply log still names a hidden foe that strikes as the mover leaves its reach", () => {
+describe("the window move's reply names no hidden foe that strikes as the mover leaves its reach", () => {
   /** A goblin the table hides, who still sees Borg and strikes as Borg walks off; a Hide would end with the strike, the table's mark does not. */
   async function walkPastHiddenStriker(): Promise<{ f: Fight; goblin: number; moved: Awaited<ReturnType<typeof windowMove>> }> {
     const f = await openFight([{ creature: 'Goblin Warrior' }]);
@@ -466,7 +466,7 @@ describe("known gap: the window move's reply log still names a hidden foe that s
     return { f, goblin, moved };
   }
 
-  it('known gap, pinned today: the goblin strikes, and the reply\'s move field names it nowhere', async () => {
+  it("the goblin strikes, and the reply's move field names it nowhere", async () => {
     const { f, goblin, moved } = await walkPastHiddenStriker();
     expect(opportunityBy(f, goblin).map((e) => e.target_id)).toEqual([f.pc]);
     const shown = JSON.stringify(moved.move);
@@ -474,7 +474,7 @@ describe("known gap: the window move's reply log still names a hidden foe that s
     expect(shown).not.toMatch(new RegExp(`"id":${goblin}\\b`));
   });
 
-  it.skip("known gap, wanted, skipped until a later package takes hidden creatures out of the player's data: the reply's log names no hidden striker", async () => {
+  it("the reply's log names no hidden striker", async () => {
     const { moved } = await walkPastHiddenStriker();
     expect(JSON.stringify(moved.log)).not.toMatch(new RegExp(PLANTED));
   });
