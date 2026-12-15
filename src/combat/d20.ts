@@ -45,6 +45,7 @@ import {
 } from './engine-core.js';
 import { spendFeatureCost, spendChosenBoosts } from './resources.js';
 import { rollDamage } from './damage-math.js';
+import { noteRoll } from './roll-record.js';
 
 export interface D20Context {
   advantage: Advantage;
@@ -577,6 +578,7 @@ function darkOnesLuck(
 ): { bonus: number; note: string } | null {
   if (!roller.flags.dark_ones_luck_ready) return null;
   const rolled = rollDice('1d10', { roll_type: 'other' });
+  noteRoll(db, encounter, roller, 'other', "Dark One's Own Luck", rolled);
   const fresh = getCombatant(db, encounter.id, roller.id);
   fresh.flags = { ...fresh.flags, dark_ones_luck_ready: undefined };
   saveCombatant(db, fresh);
@@ -626,6 +628,7 @@ export async function applyD20Stance(
     notes.push(`${stance.feature}: the die is turned into a 20, for ${total}`);
   } else if (stance.mode === 'add') {
     const die = rollDamage(stance.dice ?? '1d4', false);
+    noteRoll(db, encounter, roller, 'other', stance.feature, die);
     total += die.total;
     notes.push(`${stance.feature}: +${die.total} on the roll (${die.output}), for ${total}`);
   } else {
@@ -652,6 +655,11 @@ export async function applyD20Stance(
       },
       pre,
     );
+    // An attack's AC may carry the target's unidentified gear, so a rerolled attack's row names none.
+    noteRoll(db, encounter, roller, kind, `${stance.feature}: ${ask.purpose} rerolled`, again, {
+      dc: kind === 'attack' ? null : ask.dc,
+      ...(ask.hidden_bonus ? { hidden_bonus: ask.hidden_bonus } : {}),
+    });
     total = again.total;
     natural = again.natural;
     notes.push(
@@ -759,6 +767,7 @@ export async function rollSave(
     },
     pre,
   );
+  noteRoll(db, encounter, combatant, 'save', `${ability.toUpperCase()} save`, rolled, { dc, hidden_bonus: ctx.hidden_bonus });
   consumeBonusEffects(db, encounter, ctx.once_bonus_effects);
   // A 1d10 the warlock declared before the roll: it is added here and the declaration is spent.
   const luck = darkOnesLuck(db, encounter, combatant, 'save');
@@ -886,6 +895,8 @@ export async function rollCheck(
     },
     pre,
   );
+  // A foe's Stealth check is made out of the party's sight, so its row is hidden from them.
+  noteRoll(db, encounter, combatant, 'check', input.purpose, rolled, { dc: input.dc, stealth: input.skill === 'stealth' });
   consumeBonusEffects(db, encounter, ctx.once_bonus_effects);
   // Reliable Talent: a d20 of 9 or lower counts as a 10 on a check the Rogue is proficient in.
   const talented = sheet !== null && hasReliableTalent(sheet) && proficient && rolled.natural !== null && rolled.natural < 10;

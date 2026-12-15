@@ -45,6 +45,7 @@ import { coverBetween, distanceBetween } from './grid.js';
 import { sheetAbilityMod, type CombatSheet } from './sheet.js';
 import { boostsFor, type ClauseCtx } from './homebrew.js';
 import { underSnapshot } from './undo.js';
+import { noteRoll } from './roll-record.js';
 import {
   encounterMap,
   getCombatant,
@@ -511,6 +512,8 @@ async function runAttack(
     },
     pre,
   );
+  // An AC that unidentified gear raises is no number the player may read, whatever dc_disclosure says.
+  noteRoll(db, encounter, attacker, 'attack', action.name, rolled, { dc: targetAcHidden ? null : effectiveAc, hidden_bonus: hiddenOnRoll });
   consumeBonusEffects(db, encounter, context.once_bonus_effects);
   // What a roll on your own turn spends: the record Reckless Attack reads, Brutal Strike's use, Steady Aim's Advantage.
   if (sheet && !input.out_of_turn) {
@@ -529,6 +532,7 @@ async function runAttack(
   let inspired: { die: number; roll: number } | null = null;
   if (input.inspiration && heldDie !== null && rolled.natural !== 1 && total < effectiveAc) {
     const die = rollDamage(`1d${heldDie}`, false);
+    noteRoll(db, encounter, attacker, 'other', 'Bardic Inspiration', die);
     if (total + die.total >= effectiveAc) {
       spendInspirationDie(db, encounter.campaign_id, attacker.character_id ?? undefined);
       inspired = { die: heldDie, roll: die.total };
@@ -673,21 +677,22 @@ async function runAttack(
     for (const part of damageParts) {
       const damageExpr = critical ? criticalExpr(part.dice) : part.dice;
       const flatBase = !/d\d+/i.test(damageExpr);
-      const rolledDamage = rollDamage(
-        part.dice,
-        critical,
-        flatBase
-          ? undefined
-          : await askPlayer(db, encounter, attacker, 'damage', {
-              tool: 'attack',
-              expr: damageExpr,
-              purpose: `Damage: ${damageExpr}${part.type ? ` (${part.type})` : ''}`,
-              roll_type: 'damage',
-              target_id: target.id,
-              ...(critical ? { dice_notes: [`Doubled on a critical hit: ${part.dice} becomes ${damageExpr}`] } : {}),
-              ...(hidden ? { hidden_bonus: hidden } : {}),
-            }),
-      );
+      const clicked = flatBase
+        ? undefined
+        : await askPlayer(db, encounter, attacker, 'damage', {
+            tool: 'attack',
+            expr: damageExpr,
+            purpose: `Damage: ${damageExpr}${part.type ? ` (${part.type})` : ''}`,
+            roll_type: 'damage',
+            target_id: target.id,
+            ...(critical ? { dice_notes: [`Doubled on a critical hit: ${part.dice} becomes ${damageExpr}`] } : {}),
+            ...(hidden ? { hidden_bonus: hidden } : {}),
+          });
+      const rolledDamage = rollDamage(part.dice, critical, clicked);
+      if (!flatBase) {
+        const purpose = `${action.name}${part.type ? ` (${part.type})` : ''}`;
+        noteRoll(db, encounter, attacker, 'damage', purpose, { ...rolledDamage, injected: clicked !== undefined }, { hidden_bonus: hidden });
+      }
       dealt.push({
         type: part.type,
         amount: rolledDamage.total + greatWeaponBonus(sheet, weapon, melee, input.grip, rolledDamage.dice),
@@ -885,6 +890,7 @@ async function runAttack(
         );
       }
       const rolled = rollDamage(marked.dice, false);
+      noteRoll(db, encounter, attacker, 'damage', "Superior Hunter's Prey", rolled);
       const secondHpBefore = second.hp_current;
       const result = damageCombatant(db, encounter, second, {
         amount: rolled.total,

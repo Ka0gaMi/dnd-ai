@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { againstAc, rollLabel, type DiceEntry } from '../lib/dicelog';
   import { groupDice, isD20, RECENT_ROLLS, rollChips, visibleRolls } from '../lib/store.svelte';
-  import type { Die, RollEntry } from '../lib/types';
+  import type { Die } from '../lib/types';
   import { prefs } from '../shell/prefs';
+  import { roll as words } from '../shell/strings/roll';
 
-  let { rolls, cheat = false }: { rolls: RollEntry[]; cheat?: boolean } = $props();
+  let { rolls, cheat = false }: { rolls: DiceEntry[]; cheat?: boolean } = $props();
 
   let expanded = $state(remembered());
 
@@ -32,7 +34,8 @@
         {@const chips = rollChips(roll)}
         <li>
           <div class="head">
-            <span class="purpose">{roll.purpose}</span>
+            <span class="purpose">{rollLabel(roll)}</span>
+            {#if roll.roller}<span class="what">{roll.purpose}</span>{/if}
             <span class="expr num">{roll.expr}</span>
           </div>
           <div class="result">
@@ -51,7 +54,11 @@
               {/each}
             </span>
             <span class="total num">{roll.total}</span>
-            {#if roll.dc !== null}<span class="dc num">DC {roll.dc}</span>{/if}
+            {#if roll.dc !== null && againstAc(roll)}
+              <span class="dc num">{words.target(true, roll.dc)}</span>
+            {:else if roll.dc !== null}
+              <span class="dc num">DC {roll.dc}</span>
+            {/if}
             {#if chips.natural !== null}
               <span class="chip natural" class:accent={chips.natural === 20} class:bad={chips.natural === 1}>
                 Natural {chips.natural}
@@ -108,6 +115,12 @@
   .expr {
     font-size: var(--t-12);
     color: var(--ink-faint);
+  }
+
+  /* What a fight's roll was for, beside who rolled it and its kind. */
+  .what {
+    font-size: var(--t-13);
+    color: var(--ink-muted);
   }
 
   .result {

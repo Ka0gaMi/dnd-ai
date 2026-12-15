@@ -1,18 +1,10 @@
 import { CombatStore } from './combat.svelte';
+import { applyCombatRolls, entryFromRow, rollKey, shownRows, type CombatEventWithRolls, type DiceEntry, type FightRollRow } from './dicelog';
 import { DecisionStore, type PendingDecision } from './decisions.svelte';
 import { forgetCreaturePortraits } from './portraits.svelte';
 import { RollPromptStore } from './rollprompt.svelte';
 import { DEFAULT_SETTINGS, mergeSettings, type CampaignSettings } from './settings';
-import type {
-  CombatEventPayload,
-  Die,
-  GameEvent,
-  PendingRoll,
-  RollEntry,
-  RollGroup,
-  RollRow,
-  Snapshot,
-} from './types';
+import type { Die, GameEvent, PendingRoll, RollEntry, RollGroup, Snapshot } from './types';
 
 export type ConnectionStatus = 'connecting' | 'live' | 'offline';
 
@@ -74,7 +66,7 @@ export function isProgressionEvent(kind: string): boolean {
 
 export class GameStore {
   snapshot = $state<Snapshot | null>(null);
-  rolls = $state<RollEntry[]>([]);
+  rolls = $state<DiceEntry[]>([]);
   status = $state<ConnectionStatus>('offline');
   error = $state<string | null>(null);
   settings = $state<CampaignSettings>(DEFAULT_SETTINGS);
@@ -109,8 +101,8 @@ export class GameStore {
     this.settings = mergeSettings(this.settings, settings);
   }
 
-  setRolls(rows: RollRow[]): void {
-    this.rolls = rows.map(rollFromRow).slice(0, ROLL_LIMIT);
+  setRolls(rows: FightRollRow[]): void {
+    this.rolls = shownRows(rows).map(entryFromRow).slice(0, ROLL_LIMIT);
   }
 
   private applyEvent(event: GameEvent): StoreAction {
@@ -122,9 +114,11 @@ export class GameStore {
         { id: event.event_id ?? 0, ts: event.ts, kind: event.kind, text: event.text },
       ].slice(-EVENT_FEED_LIMIT);
     }
-    // A combat event carries the whole battle state, so the screen updates without a refetch.
+    // A combat event carries the whole battle state and the call's open rolls, so neither needs a refetch.
     if (event.kind === 'combat') {
-      this.combat.applyEvent(event.payload as CombatEventPayload);
+      const payload = event.payload as CombatEventWithRolls;
+      this.combat.applyEvent(payload);
+      this.rolls = applyCombatRolls(this.rolls, payload, ROLL_LIMIT);
       return 'none';
     }
     // The roll the DM is waiting on arrives whole: it goes straight onto the prompt card.
@@ -172,7 +166,7 @@ export function isD20(expr: string): boolean {
   return D20_EXPR.test(expr);
 }
 
-export function visibleRolls(rolls: RollEntry[], expanded: boolean): RollEntry[] {
+export function visibleRolls<T extends RollEntry>(rolls: T[], expanded: boolean): T[] {
   return expanded ? rolls : rolls.slice(0, RECENT_ROLLS);
 }
 
@@ -219,22 +213,6 @@ export function groupDice(group: RollGroup | undefined): Die[] {
   return typeof group === 'object' && group !== null && 'dice' in group ? group.dice : [];
 }
 
-function rollFromRow(row: RollRow): RollEntry {
-  return {
-    key: rollKey(row.event_id, row.id),
-    purpose: row.purpose ?? 'Roll',
-    expr: row.expr,
-    groups: row.groups ?? [],
-    total: row.total,
-    dc: row.dc,
-    outcome: row.outcome,
-    natural: row.natural ?? null,
-    overridden: row.overridden === 1,
-    ...(row.rules_applied?.length ? { rules_applied: row.rules_applied } : {}),
-    ts: row.ts,
-  };
-}
-
 function rollFromEvent(event: GameEvent): RollEntry {
   const payload = (event.payload ?? {}) as {
     expr?: string;
@@ -257,11 +235,6 @@ function rollFromEvent(event: GameEvent): RollEntry {
     ...(payload.rules_applied?.length ? { rules_applied: payload.rules_applied } : {}),
     ts: event.ts,
   };
-}
-
-/** Same key for the optimistic entry and the refetched row, so the list does not re-animate. */
-function rollKey(eventId: number | null, rollId: number | null): string {
-  return eventId !== null ? `e${eventId}` : `r${rollId ?? Math.random()}`;
 }
 
 /** Event text is "<purpose>: <dice output> [vs DC n] [-> outcome]". */

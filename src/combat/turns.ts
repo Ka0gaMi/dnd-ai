@@ -1,13 +1,14 @@
 // Combat engine: turn edges, death saves and advancing the turn.
 import { rollAndRecord } from '../core/campaign.js';
 import { deathSave as pcDeathSave } from '../core/character.js';
-import { rollDice } from '../core/dice.js';
+import { rollDice, withoutLuckPool } from '../core/dice.js';
 import type { Db } from '../db/connection.js';
 import { legalActions } from './actions.js';
 import { exhaustionPenalty, isIncapacitated, speedZeroBy } from './conditions.js';
 import { hasFeature, holyNimbusDamage, turnOutcomes } from './features.js';
 import { distanceBetween } from './grid.js';
 import { underSnapshot } from './undo.js';
+import { fightColumns, noteRoll, type FightColumns } from './roll-record.js';
 import { turnLimits } from './resources.js';
 import {
   activeCombatant,
@@ -496,6 +497,7 @@ function serverDeathSave(
     dc: 10,
     roll_type: 'save',
     luck_bias: pcLuck(db, encounter, combatant),
+    fight: fightColumns(db, encounter.id, combatant.id, 'death_save'),
   });
   const natural = rolled.natural_d20 ?? rolled.total;
   return { total: rolled.total, natural, output: survivor ? `${rolled.output} with Advantage (Survivor)` : rolled.output };
@@ -509,6 +511,16 @@ function luckyDeathSave(
   if (!trait || pre.natural !== 1) return pre;
   const again = rollD20(0, { kind: 'save', dc: 10, reroll_ones: trait }, { total: pre.total, natural: 1 });
   return { total: again.total, natural: again.natural, output: `${pre.output}; ${again.reroll_note}`, note: again.reroll_note };
+}
+
+/** The newest roll row, so the rows a sheet writer adds after it can be found. */
+const lastRollId = (db: Db): number => (db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM roll').get() as { id: number }).id;
+
+/** Gives the rows written since `after` outside any fight the fight columns of this one. */
+function markFightRolls(db: Db, after: number, fight: FightColumns): void {
+  db.prepare(
+    'UPDATE roll SET encounter_id = ?, combatant_id = ?, roller = ?, team = ?, roll_type = ?, call_id = ? WHERE id > ? AND encounter_id IS NULL',
+  ).run(fight.encounter_id, fight.combatant_id, fight.roller, fight.team, fight.roll_type, fight.call_id, after);
 }
 
 /**
@@ -539,6 +551,8 @@ async function rollDeathSave(db: Db, encounter: EncounterRow, combatant: Combata
   const pre = lucky && survivor ? countsAsTwenty(lucky) : lucky;
   const characterId = characterOf(combatant);
   if (characterId) {
+    // Without a pre-roll the sheet rolls and records the save itself; its row is then marked as this fight's.
+    const before = pre ? null : lastRollId(db);
     const result = pcDeathSave(db, {
       campaign_id: encounter.campaign_id,
       character_id: characterId,
@@ -546,6 +560,7 @@ async function rollDeathSave(db: Db, encounter: EncounterRow, combatant: Combata
       // deathSave reads a missing face as the total, so a pre-roll given without one passes 0: no crit either way.
       roll: pre && { total: pre.total, natural_d20: pre.natural ?? 0 },
     });
+    if (before !== null) markFightRolls(db, before, fightColumns(db, encounter.id, combatant.id, 'death_save'));
     mirrorCharacter(db, combatant);
     saveCombatant(db, combatant);
     return logCombat(db, encounter, {
@@ -560,6 +575,7 @@ async function rollDeathSave(db: Db, encounter: EncounterRow, combatant: Combata
   // Only a party ally with no sheet reaches here: nobody clicks its save and it has no exhaustion to apply.
   // A Bless or Bane die already had serverDeathSave roll and record the save, so it is not rolled twice.
   const bare = pre ? null : rollDice('1d20', { roll_type: 'save', dc: 10, luck_bias: pcLuck(db, encounter, combatant) });
+  if (bare) noteRoll(db, encounter, combatant, 'death_save', 'Death saving throw', withoutLuckPool(bare), { dc: 10 });
   const total = pre?.total ?? bare!.total;
   const natural = pre ? (pre.natural ?? null) : (bare!.natural_d20 ?? total);
   let outcome: string;

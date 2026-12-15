@@ -527,7 +527,7 @@ async function plantWorld(onCreated: (campaignId: number) => Promise<void>): Pro
     await import('../src/core/story.js');
   const { captureCheckpoint } = await import('../src/core/rewind.js');
   const { savePlaceMap } = await import('../src/core/place-map.js');
-  const { applyEffect, startEncounter, useAction } = await import('../src/combat/engine.js');
+  const { applyEffect, attack, startEncounter, useAction } = await import('../src/combat/engine.js');
   const { activeEncounter, getBattleState, listCombatants } = await import('../src/combat/state.js');
 
   const campaignId = createCampaign(db, { name: 'The Bell Tithe', story_shape: 'structured' }).campaign_id;
@@ -845,6 +845,14 @@ async function plantWorld(onCreated: (campaignId: number) => Promise<void>): Pro
     save_dc: EFFECT_DC_MARKER,
     ends: 'save',
   });
+  // The goblin, hidden from the party, looses an arrow: the engine keeps its roll row but marks it hidden,
+  // and the marker planted in that row's purpose must reach no player surface.
+  const foeId = combatants.find((combatant) => combatant.team === 'enemy')!.id;
+  db.prepare("UPDATE combatant SET flags_json = json_set(COALESCE(flags_json, '{}'), '$.hidden', json('true')) WHERE id = ?").run(foeId);
+  const foeTurn = getBattleState(db, campaignId)!.combatants.findIndex((combatant) => combatant.id === foeId);
+  db.prepare('UPDATE encounter SET turn_index = ? WHERE id = ?').run(foeTurn, encounterId);
+  await attack(db, { campaign_id: campaignId, attacker_id: foeId, target_id: pcCombatant, action_name: 'Shortbow' });
+  db.prepare("UPDATE roll SET purpose = ? || ' ' || purpose WHERE campaign_id = ? AND hidden = 1").run(mark('hiddenengineroll'), campaignId);
   // On the PC's turn the snapshot lists its weapon attacks, where an unidentified blade must keep its kind.
   const pcTurn = getBattleState(db, campaignId)!.combatants.findIndex((combatant) => combatant.id === pcCombatant);
   db.prepare('UPDATE encounter SET turn_index = ? WHERE id = ?').run(pcTurn, encounterId);
@@ -926,7 +934,8 @@ async function plantWorld(onCreated: (campaignId: number) => Promise<void>): Pro
       pending_roll_dc: { markers: [String(PENDING_DC_MARKER)] },
       roll_dc: { markers: [String(ROLL_DC_MARKER), String(RECORDED_DC_MARKER)] },
       // Rolled below through the DM's roll tool, with neither roller nor public: behind the screen by default.
-      secret_roll: { markers: [mark('secretroll')] },
+      // A hidden engine roll (an unseen foe's attack) is behind the same screen as the DM's secret roll.
+      secret_roll: { markers: [mark('secretroll'), mark('hiddenengineroll')] },
       effect_save_dc: { markers: [String(EFFECT_DC_MARKER)] },
       // The Ready line's note and the undo line's note, which the player's undo button answer must not carry.
       dm_note: { markers: ['Release it with attack', 'That took back'] },
