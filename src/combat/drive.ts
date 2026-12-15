@@ -5,6 +5,7 @@ import type { Db } from '../db/connection.js';
 import { isIncapacitated } from './conditions.js';
 import { advanceTurn, endEncounter } from './engine.js';
 import { defeatKind } from './foe-nature.js';
+import { answerPendingReaction, PASS, ReactionError, type PendingReaction } from './reactions.js';
 import { runTurn } from './runner.js';
 import { activeCombatant, activeEncounter, listCombatants, type Combatant, type EncounterRow } from './state.js';
 import { dropAllSnapshots } from './undo.js';
@@ -40,11 +41,20 @@ function endIfDecided(db: Db, encounter: EncounterRow): boolean {
   return true;
 }
 
-/** While the window watches, the party's roll cards are answered at once the way the auto timeout would. */
+/** While the window watches, the party's roll cards are answered at once the way the auto timeout would, and reaction cards let go. */
 function answerWhileWatching(db: Db, campaignId: number): () => void {
   return bus.subscribe((event) => {
-    if (event.kind !== 'pending_roll' || event.campaign_id !== campaignId) return;
+    if (event.campaign_id !== campaignId) return;
+    if (event.kind !== 'pending_roll' && event.kind !== 'pending_reaction') return;
     if (activeEncounter(db, campaignId)?.auto_party !== 1) return;
+    if (event.kind === 'pending_reaction') {
+      try {
+        answerPendingReaction(db, (event.payload as PendingReaction).id, PASS, 'auto');
+      } catch (err) {
+        if (!(err instanceof ReactionError)) throw err;
+      }
+      return;
+    }
     try {
       resolvePendingRoll(db, (event.payload as PendingRollRow).id, undefined, 'auto');
     } catch (err) {

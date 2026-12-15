@@ -6,7 +6,8 @@ import type { Db } from '../db/connection.js';
 import { driveFight } from './drive.js';
 import { advanceTurn, attack, useAction } from './engine.js';
 import { logFor, scrub } from './log-view.js';
-import { isSlip, moveWithReactions } from './runner.js';
+import { letOpenReactionsGo } from './reactions.js';
+import { answerOffers, isSlip, moveWithReactions } from './runner.js';
 import {
   activeCombatant,
   activeEncounter,
@@ -195,7 +196,7 @@ function playerRefusal(db: Db, campaignId: number, err: Error): ActRefusal {
   return new ActRefusal(hidden ? scrub(words) : words, 409);
 }
 
-/** Turns watching on or off; on, any roll card already waiting is answered at once as the timeout would. */
+/** Turns watching on or off; on, any roll card already waiting is answered at once as the timeout would, and any reaction card is let go. */
 export function setWatch(db: Db, campaignId: number, on: boolean): ActReply {
   const encounter = requireWindowFight(db, campaignId);
   db.prepare('UPDATE encounter SET auto_party = ? WHERE id = ?').run(on ? 1 : 0, encounter.id);
@@ -209,6 +210,7 @@ export function setWatch(db: Db, campaignId: number, on: boolean): ActReply {
         if (!(err instanceof RollError)) throw err;
       }
     }
+    letOpenReactionsGo(db, campaignId, encounter.id);
   }
   return reply(db, campaignId, 'watch', []);
 }
@@ -285,13 +287,14 @@ export async function act(db: Db, campaignId: number, action: WindowAction): Pro
         const { kind, actor_id, ...options } = action;
         void kind;
         const done = await attack(db, { ...options, campaign_id: campaignId, attacker_id: actor_id });
-        return reply(db, campaignId, 'attack', done.log);
+        // A reaction the swing opens to a party member is asked on a card before the reply.
+        return reply(db, campaignId, 'attack', [...done.log, ...(await answerOffers(db, campaignId, done))]);
       }
       case 'use': {
         const { kind, actor_id, ...options } = action;
         void kind;
         const done = await useAction(db, { ...options, campaign_id: campaignId, actor_id });
-        return reply(db, campaignId, 'use', done.log);
+        return reply(db, campaignId, 'use', [...done.log, ...(await answerOffers(db, campaignId, done))]);
       }
       case 'end_turn': {
         const done = await advanceTurn(db, campaignId);

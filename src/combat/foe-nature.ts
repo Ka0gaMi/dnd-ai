@@ -27,6 +27,12 @@ const DEFEAT_RULES: Array<{ kind: DefeatKind; name?: RegExp; humanoid?: boolean 
   { kind: 'ransomed', name: /\b(guard|knight|soldier|warrior infantry|warrior veteran)\b/i, humanoid: true },
 ];
 
+/** Kinds that treat a beaten party their own way whatever their type, by SRD name. */
+const KIN_RULES: Array<{ kind: DefeatKind; name: RegExp }> = [
+  { kind: 'robbed', name: /\b(?:hob)?goblin\b/i },
+  { kind: 'killed', name: /\bgnoll\b/i },
+];
+
 const intOf = (block: CreatureStatBlock): number => block.abilities.int ?? 10;
 
 export function isMindless(block: CreatureStatBlock | null): boolean {
@@ -59,6 +65,9 @@ export function defeatKind(block: CreatureStatBlock | null): DefeatKind {
   if (isMindless(block)) return 'killed';
   // A swarm hauls nobody anywhere, whatever its size.
   if (/^swarm of\b/i.test(block.name)) return 'left';
+  // Owner's ruling: goblins and hobgoblins strip a beaten party; gnolls kill it.
+  const kin = KIN_RULES.find((r) => r.name.test(block.name));
+  if (kin) return kin.kind;
   if (block.type.toLowerCase() === 'beast') {
     // A beast big enough to haul a person off does; a smaller one leaves them where they fell.
     return ['L', 'H', 'G'].includes(sizeCode(block.size)) ? 'dragged_off' : 'left';

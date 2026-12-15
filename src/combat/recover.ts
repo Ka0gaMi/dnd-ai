@@ -2,6 +2,8 @@
 import type { Db } from '../db/connection.js';
 import { sweepAfterReply } from './act.js';
 import { tryCombatLock } from './mutex.js';
+import { letOpenReactionsGo, logLetGoOnRestart } from './reactions.js';
+import type { EncounterRow } from './state.js';
 import { dropSnapshot, lastSnapshot, restoreSnapshot } from './undo.js';
 
 interface OpenCombatRoll {
@@ -61,6 +63,14 @@ export function recoverInterruptedFights(db: Db): RecoveredFight[] {
       for (const row of open) closed.run(new Date().toISOString(), JSON.stringify({ cancelled: true, recovered: true }), row.id);
     })();
     recovered.push({ encounter_id: fight.id, restored_tool: restore?.tool ?? null, closed_rolls: open.map((row) => row.id) });
+  }
+  // A reaction card nobody answered is let go, with a fight-log line saying so, before its fight goes on.
+  const asking = db.prepare('SELECT DISTINCT campaign_id FROM pending_reaction WHERE answered_at IS NULL').all() as Array<{ campaign_id: number }>;
+  for (const { campaign_id } of asking) {
+    for (const card of letOpenReactionsGo(db, campaign_id)) {
+      const encounter = db.prepare("SELECT * FROM encounter WHERE id = ? AND status = 'active'").get(card.encounter_id) as EncounterRow | undefined;
+      if (encounter) logLetGoOnRestart(db, encounter, card);
+    }
   }
   // A fight left on a foe's turn (a restart, a drive error, the step cap) goes on; one waiting on the player is left alone.
   for (const fight of fights) void tryCombatLock(fight.campaign_id, () => sweepAfterReply(db, fight.campaign_id)).catch(() => undefined);

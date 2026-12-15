@@ -136,7 +136,8 @@ async function swingAsDm(f: Fight): Promise<{ reply: string; attackCard: Pending
 describe('dc_disclosure on the roll card', () => {
   it('keeps the AC off the player card and payload while hidden, and in the DM reply', async () => {
     const f = await fight();
-    const ac = getBattleState(db, campaignId)!.combatants.find((c) => c.id === f.goblin)!.ac;
+    // The DM's copy: while hidden, the player's copy carries no AC for a foe.
+    const ac = getBattleState(db, campaignId, false)!.combatants.find((c) => c.id === f.goblin)!.ac;
 
     const { reply, attackCard, clicked } = await swingAsDm(f);
 
@@ -318,7 +319,8 @@ describe.each(['hidden', 'shown'] as const)('the other cards with dc_disclosure 
     sorcerer();
     updateSettings(db, campaignId, { dc_disclosure: mode });
     const f = await fight();
-    const ac = getBattleState(db, campaignId)!.combatants.find((c) => c.id === f.goblin)!.ac;
+    // The DM's copy: while hidden, the player's copy carries no AC for a foe.
+    const ac = getBattleState(db, campaignId, false)!.combatants.find((c) => c.id === f.goblin)!.ac!;
     Math.random = () => 0; // a natural 1 on both rolls, so the miss is rerolled and misses again
 
     const casting = useAction(db, {
