@@ -10,6 +10,8 @@ export interface MapFeature {
   h: number;
   kind: string;
   label: string;
+  /** The cells that really are the feature; the bounds above are only for drawing. */
+  cells: Array<{ x: number; y: number }>;
 }
 
 export interface BattleMap {
@@ -106,10 +108,15 @@ export function generateBattleMap(seed: number, options: MapOptions): BattleMap 
   clump('#', Math.round(w * h * profile.blocked));
   clump('~', Math.round(w * h * profile.difficult));
 
-  const features: MapFeature[] = [];
+  const drawn: Array<{ feature: Omit<MapFeature, 'cells'>; painted: Map<string, Cell> }> = [];
   for (const name of options.features ?? profile.features) {
-    const feature = drawFeature(name, { w, h }, rng, set);
-    if (feature) features.push(feature);
+    const painted = new Map<string, Cell>();
+    const paint = (x: number, y: number, cell: Cell): void => {
+      if (x >= 0 && y >= 0 && x < w && y < h) painted.set(`${x},${y}`, cell);
+      set(x, y, cell);
+    };
+    const feature = drawFeature(name, { w, h }, rng, paint);
+    if (feature) drawn.push({ feature, painted });
   }
 
   // Keep the deployment strips and the walled map's inner ring clear enough to stand in.
@@ -120,7 +127,58 @@ export function generateBattleMap(seed: number, options: MapOptions): BattleMap 
     }
   }
 
+  // A feature is the cells it painted that still hold what it painted once everything else is drawn.
+  const features: MapFeature[] = drawn.map(({ feature, painted }) => ({
+    ...feature,
+    cells: [...painted]
+      .map(([key, cell]) => {
+        const [x, y] = key.split(',').map(Number) as [number, number];
+        return { x, y, cell };
+      })
+      .filter((p) => grid[p.y]![p.x] === p.cell)
+      .sort((a, b) => a.y - b.y || a.x - b.x)
+      .map(({ x, y }) => ({ x, y })),
+  }));
+
   return { w, h, rows: grid.map((row) => row.join('')), features };
+}
+
+/** The terrain a feature of this kind paints: blocked for pillars and walls, open for a road, else difficult. */
+export function featureTerrain(kind: string): Cell {
+  if (kind === 'pillars' || kind === 'wall') return '#';
+  if (kind === 'road') return '.';
+  return '~';
+}
+
+/** A feature's own cells; a map stored before features carried them falls back to the cells in its bounds that match its kind. */
+export function featureCells(map: BattleMap, feature: Omit<MapFeature, 'cells'> & { cells?: MapFeature['cells'] }): MapFeature['cells'] {
+  if (Array.isArray(feature.cells)) return feature.cells;
+  const terrain = featureTerrain(feature.kind);
+  const cells: MapFeature['cells'] = [];
+  for (let y = feature.y; y < feature.y + feature.h; y += 1) {
+    for (let x = feature.x; x < feature.x + feature.w; x += 1) {
+      if (x >= 0 && y >= 0 && x < map.w && y < map.h && cellAt(map, x, y) === terrain) cells.push({ x, y });
+    }
+  }
+  return cells;
+}
+
+/** The same map with every blocked cell inside its outer ring opened, and the features that were only blocked cells gone. */
+export function openGround(map: BattleMap): BattleMap {
+  const rows = map.rows.map((row, y) =>
+    y === 0 || y === map.h - 1 ? row : row.slice(0, 1) + row.slice(1, -1).replace(/#/g, '.') + row.slice(-1),
+  );
+  const opened = { ...map, rows };
+  const features = map.features
+    .map((f) => ({ ...f, cells: featureCells(map, f).filter((c) => cellAt(opened, c.x, c.y) === featureTerrain(f.kind)) }))
+    .filter((f) => f.cells.length > 0);
+  return { ...opened, features };
+}
+
+/** The map with every feature carrying its cells, so a map stored without them reads like a new one. */
+export function withFeatureCells(map: BattleMap): BattleMap {
+  if (map.features.every((f) => Array.isArray(f.cells))) return map;
+  return { ...map, features: map.features.map((f) => ({ ...f, cells: featureCells(map, f) })) };
 }
 
 /** Each named feature paints its cells and returns its bounding box for the UI to label. */
@@ -129,7 +187,7 @@ function drawFeature(
   size: { w: number; h: number },
   rng: () => number,
   set: (x: number, y: number, cell: Cell) => void,
-): MapFeature | null {
+): Omit<MapFeature, 'cells'> | null {
   const kind = name.trim().toLowerCase();
   const { w, h } = size;
   const label = kind.charAt(0).toUpperCase() + kind.slice(1);

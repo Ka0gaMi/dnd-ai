@@ -16,7 +16,7 @@ import {
   type Point,
   type SizeCode,
 } from './grid.js';
-import { type BattleMap } from './map.js';
+import { featureCells, type BattleMap } from './map.js';
 import { dropSnapshot, lastSnapshot, underSnapshot } from './undo.js';
 import {
   encounterMap,
@@ -67,16 +67,13 @@ const intentTarget = (intent: PositionIntent): number | null =>
   intent.within_range_ft_of?.combatant_id ??
   null;
 
-/** A cell is beside a feature when it sits inside its box or in the ring of cells around it. */
+/** A cell is beside a feature when it is one of the feature's own cells or touches one, never merely inside its box. */
 function besideFeature(map: BattleMap, cell: Point, wanted: string): boolean {
   const needle = wanted.trim().toLowerCase();
   return map.features.some(
     (f) =>
       (f.kind.includes(needle) || f.label.toLowerCase().includes(needle)) &&
-      cell.x >= f.x - 1 &&
-      cell.x <= f.x + f.w &&
-      cell.y >= f.y - 1 &&
-      cell.y <= f.y + f.h,
+      featureCells(map, f).some((own) => Math.abs(own.x - cell.x) <= 1 && Math.abs(own.y - cell.y) <= 1),
   );
 }
 
