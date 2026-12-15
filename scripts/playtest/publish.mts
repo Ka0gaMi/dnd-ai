@@ -77,6 +77,29 @@ export async function publishRun(runDir: string, root: string): Promise<string> 
   return out;
 }
 
+/** A harness v0 run as its CLI hands it over: written straight into the reports folder, with no log behind it. */
+export interface V0Run {
+  /** Local time, as the other runs' folders are named: 20261215-101500. */
+  stamp: string;
+  meta: Meta;
+  markdown: string;
+  json: unknown;
+}
+
+/** Writes a harness v0 run into <root>/<stamp>-v0-<scenario>-<mode>/ (meta.json, report.md, report.json), replacing that folder; returns it. */
+export function publishV0Run(run: V0Run, root: string): string {
+  const out = join(root, `${run.stamp}-v0-${run.meta.scenario}-${run.meta.mode}`);
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  const published: Meta = { ...run.meta };
+  for (const key of DROPPED_META) delete published[key];
+  writeFileSync(join(out, 'meta.json'), `${JSON.stringify(published, null, 2)}\n`);
+  writeFileSync(join(out, 'report.md'), run.markdown);
+  writeFileSync(join(out, 'report.json'), `${JSON.stringify(run.json, null, 2)}\n`);
+  rebuildIndex(root);
+  return out;
+}
+
 const dash = (v: string | number | null | undefined): string => (v === null || v === undefined || v === '' ? '-' : String(v));
 const secs = (ms: unknown): string => (typeof ms === 'number' ? `${(ms / 1000).toFixed(1)} s` : '-');
 const cost = (usd: unknown): string => (typeof usd === 'number' ? `$${usd.toFixed(2)}` : '-');
@@ -92,10 +115,40 @@ const HEADER = [
   'Tool calls', 'Refusals', 'tools/list tokens', 'Leaks', 'Report',
 ];
 
+const V0_HEADER = [
+  'Date', 'Branch @ commit', 'Scenario', 'Mode', 'Fights', 'Won', 'Rounds (median)', 'Party HP left (median)', 'Invariant breaks',
+  'Slowest reply', 'Dice seed', 'Report',
+];
+
+/** A harness v0 row: its numbers are in meta.totals, written by the harness itself. */
+function readV0Row(folder: string, meta: Meta): Row {
+  const totals = (meta.totals ?? {}) as Record<string, string | number | null>;
+  const branch = meta.git_branch ? `${meta.git_branch} @ ${meta.git_commit ?? '?'}` : null;
+  return {
+    startedAt: String(meta.started_at ?? ''),
+    player: 'harness-v0',
+    cells: [
+      String(meta.started_at ?? '').slice(0, 16).replace('T', ' '),
+      dash(branch),
+      dash(meta.scenario),
+      dash(meta.mode),
+      dash(totals.fights),
+      dash(totals.won),
+      dash(totals.rounds_median),
+      dash(totals.hp_left_median),
+      dash(totals.breaks),
+      dash(totals.slowest),
+      dash(meta.dice_seed),
+      `[report](${folder}/report.md)`,
+    ],
+  };
+}
+
 function readRow(root: string, folder: string): Row | null {
   const dir = join(root, folder);
   if (!existsSync(join(dir, 'meta.json'))) return null;
   const meta = JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8')) as Meta;
+  if (meta.player === 'harness-v0') return readV0Row(folder, meta);
   const report = existsSync(join(dir, 'report.md')) ? readFileSync(join(dir, 'report.md'), 'utf8') : '';
   const stats = existsSync(join(dir, 'toolstats.json')) ? JSON.parse(readFileSync(join(dir, 'toolstats.json'), 'utf8')) : null;
   const totals = (meta.totals ?? {}) as Record<string, number | null>;
@@ -134,11 +187,11 @@ export function rebuildIndex(root: string): string {
     .map((f) => readRow(root, f))
     .filter((r): r is Row => r !== null)
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-  const section = (title: string, kind: string): string[] => [
+  const section = (title: string, kind: string, header = HEADER): string[] => [
     `## ${title}`,
     '',
-    `| ${HEADER.join(' | ')} |`,
-    `| ${HEADER.map(() => '---').join(' | ')} |`,
+    `| ${header.join(' | ')} |`,
+    `| ${header.map(() => '---').join(' | ')} |`,
     ...rows.filter((r) => r.player === kind).map((r) => `| ${r.cells.join(' | ')} |`),
     '',
   ];
@@ -149,6 +202,7 @@ export function rebuildIndex(root: string): string {
     '',
     ...section('Claude player runs', 'claude'),
     ...section('Scripted player runs', 'scripted'),
+    ...section('Harness v0 (action API, no model)', 'harness-v0', V0_HEADER),
   ].join('\n');
   writeFileSync(join(root, 'index.md'), text);
   return text;
